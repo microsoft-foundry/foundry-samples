@@ -284,6 +284,42 @@ class SpeechRequestTests(unittest.TestCase):
         with self.assertRaises(speech.TransientTranscriptionError):
             speech.transcribe_sync(io.BytesIO(b"audio"), "call.wav", {}, False)
 
+    def test_slow_sync_retry_uses_only_remaining_processing_budget(self):
+        clock = [100.0]
+
+        def post(*args, **kwargs):
+            if self.post.call_count == 1:
+                clock[0] += 1200
+                return response(503)
+            return response(200, {"text": "transcript"})
+
+        self.post.side_effect = post
+        with (
+            patch.object(speech.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(speech.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+        ):
+            result = speech.transcribe_sync(io.BytesIO(b"audio"), "call.wav", {}, False)
+
+        self.assertEqual(result, {"text": "transcript"})
+        self.assertEqual(self.post.call_count, 2)
+        timeouts = [request.kwargs["timeout"] for request in self.post.call_args_list]
+        self.assertEqual(timeouts[0], speech._SYNC_TIMEOUT_SECONDS)
+        self.assertGreater(timeouts[1], 0)
+        self.assertLess(timeouts[1], 240)
+
+    def test_sync_returns_to_service_bus_before_processing_budget_expires(self):
+        clock = [0.0]
+
+        def slow_failure(*args, **kwargs):
+            clock[0] += speech.SYNC_PROCESSING_BUDGET_SECONDS - 1
+            return response(503)
+
+        self.post.side_effect = slow_failure
+        with patch.object(speech.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(speech.TransientTranscriptionError):
+                speech.transcribe_sync(io.BytesIO(b"audio"), "call.wav", {}, False)
+        self.post.assert_called_once()
+
     def test_nonretryable_response_has_explicit_type(self):
         self.post.return_value = response(400)
         with self.assertRaises(speech.PermanentTranscriptionError):

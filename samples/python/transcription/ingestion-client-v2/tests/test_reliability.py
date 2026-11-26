@@ -1,10 +1,13 @@
 import io
+import json
 import os
 import unittest
 from unittest.mock import Mock, patch
 
 import requests
+from azure.core.exceptions import ResourceNotFoundError
 
+import function_app
 from shared import batch_aggregator, config, processing, speech, storage
 
 
@@ -62,11 +65,74 @@ class ProcessingTests(unittest.TestCase):
             processing.process_blob_event({"data": {"url": "https://input.test/audio-input/fast/file.wav"}})
         self.storage.write_error.assert_not_called()
 
+    def test_config_read_failure_does_not_process_with_default_settings(self):
+        with patch.object(processing, "load_config", side_effect=OSError("config storage unavailable")):
+            with self.assertRaises(OSError):
+                processing.process_blob_event({"data": {"url": "https://input.test/audio-input/llm/file.wav"}})
+        self.storage.download_to_spooled.assert_not_called()
+        self.storage.write_result.assert_not_called()
+        self.storage.write_error.assert_not_called()
+
     def test_permanent_speech_failure_records_error(self):
         self.storage.download_to_spooled.return_value = io.BytesIO(b"audio")
         with patch.object(processing.speech, "transcribe_sync", side_effect=speech.PermanentTranscriptionError("bad input")):
             processing.process_blob_event({"data": {"url": "https://input.test/audio-input/fast/file.wav"}})
         self.storage.write_error.assert_called_once()
+
+    def test_sync_processing_budget_includes_blob_download(self):
+        self.storage.download_to_spooled.return_value = io.BytesIO(b"audio")
+        with (
+            patch.object(processing.time, "monotonic", return_value=100.0),
+            patch.object(processing.speech, "transcribe_sync", return_value={}) as transcribe,
+        ):
+            processing.process_blob_event({"data": {"url": "https://input.test/audio-input/fast/file.wav"}})
+        self.assertEqual(
+            transcribe.call_args.kwargs["deadline"], 100 + speech.SYNC_PROCESSING_BUDGET_SECONDS
+        )
+
+    def test_poison_write_failure_propagates(self):
+        self.storage.write_error.side_effect = OSError("storage unavailable")
+        with self.assertRaises(OSError):
+            processing.record_poison({"data": {"url": "https://input.test/audio-input/fast/file.wav"}})
+
+
+class FinalDeliveryTests(unittest.TestCase):
+    def test_poison_record_must_be_durable_before_message_is_acknowledged(self):
+        event = {
+            "eventType": "Microsoft.Storage.BlobCreated",
+            "data": {"url": "https://input.test/audio-input/fast/file.wav"},
+        }
+        message = Mock()
+        message.get_body.return_value = json.dumps(event).encode("utf-8")
+        message.delivery_count = function_app.MAX_DELIVERY_COUNT
+        with (
+            patch.object(function_app, "process_blob_event", side_effect=OSError("storage unavailable")),
+            patch.object(function_app, "record_poison", side_effect=OSError("error record unavailable")),
+        ):
+            with self.assertRaisesRegex(OSError, "error record unavailable"):
+                function_app.transcribe(message)
+
+
+class ConfigLoadingTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"CONFIG_CONTAINER": "config"}))
+        self.cache = self.enterContext(patch.object(config, "_config_cache", {}))
+
+    def test_transient_storage_failure_is_not_cached_as_default_config(self):
+        translation = b'{"llm":{"task":"translate","targetLanguage":"fr"}}'
+        with patch.object(config.storage, "download", side_effect=[OSError("network down"), translation]) as download:
+            with self.assertRaises(OSError):
+                config.load_config("llm")
+            self.assertEqual(self.cache, {})
+            self.assertEqual(config.load_config("llm")["llm"]["task"], "translate")
+            self.assertEqual(download.call_count, 2)
+
+    def test_missing_or_malformed_config_still_uses_defaults(self):
+        for error in (ResourceNotFoundError("missing"), b"{invalid json", b"[]"):
+            with self.subTest(error=error):
+                self.cache.clear()
+                with patch.object(config.storage, "download", side_effect=error if isinstance(error, Exception) else None, return_value=error if isinstance(error, bytes) else None):
+                    self.assertEqual(config.load_config("llm")["llm"]["task"], "transcribe")
 
 
 class StorageAndConfigTests(unittest.TestCase):

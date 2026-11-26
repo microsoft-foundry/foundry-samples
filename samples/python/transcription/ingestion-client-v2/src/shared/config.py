@@ -12,6 +12,8 @@ import re
 import time
 from typing import Any, Dict
 
+from azure.core.exceptions import ResourceNotFoundError
+
 from shared import storage
 
 ENGINES = {"fast", "llm", "batch"}
@@ -63,9 +65,18 @@ def load_config(engine: str) -> Dict[str, Any]:
     merged = _defaults(engine)
     try:
         raw = storage.download(container, blob, account="input")
-        merged.update(json.loads(_strip_jsonc(raw.decode("utf-8"))))
-    except Exception:  # noqa: BLE001 - missing/invalid config falls back to defaults
-        logging.warning("Config %s/%s not readable; using defaults for engine '%s'", container, blob, engine)
+    except ResourceNotFoundError:
+        logging.info("Config %s/%s missing; using defaults for engine '%s'", container, blob, engine)
+    else:
+        try:
+            overrides = json.loads(_strip_jsonc(raw.decode("utf-8")))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            logging.warning("Config %s/%s invalid; using defaults for engine '%s'", container, blob, engine)
+        else:
+            if isinstance(overrides, dict):
+                merged.update(overrides)
+            else:
+                logging.warning("Config %s/%s must be an object; using defaults for engine '%s'", container, blob, engine)
     merged.pop("$schema", None)  # editor metadata, not a transcription setting
     _config_cache[engine] = (time.monotonic() + _CONFIG_TTL_SECONDS, copy.deepcopy(merged))
     return merged

@@ -8,7 +8,7 @@ import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 
 import requests
@@ -20,7 +20,8 @@ _SCOPE = "https://cognitiveservices.azure.com/.default"
 _API_VERSION = "2025-10-15"
 USER_AGENT = "IngestionClient/2.0 (Ingestion Client v2)"
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
-_SYNC_TIMEOUT_SECONDS = 1200  # allow long fast/llm sync files (up to ~20 min audio)
+_SYNC_TIMEOUT_SECONDS = 1200
+SYNC_PROCESSING_BUDGET_SECONDS = 24 * 60  # reserve time for output before the 30-minute lock expires
 
 
 class TransientTranscriptionError(Exception):
@@ -127,7 +128,9 @@ def _build_definition(cfg: Dict[str, Any], llm: bool) -> Dict[str, Any]:
     return definition
 
 
-def transcribe_sync(audio, filename: str, cfg: Dict[str, Any], llm: bool) -> Dict[str, Any]:
+def transcribe_sync(
+    audio, filename: str, cfg: Dict[str, Any], llm: bool, deadline: Optional[float] = None
+) -> Dict[str, Any]:
     """Fast / LLM Speech: synchronous transcription via the transcribe endpoint.
 
     `audio` may be raw bytes or a seekable file-like object (used for long audio so
@@ -135,9 +138,14 @@ def transcribe_sync(audio, filename: str, cfg: Dict[str, Any], llm: bool) -> Dic
     """
     url = f"{_endpoint()}/speechtotext/transcriptions:transcribe?api-version={_API_VERSION}"
     definition = _build_definition(cfg, llm)
+    if deadline is None:
+        deadline = time.monotonic() + SYNC_PROCESSING_BUDGET_SECONDS
     backoff = 2
     last_status = None
     for attempt in range(5):
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            raise TransientTranscriptionError("Synchronous processing budget exhausted; retrying message")
         if hasattr(audio, "seek"):
             audio.seek(0)
         encoder = MultipartEncoder(fields={
@@ -153,7 +161,7 @@ def transcribe_sync(audio, filename: str, cfg: Dict[str, Any], llm: bool) -> Dic
                     "Content-Type": encoder.content_type,
                 },
                 data=encoder,
-                timeout=_SYNC_TIMEOUT_SECONDS,
+                timeout=min(_SYNC_TIMEOUT_SECONDS, remaining),
             )
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
             raise TransientTranscriptionError("Speech transcription transport failed") from exc
@@ -162,6 +170,8 @@ def transcribe_sync(audio, filename: str, cfg: Dict[str, Any], llm: bool) -> Dic
         last_status = resp.status_code
         if resp.status_code in _RETRY_STATUS:
             delay = _retry_after_seconds(resp, backoff)
+            if attempt == 4 or time.monotonic() + delay >= deadline:
+                break
             logging.warning("transcribe attempt %d -> HTTP %d; retrying in %ss", attempt + 1, resp.status_code, delay)
             time.sleep(delay)
             backoff = min(backoff * 2, 32)

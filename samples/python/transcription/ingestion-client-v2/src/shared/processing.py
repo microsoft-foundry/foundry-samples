@@ -73,7 +73,10 @@ def process_blob_event(event: dict) -> None:
             return
         audio = storage.download_to_spooled(audio_container, blob_name)
         try:
-            result = speech.transcribe_sync(audio, blob_name, cfg, llm=(engine == "llm"))
+            result = speech.transcribe_sync(
+                audio, blob_name, cfg, llm=(engine == "llm"),
+                deadline=start + speech.SYNC_PROCESSING_BUDGET_SECONDS,
+            )
         finally:
             audio.close()
     except speech.TransientTranscriptionError:
@@ -81,8 +84,8 @@ def process_blob_event(event: dict) -> None:
         raise
     except speech.PermanentTranscriptionError as exc:
         logging.exception("Transcription failed for '%s'", blob_name)
-        logging.info("INGEST status=failed engine=%s ms=%d blob=%s", engine, int((time.monotonic() - start) * 1000), blob_name)
         storage.write_error(blob_name, str(exc))
+        logging.info("INGEST status=failed engine=%s ms=%d blob=%s", engine, int((time.monotonic() - start) * 1000), blob_name)
         return
 
     storage.write_result(blob_name, result)
@@ -103,6 +106,7 @@ def record_poison(event: dict) -> None:
     engine = blob_name.partition("/")[0] or "unknown"
     try:
         storage.write_error(blob_name, "Message exhausted delivery attempts (poison message)")
-    except Exception:  # noqa: BLE001 - best effort
+    except Exception:  # noqa: BLE001 - preserve the message if error recording fails
         logging.exception("Failed to write poison error record for %s", blob_name)
+        raise
     logging.info("INGEST status=failed engine=%s ms=0 blob=%s", engine, blob_name)

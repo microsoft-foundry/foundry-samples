@@ -47,9 +47,8 @@ def transcribe(message: func.ServiceBusMessage) -> None:
         for event in blob_events:
             process_blob_event(event)
     except Exception:
-        # A transient failure was re-raised from processing. On the final delivery,
-        # record the failure and swallow it so the file is surfaced (errors container +
-        # INGEST status=failed) instead of silently dead-lettering.
+        # On the final delivery, acknowledge only after a durable error record is
+        # written; otherwise let Service Bus dead-letter the failed delivery.
         if message.delivery_count >= MAX_DELIVERY_COUNT:
             logging.exception("Poison message after %d deliveries; recording and dropping", message.delivery_count)
             for event in blob_events:
