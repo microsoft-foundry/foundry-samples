@@ -303,6 +303,7 @@ async def invoke(request: Request) -> Response:
                         "session_id": session_id,
                         "job_id": review_id,
                         "release": release,
+                        "call_id": request.state.call_id,
                     },
                 )
                 watch_task(run)
@@ -312,15 +313,16 @@ async def invoke(request: Request) -> Response:
         record = await get_job(store, key)
         if record is None:
             raise RuntimeError("The release review reservation disappeared")
-        return JSONResponse(
-            {
-                "status": record.value["status"],
-                "job_id": review_id,
-                "invocation_id": invocation_id,
-                "session_id": session_id,
-            },
-            status_code=202,
-        )
+        response = {
+            "status": record.value["status"],
+            "job_id": review_id,
+            "invocation_id": invocation_id,
+            "session_id": session_id,
+        }
+        for field in ("draft", "error"):
+            if field in record.value:
+                response[field] = record.value[field]
+        return JSONResponse(response, status_code=202)
 
 
 @app.get_invocation_handler

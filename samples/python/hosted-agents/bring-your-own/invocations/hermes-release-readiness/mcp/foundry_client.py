@@ -98,13 +98,11 @@ class FoundryClient:
             or data.get("session_id") != self.session_id
             or (invocation_id and data.get("invocation_id") != invocation_id)
             or (
-                method == "GET"
-                and data.get("status") == "completed"
+                data.get("status") == "completed"
                 and (not isinstance(data.get("draft"), str) or not data["draft"].strip())
             )
             or (
-                method == "GET"
-                and data.get("status") == "failed"
+                data.get("status") == "failed"
                 and (not isinstance(data.get("error"), str) or not data["error"].strip())
             )
         ):

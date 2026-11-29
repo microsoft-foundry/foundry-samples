@@ -57,6 +57,57 @@ async def test_submit_sends_authenticated_invocations_request_and_returns_handle
     assert result["invocation_id"] == "inv-456"
 
 
+@pytest.mark.parametrize(
+    ("status", "terminal_field", "terminal_value"),
+    [
+        ("completed", "draft", "Draft for human review - not an approval."),
+        ("failed", "error", "The release draft could not be prepared."),
+    ],
+)
+@pytest.mark.asyncio
+async def test_submit_retry_returns_terminal_result(status, terminal_field, terminal_value):
+    async def handler(_request):
+        return httpx.Response(
+            202,
+            json={
+                "status": status,
+                "job_id": "review-123",
+                "invocation_id": "inv-456",
+                "session_id": "release-session",
+                terminal_field: terminal_value,
+            },
+        )
+
+    result = await make_client(handler).submit_release_review(
+        "release-42", "release", "changes", "tests", "", ""
+    )
+    assert result["status"] == status
+    assert result[terminal_field] == terminal_value
+
+
+@pytest.mark.parametrize(
+    ("status", "missing_field"),
+    [("completed", "draft"), ("failed", "error")],
+)
+@pytest.mark.asyncio
+async def test_submit_rejects_terminal_response_without_result(status, missing_field):
+    async def handler(_request):
+        return httpx.Response(
+            202,
+            json={
+                "status": status,
+                "job_id": "review-123",
+                "invocation_id": "inv-456",
+                "session_id": "release-session",
+            },
+        )
+
+    with pytest.raises(RuntimeError, match="invalid release-review response"):
+        await make_client(handler).submit_release_review(
+            "release-42", "release", "changes", "tests", "", ""
+        )
+
+
 @pytest.mark.asyncio
 async def test_status_requires_a_matching_invocation_and_returns_draft():
     async def handler(request):

@@ -46,6 +46,7 @@ async def test_retries_share_one_job_and_each_invocation_can_retrieve_the_draft(
     calls = []
 
     async def make_review(ctx):
+        assert ctx.input["call_id"] == "foundry-call-123"
         calls.append(ctx.input["release"])
         started.set()
         await release.wait()
@@ -55,7 +56,12 @@ async def test_retries_share_one_job_and_each_invocation_can_retrieve_the_draft(
     params = {"agent_session_id": "release-session"}
     body = release_payload()
     try:
-        first = await client.post("/invocations", params=params, json=body)
+        first = await client.post(
+            "/invocations",
+            params=params,
+            json=body,
+            headers={"x-agent-foundry-call-id": "foundry-call-123"},
+        )
         assert first.status_code == 202
         await asyncio.wait_for(started.wait(), timeout=10)
 
@@ -87,8 +93,12 @@ async def test_retries_share_one_job_and_each_invocation_can_retrieve_the_draft(
                 "Draft for human review - not an approval."
             )
         completed_retry = await client.post("/invocations", params=params, json=body)
-        assert completed_retry.json()["status"] == "completed"
-        assert completed_retry.json()["job_id"] == first_data["job_id"]
+        completed_retry_data = completed_retry.json()
+        assert completed_retry_data["status"] == "completed"
+        assert completed_retry_data["job_id"] == first_data["job_id"]
+        assert completed_retry_data["draft"].startswith(
+            "Draft for human review - not an approval."
+        )
         assert len(calls) == 1
     finally:
         release.set()
@@ -148,6 +158,12 @@ async def test_model_failure_is_visible_as_failed_status(client, monkeypatch):
     assert result.json()["status"] == "failed"
     assert "error" in result.json()
     assert "draft" not in result.json()
+    retry = await client.post(
+        "/invocations", params=params, json=release_payload("failed")
+    )
+    assert retry.json()["status"] == "failed"
+    assert retry.json()["error"] == result.json()["error"]
+    assert "draft" not in retry.json()
 
 
 async def test_model_output_is_always_labeled_as_a_human_review_draft(monkeypatch):
