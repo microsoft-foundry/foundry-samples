@@ -31,6 +31,10 @@ tests:
 
       - source: console_log
         type: contains
+        value: "strands tool call: microsoft_docs_search"
+
+      - source: console_log
+        type: contains
         value: "Strands agent run failed"
         min_matches: 0
         max_matches: 0
