@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0 --port 8088",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/invocation.test.ts src/lib/foundry-model.test.ts src/app/page.test.tsx"
+    "test": "tsx --test src/lib/invocation.test.ts src/lib/foundry-model.test.ts src/lib/invocations-handler.test.ts src/app/page.test.tsx"
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.122",

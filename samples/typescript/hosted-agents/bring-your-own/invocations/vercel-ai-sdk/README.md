@@ -24,7 +24,7 @@ The Next.js app implements the hosted-agent contract:
 
 - `GET /readiness` reports container readiness.
 - `POST /invocations` accepts either a Vercel AI SDK UI-message request or a simple `message`/`input` payload.
-- The server converts the supplied message history to model messages, calls `streamText`, runs the quote tool on the server, and responds with `toUIMessageStreamResponse()` for a `useChat` `messages` body. For plain text, `message`, or `input` bodies, it responds with the AI SDK's `toTextStreamResponse()`.
+- The server converts the supplied message history to model messages, calls `streamText`, runs the quote tool on the server, and responds with `toUIMessageStreamResponse()` for a `useChat` `messages` body. For plain text, `message`, or `input` bodies, it streams the model's text deltas as plain text; if the model fails before any text is produced it returns `502`, and a later failure aborts the stream instead of ending it cleanly. Client disconnects are forwarded to `streamText` as its abort signal, which cancels the model request and any remaining tool steps.
 - The local UI uses `useChat` and submits its full message history on each turn. Invocations does not manage conversation history.
 
 The invocation route rejects system messages, limits each request to 64 KiB, and bounds the number and text size of messages. Use **New chat** to clear the local history if it reaches a limit. Client-provided tool-result parts are discarded before model history is constructed; tools are executed only by the agent.
