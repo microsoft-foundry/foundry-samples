@@ -121,7 +121,7 @@ async def handle_response(
                     yield text
         except Exception:
             logger.exception("Strands agent run failed")
-            yield "Sorry, the agent hit an error while answering. Check the agent logs for details."
+            raise
         finally:
             await asyncio.to_thread(agent.cleanup)
 
