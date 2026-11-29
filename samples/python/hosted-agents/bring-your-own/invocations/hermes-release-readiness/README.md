@@ -45,11 +45,18 @@ Foundry project. Set the project endpoint in both variables as shown:
 
 ```bash
 azd env new hermes-release-readiness
+azd env set AZURE_SUBSCRIPTION_ID "<subscription-id>"
+azd env set AZURE_LOCATION "<foundry-project-region>"
+azd env set AZURE_AI_PROJECT_ID "<foundry-project-resource-id>"
 azd env set FOUNDRY_PROJECT_ENDPOINT "https://<resource>.services.ai.azure.com/api/projects/<project>"
 azd env set AZURE_AI_PROJECT_ENDPOINT "https://<resource>.services.ai.azure.com/api/projects/<project>"
 azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-6-sol"
 azd deploy
 ```
+
+The subscription ID, project region, and project ARM resource ID are required
+deployment metadata; the project endpoint alone does not provide them. Copy
+these values from **Manage** > **Project details** in the Foundry portal.
 
 The manifest uses direct code deployment and declares a `gpt-6-sol`
 deployment for project provisioning. If you already provisioned the project
