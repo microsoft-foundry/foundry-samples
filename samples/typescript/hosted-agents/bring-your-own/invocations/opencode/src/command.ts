@@ -74,10 +74,11 @@ export async function runCommand(
       if (options.signal.aborted) return reject(options.signal.reason);
       if (exceeded) return reject(new Error(`${command} exceeded its output limit.`));
       if (code !== 0) {
-        let detail = [stderr, stdout].filter(Boolean).join("\n").trim().slice(-8_000);
+        let detail = [stderr, stdout].filter(Boolean).join("\n").trim();
         for (const secret of options.secrets ?? []) {
           if (secret) detail = detail.replaceAll(secret, "[redacted]");
         }
+        detail = detail.slice(-8_000);
         return reject(new Error(`${command} failed (${signal ?? `exit ${code}`}): ${detail}`));
       }
       resolve(stdout);

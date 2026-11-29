@@ -18,6 +18,23 @@ test("preserves UTF-8 output across process-stream chunk boundaries", async () =
   assert.equal(output, `${"a".repeat(65535)}💡`);
 });
 
+test("redacts a secret that straddles the failure-detail truncation boundary", async () => {
+  const secret = "ghp_straddlingSecretValue1234567890";
+  const suffix = "b".repeat(8_000 - 10);
+  const script = `process.stderr.write(${JSON.stringify(`${secret}${suffix}`)}); process.exit(3);`;
+  await assert.rejects(runCommand(process.execPath, ["-e", script], {
+    cwd: process.cwd(),
+    env: process.env,
+    signal: new AbortController().signal,
+    secrets: [secret],
+  }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.includes(secret.slice(-10)));
+    assert.ok(error.message.endsWith(`ed]${suffix}`));
+    return true;
+  });
+});
+
 test("reports a process-group cleanup failure instead of returning success", async (t) => {
   const failure = Object.assign(new Error("not permitted"), { code: "EPERM" });
   t.mock.method(process, "kill", () => { throw failure; });

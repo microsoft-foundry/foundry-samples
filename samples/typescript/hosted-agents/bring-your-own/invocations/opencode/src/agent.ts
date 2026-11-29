@@ -79,7 +79,8 @@ export async function runOpenCode(
       { action: "read", resource: "*", effect: "allow" },
       { action: "edit", resource: "*", effect: "allow" },
       { action: "glob", resource: "*", effect: "allow" },
-      { action: "grep", resource: "*", effect: "allow" },
+      // grep is authorized by pattern, not per matched file, so it could bypass the .env read denial.
+      { action: "grep", resource: "*", effect: "deny" },
       { action: "read", resource: "**/.git/**", effect: "deny" },
       { action: "edit", resource: "**/.git/**", effect: "deny" },
       { action: "read", resource: "**/.env*", effect: "deny" },

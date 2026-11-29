@@ -12,7 +12,7 @@ Microsoft has no responsibility to you or others with respect to any of these sa
 
 This sample hosts [OpenCode](https://github.com/anomalyco/opencode) on Foundry Hosted Agents.
 Give it an issue number in one configured GitHub repository. It reads the issue, clones the
-repository, uses OpenCode's file tools to propose a fix, runs `npm test`, and opens a **draft**
+repository, uses OpenCode's read, glob, and edit file tools to propose a fix, runs `npm test`, and opens a **draft**
 pull request if the test succeeds. A maintainer must review the changes and CI before merging.
 
 Clients use the Foundry **Invocations** protocol. The agent calls the Foundry **Responses** API
@@ -147,6 +147,8 @@ demonstration. Clearing the local azd value does not remove it from an existing 
   deleted; an existing branch must still match the PR head. External writers can still change a
   branch afterward; this is not an exactly-once guarantee.
 - OpenCode project-configuration discovery is disabled, a policy denies configured plugins, and
-  the model is restricted to workspace file tools. The SDK can still load system-managed
+  the model is restricted to workspace read, glob, and edit tools. `grep` is denied because
+  OpenCode authorizes it by pattern rather than by each matched file, so it could bypass the
+  `.env*` read denial. The SDK can still load system-managed
   configuration and policies; review those before deployment. These controls do not isolate a
   malicious repository or test process.
