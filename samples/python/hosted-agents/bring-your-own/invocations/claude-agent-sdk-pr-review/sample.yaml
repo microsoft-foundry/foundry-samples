@@ -1,0 +1,13 @@
+name: Claude Agent SDK PR Review (Invocations)
+description: A read-only GitHub pull-request review worker built on Claude Agent SDK custom in-process MCP tools and Foundry-hosted Claude.
+
+build: >-
+  python -m pip install --disable-pip-version-check "uv==0.11.7" &&
+  cd src/claude-agent-sdk-pr-review &&
+  uv sync --frozen --python 3.13
+validate: >-
+  cd src/claude-agent-sdk-pr-review &&
+  uv run --frozen python -m compileall -q -x '[.]venv' .
+test: >-
+  cd src/claude-agent-sdk-pr-review &&
+  uv run --frozen python -m pytest -q
