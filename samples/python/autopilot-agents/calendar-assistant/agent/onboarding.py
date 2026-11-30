@@ -20,6 +20,7 @@ from azure.core.exceptions import AzureError
 from azure.identity.aio import ManagedIdentityCredential
 from openai import APIConnectionError, APIStatusError, RateLimitError
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -412,6 +413,7 @@ class PendingEventCreate(BaseModel):
     transaction_id: str = Field(min_length=36, max_length=36)
     expires_at: datetime
     displayed: bool = False
+    preview_delivered_at: AwareDatetime | None = None
     status: EventCreateStatus = EventCreateStatus.AWAITING_CONFIRMATION
     confirmation_activity_id: str | None = Field(default=None, max_length=512)
     event_id: str | None = Field(default=None, max_length=512)
@@ -975,7 +977,7 @@ def valid_iana_timezone(value: str | None) -> str | None:
         return None
     try:
         ZoneInfo(candidate)
-    except ZoneInfoNotFoundError:
+    except (ValueError, ZoneInfoNotFoundError):
         return None
     return candidate
 

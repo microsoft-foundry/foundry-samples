@@ -125,7 +125,8 @@ def _event_create_confirmation(event: PendingEventCreate) -> str:
         f"<li><strong>Title:</strong> {escape(event.subject)}</li>",
         (
             f"<li><strong>When:</strong> {escape(_event_time_text(event))} "
-            f"({escape(event.timezone_name)})</li>"
+            f"({escape(event.timezone_name)}; "
+            f"{escape(_event_elapsed_text(event))})</li>"
         ),
         f"<li><strong>Attendees:</strong> {escape(attendees)}</li>",
         (
@@ -203,6 +204,19 @@ def _display_date(value: date) -> str:
 def _display_clock(value: datetime) -> str:
     rendered = value.strftime("%I:%M %p").lstrip("0")
     return rendered.replace(":00 ", " ")
+
+
+def _aware_utc_timestamp(value: datetime | None) -> datetime | None:
+    if value is None or value.tzinfo is None or value.utcoffset() is None:
+        return None
+    return value.astimezone(timezone.utc)
+
+
+def _event_elapsed_text(event: PendingEventCreate) -> str:
+    elapsed = event.end.astimezone(timezone.utc) - event.start.astimezone(timezone.utc)
+    total_minutes = int(elapsed.total_seconds() // 60)
+    suffix = "" if total_minutes == 1 else "s"
+    return f"{total_minutes} minute{suffix} elapsed"
 
 
 def _event_time_text(event: PendingEventCreate) -> str:
@@ -706,6 +720,7 @@ def _has_active_meeting_preview(state: OnboardingState) -> bool:
         and event.status is EventCreateStatus.AWAITING_CONFIRMATION
         and event.displayed
         and event.delivery_verified
+        and event.preview_delivered_at is not None
     )
 
 
@@ -1504,6 +1519,7 @@ class CalendarHandlers:
         coordinates = authenticated_personal_coordinates(context.activity)
         if coordinates is None:
             return
+        ingress_at = self.clock()
         async with _lock_for(coordinates.conversation_lock_namespace):
             result: tuple[str, str, OnboardingState | None] | None = None
             try:
@@ -1513,6 +1529,7 @@ class CalendarHandlers:
                         turn_state,
                         coordinates,
                         workiq,
+                        ingress_at,
                     )
             except WorkIQCleanupError as error:
                 logger.warning(
@@ -1587,10 +1604,17 @@ class CalendarHandlers:
                     and not state.event_create.displayed
                     and outcome == "event_create_confirmation_required"
                 ):
-                    state.event_create.displayed = True
-                    state.event_create.delivery_verified = True
-                    save_state(turn_state, coordinates, state)
-                    await turn_state.conversation.save(context, force=True)
+                    delivered_at = _aware_utc_timestamp(self.clock())
+                    if delivered_at is None:
+                        logger.error(
+                            "Calendar preview delivery clock was not timezone-aware"
+                        )
+                    else:
+                        state.event_create.preview_delivered_at = delivered_at
+                        state.event_create.displayed = True
+                        state.event_create.delivery_verified = True
+                        save_state(turn_state, coordinates, state)
+                        await turn_state.conversation.save(context, force=True)
 
     async def _process_turn(
         self,
@@ -1598,6 +1622,7 @@ class CalendarHandlers:
         turn_state: TurnState,
         coordinates: ActivityCoordinates,
         workiq: CalendarWorkIQ,
+        ingress_at: datetime,
     ) -> tuple[str, str, OnboardingState | None]:
         try:
             identity = await workiq.resolve_identity()
@@ -1701,6 +1726,8 @@ class CalendarHandlers:
             await turn_state.conversation.save(context, force=True)
         if _is_meeting_approval(incoming_text):
             pending = state.event_create
+            approval_sent_at = _aware_utc_timestamp(context.activity.timestamp)
+            approval_ingress_at = _aware_utc_timestamp(ingress_at)
             if pending is None:
                 reply = (
                     "That preview has expired. Nothing was sent. Please send a "
@@ -1719,9 +1746,46 @@ class CalendarHandlers:
                     "so I did not create it. Send the complete request again."
                 )
                 outcome = "event_create_preview_not_delivered"
+            elif pending.preview_delivered_at is None:
+                state.event_create = None
+                reply = (
+                    "That meeting preview does not have verifiable delivery timing, "
+                    "so I did not create it. Send a new complete meeting request for "
+                    "a fresh preview."
+                )
+                outcome = "event_create_preview_delivery_unverified"
+            elif approval_sent_at is None or approval_ingress_at is None:
+                reply = (
+                    "I couldn't verify when that approval was sent, so I did not "
+                    "create the meeting. The current preview is still waiting; "
+                    f'reply exactly **"{MEETING_CREATE_APPROVAL}"** again.'
+                )
+                outcome = "event_create_approval_time_unverified"
+            elif not (
+                pending.preview_delivered_at.astimezone(timezone.utc)
+                < approval_sent_at
+                <= approval_ingress_at
+            ):
+                reply = (
+                    "I couldn't verify that this approval followed the current "
+                    "meeting preview, so I did not create the meeting. The current "
+                    "preview is still waiting; reply exactly "
+                    f'**"{MEETING_CREATE_APPROVAL}"** again.'
+                )
+                outcome = "event_create_approval_not_fresh"
             elif state.timezone_name is None:
                 reply = stage_guidance(state) + " No meeting has been scheduled."
                 outcome = "event_create_timezone_required"
+            elif pending.start.astimezone(timezone.utc) <= self.clock().astimezone(
+                timezone.utc
+            ):
+                state.event_create = None
+                reply = (
+                    "That meeting's start time has already arrived or passed, so I "
+                    "did not create it. Send a new complete meeting request for a "
+                    "future time."
+                )
+                outcome = "event_create_preview_start_expired"
             else:
                 pending.status = EventCreateStatus.IN_PROGRESS
                 pending.confirmation_activity_id = coordinates.activity_id

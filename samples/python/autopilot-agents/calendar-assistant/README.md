@@ -21,6 +21,8 @@ connection check, or an ordinary answer.
   optional repeated per-day hours such as 9 AM–5 PM each day.
 - Manager-only, one literal-email attendee, or mutual availability through
   `getSchedule`.
+- Meeting previews show UTC elapsed duration alongside local wall-clock times,
+  including across daylight-saving transitions.
 - One-time meetings and simple weekly series.
 - Required attendees, plain-text description, display-only location, and a
   Teams meeting preference.
@@ -51,8 +53,10 @@ manager.
 Meeting creation is fail-closed:
 
 1. The assistant resolves all effective fields in the saved Teams timezone.
-2. It sends a preview and records successful delivery.
-3. Only a new activity containing exactly **Approve This Meeting** can proceed.
+2. It sends a preview and records the successful delivery time.
+3. Only a later activity containing exactly **Approve This Meeting** can
+   proceed. Its aware channel timestamp must be after preview delivery and no
+   later than the turn's pre-lock ingress time.
 4. It persists an `in_progress` barrier before calling `create_entity`.
 5. Success requires the documented `201` result and a returned event ID.
 6. An unknown outcome is never retried.
@@ -89,7 +93,7 @@ details, tokens, HTTP bodies, headers, or decoded claims.
 | Day boundaries | Whole-day and weekend read windows are supported. Meeting durations may span multiple local dates. An explicit end clock must identify its local end date; midnight and later-date endpoints are supported. Explicit local clocks in a daylight-saving gap or repeated hour are rejected. A one-time duration may preserve a known repeated-hour endpoint; a weekly series cannot use an ambiguous repeated-hour wall clock. |
 | Daily read filters | A separate 9 AM–5 PM each-day filter intersects the dated outer window and never combines excluded nights. An end at midnight means the next local midnight. Single-sided after/before filters keep the same per-day behavior. |
 | Recurrence | One-time or weekly interval 1; explicit weekday, optional end date, otherwise disclosed as no end date. |
-| Approval | One delivered preview, replaced by a newer complete request, expires after 10 minutes, and requires exact **Approve This Meeting**. |
+| Approval | One delivered preview, replaced by a newer complete request, expires after 10 minutes, and requires a later activity containing exact **Approve This Meeting**. A legacy preview without a delivery watermark must be replaced. Missing, malformed, or clock-skewed channel timing is rejected without creation, as is a saved start time that has arrived or passed. |
 | Location | Display text only, not a room reservation. |
 | Teams meeting | Requests `teamsForBusiness`; a missing join URL is reported as unverified. |
 
