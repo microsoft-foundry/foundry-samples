@@ -325,11 +325,18 @@ After source changes:
 python -m compileall -q agent main.py
 azd package
 azd deploy
+.\scripts\stop-agent-sessions.ps1 -AgentName calendar-assistant-autopilot
 azd ai agent show --output json
 ```
 
 `azd package` is local packaging; it does not provision, upload, publish, or
 change Microsoft 365 data. Review the package contents before deployment.
+
+Existing hosted sessions may remain attached to the previous sandbox after a
+redeployment. Stop them so the next invocation uses the latest active version;
+this preserves the logical session and persisted state. Pass `-Environment`
+when targeting a non-current azd environment. Do not delete sessions as an
+update step.
 
 For a deployed update, confirm the selected azd environment before deployment,
 then compare the service/version reported by `azd ai agent show` with the
