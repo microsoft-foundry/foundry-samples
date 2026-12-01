@@ -14,9 +14,12 @@ tests:
           pull_number: 6963
           focus: security
         assertions:
+          # CI captures azd's default invoke output, which prints SSE data
+          # without the "event:" lines, so assert on the review payload.
           - source: raw
-            type: contains
-            value: "event: review"
+            type: regex
+            value: '"findings"\s*:\s*\['
+            min_matches: 1
           - source: raw
             type: regex
             value: '"verdict"\s*:\s*"(no_issues|comments|concerns)"'
