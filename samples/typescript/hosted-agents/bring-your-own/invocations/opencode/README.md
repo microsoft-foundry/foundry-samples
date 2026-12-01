@@ -40,9 +40,10 @@ headlessly; model shell, web, and interactive approval tools are disabled.
 
 ## Try the seat-billing example
 
-The `demo/` directory is a small repository fixture. Its monthly quote currently charges for
-suspended seats, and `npm test` fails until that bug is fixed. Copy the contents of `demo/`
-into a new isolated GitHub repository you own, push its default branch, and open an issue:
+The `demo/` directory is a small seat-billing repository fixture. Its `monthlySeatCost`
+function currently bills suspended seats, and `npm test` fails until that bug is fixed. Copy the
+contents of `demo/` into a new isolated GitHub repository you own, push its default branch, and
+open an issue:
 
 > **Title:** Do not bill suspended seats
 >
@@ -108,6 +109,7 @@ azd env set AZURE_SUBSCRIPTION_ID "YOUR-SUBSCRIPTION-ID"
 azd env set AZURE_RESOURCE_GROUP "YOUR-RESOURCE-GROUP"
 azd env set AZURE_AI_ACCOUNT_NAME "YOUR-ACCOUNT"
 azd env set AZURE_AI_PROJECT_NAME "YOUR-PROJECT"
+azd env set AZURE_AI_PROJECT_ID "/subscriptions/YOUR-SUBSCRIPTION-ID/resourceGroups/YOUR-RESOURCE-GROUP/providers/Microsoft.CognitiveServices/accounts/YOUR-ACCOUNT/projects/YOUR-PROJECT"
 azd env set AZURE_CONTAINER_REGISTRY_ENDPOINT "YOUR-REGISTRY.azurecr.io"
 azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "YOUR-MODEL-DEPLOYMENT"
 azd env set GITHUB_REPOSITORY "YOUR-OWNER/YOUR-TEST-REPOSITORY"
@@ -116,7 +118,9 @@ azd deploy
 azd ai agent invoke --protocol invocations "Fix issue #1"
 ```
 
-The hosted agent identity needs project permissions for model inference. Foundry injects
+The deployed agent identity can call model deployments in its own project without an extra
+role assignment; see [hosted agent permissions](https://learn.microsoft.com/azure/foundry/agents/concepts/hosted-agent-permissions).
+Callers need a role such as **Foundry User** to invoke the agent. Foundry injects
 `FOUNDRY_PROJECT_ENDPOINT` into the container; for local use, `AZURE_AI_PROJECT_ENDPOINT` is
 also accepted when `FOUNDRY_PROJECT_ENDPOINT` is not set.
 

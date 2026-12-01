@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { monthlySeatCost } from "./quote.js";
+import { monthlySeatCost } from "./seat-billing.js";
 
-test("monthly quote excludes suspended seats", () => {
+test("monthly seat cost excludes suspended seats", () => {
   const seats = [
     { user: "Alex", status: "active" },
     { user: "Morgan", status: "suspended" },

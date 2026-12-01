@@ -22,7 +22,7 @@ const settings: Settings = {
 const issue: Issue = {
   number: 7,
   title: "Do not bill suspended seats",
-  body: "Only active seats should be included in the monthly quote.",
+  body: "Only active seats should be included in the monthly bill.",
 };
 
 async function setup(t: test.TestContext, testBehavior?: "mutate" | "ignored") {
@@ -39,7 +39,7 @@ async function setup(t: test.TestContext, testBehavior?: "mutate" | "ignored") {
     manifest.scripts.test = "node --test && node check.cjs";
     await writeFile(join(work, "package.json"), JSON.stringify(manifest));
     if (testBehavior === "mutate") {
-      await writeFile(join(work, "check.cjs"), "require('fs').appendFileSync('quote.js', '\\n// changed by tests\\n');\n");
+      await writeFile(join(work, "check.cjs"), "require('fs').appendFileSync('seat-billing.js', '\\n// changed by tests\\n');\n");
     } else {
       await writeFile(join(work, ".gitignore"), "local-helper.tmp\n");
       await writeFile(join(work, "check.cjs"), "if (!require('fs').existsSync('local-helper.tmp')) throw Error('missing local helper');\n");
@@ -108,9 +108,9 @@ async function setup(t: test.TestContext, testBehavior?: "mutate" | "ignored") {
   return { root, work, remote, git, github: new FakeGitHub() };
 }
 
-async function fixQuote(_settings: Settings, _issue: Issue, workspace: string) {
+async function fixSeatBilling(_settings: Settings, _issue: Issue, workspace: string) {
   await writeFile(
-    join(workspace, "quote.js"),
+    join(workspace, "seat-billing.js"),
     'export function monthlySeatCost(seats, pricePerSeat) {\n  return seats.filter((seat) => seat.status === "active").length * pricePerSeat;\n}\n',
   );
 }
@@ -131,7 +131,7 @@ test("publishes the tested seat-billing fix as a draft PR", async (t) => {
     allowFileProtocol: true,
     runAgent: async (config, workIssue, directory, configDirectory, signal) => {
       workspace = directory;
-      await fixQuote(config, workIssue, directory);
+      await fixSeatBilling(config, workIssue, directory);
       signal.throwIfAborted();
       assert.notEqual(configDirectory, directory);
     },
@@ -141,11 +141,11 @@ test("publishes the tested seat-billing fix as a draft PR", async (t) => {
   assert.equal(fixture.github.createCalls, 1);
   assert.ok(stages.includes("Running npm test."));
   const committed = await fixture.git([
-    "--git-dir", fixture.remote, "show", `${issueBranch(7)}:quote.js`,
+    "--git-dir", fixture.remote, "show", `${issueBranch(7)}:seat-billing.js`,
   ]);
   assert.match(committed, /seat\.status === "active"/);
   assert.match((await fixture.github.getBranchCommit(7))?.message ?? "", /FHA-OpenCode-Test: npm test/);
-  await assert.rejects(readFile(join(dirname(workspace), "workspace", "quote.js")), { code: "ENOENT" });
+  await assert.rejects(readFile(join(dirname(workspace), "workspace", "seat-billing.js")), { code: "ENOENT" });
 });
 
 test("does not publish when the candidate still fails npm test", async (t) => {
@@ -155,9 +155,9 @@ test("does not publish when the candidate still fails npm test", async (t) => {
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
     runAgent: async (_config, _issue, workspace) => {
-      await writeFile(join(workspace, "quote.js"), 'export function monthlySeatCost(seats, price) { return seats.length * price; }\n');
+      await writeFile(join(workspace, "seat-billing.js"), 'export function monthlySeatCost(seats, price) { return seats.length * price; }\n');
     },
-  }), /monthly quote excludes suspended seats/);
+  }), /monthly seat cost excludes suspended seats/);
   assert.equal(await fixture.github.getBranchCommit(7), undefined);
   assert.equal(fixture.github.createCalls, 0);
 });
@@ -182,7 +182,7 @@ test("rejects a changed test script and changes made during testing", async (t) 
     github: changedTree.github,
     remoteUrl: changedTree.remote,
     allowFileProtocol: true,
-    runAgent: fixQuote,
+    runAgent: fixSeatBilling,
   }), /changed during testing/);
   assert.equal(await changedTree.github.getBranchCommit(7), undefined);
 });
@@ -194,7 +194,7 @@ test("tests a clean clone rather than ignored files left in the model workspace"
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
     runAgent: async (config, workIssue, workspace) => {
-      await fixQuote(config, workIssue, workspace);
+      await fixSeatBilling(config, workIssue, workspace);
       await writeFile(join(workspace, "local-helper.tmp"), "unpublished file");
     },
   }), /missing local helper/);
@@ -211,7 +211,7 @@ test("recovers a pushed branch after PR creation fails without rerunning OpenCod
     allowFileProtocol: true,
     runAgent: async (config: Settings, workIssue: Issue, directory: string) => {
       agentRuns++;
-      await fixQuote(config, workIssue, directory);
+      await fixSeatBilling(config, workIssue, directory);
     },
   };
   await assert.rejects(
@@ -288,7 +288,7 @@ test("retests a changed recovery branch before opening a PR", async (t) => {
     github: fixture.github,
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
-    runAgent: fixQuote,
+    runAgent: fixSeatBilling,
   };
   await assert.rejects(
     runWorker(settings, 7, new AbortController().signal, () => {}, options),
@@ -297,10 +297,10 @@ test("retests a changed recovery branch before opening a PR", async (t) => {
   await fixture.git(["fetch", fixture.remote, issueBranch(7)], fixture.work);
   await fixture.git(["switch", "-c", "modified-recovery", "FETCH_HEAD"], fixture.work);
   await writeFile(
-    join(fixture.work, "quote.js"),
+    join(fixture.work, "seat-billing.js"),
     "export function monthlySeatCost(seats, price) { return seats.length * price; }\n",
   );
-  await fixture.git(["add", "quote.js"], fixture.work);
+  await fixture.git(["add", "seat-billing.js"], fixture.work);
   await fixture.git([
     "-c", "user.name=Test",
     "-c", "user.email=test@example.com",
@@ -311,7 +311,7 @@ test("retests a changed recovery branch before opening a PR", async (t) => {
 
   await assert.rejects(
     runWorker(settings, 7, new AbortController().signal, () => {}, options),
-    /monthly quote excludes suspended seats/,
+    /monthly seat cost excludes suspended seats/,
   );
   assert.equal(fixture.github.createCalls, 1);
 });
@@ -346,7 +346,7 @@ test("refuses an unrelated existing branch and does not publish empty changes", 
     github: conflict.github,
     remoteUrl: conflict.remote,
     allowFileProtocol: true,
-    runAgent: fixQuote,
+    runAgent: fixSeatBilling,
   }), /already exists/);
   assert.equal(conflict.github.createCalls, 0);
 
@@ -369,7 +369,7 @@ test("does not overwrite a branch created while the agent is working", async (t)
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
     runAgent: async (config, workIssue, workspace) => {
-      await fixQuote(config, workIssue, workspace);
+      await fixSeatBilling(config, workIssue, workspace);
       await fixture.git(["push", fixture.remote, `HEAD:refs/heads/${issueBranch(7)}`], fixture.work);
     },
   }), /git failed/);
@@ -384,14 +384,14 @@ test("reports a branch that moves while the draft PR is created", async (t) => {
     github: fixture.github,
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
-    runAgent: fixQuote,
+    runAgent: fixSeatBilling,
   }), /branch changed while opening .*pull\/42/);
   assert.equal(fixture.github.createCalls, 1);
   await assert.rejects(runWorker(settings, 7, new AbortController().signal, () => {}, {
     github: fixture.github,
     remoteUrl: fixture.remote,
     allowFileProtocol: true,
-    runAgent: fixQuote,
+    runAgent: fixSeatBilling,
   }), /differs from its PR head/);
 });
 
@@ -416,6 +416,6 @@ test("cancellation removes the temporary workspace and never opens a PR", async 
   await started;
   controller.abort(new Error("test cancellation"));
   await assert.rejects(run, /test cancellation/);
-  await assert.rejects(readFile(join(workspace, "quote.js")), { code: "ENOENT" });
+  await assert.rejects(readFile(join(workspace, "seat-billing.js")), { code: "ENOENT" });
   assert.equal(fixture.github.createCalls, 0);
 });
