@@ -36,7 +36,7 @@ The model provider targets `<FOUNDRY_PROJECT_ENDPOINT>/openai/v1` and obtains an
 1. A Foundry project with a model deployment. The included `azure.yaml` provisions `gpt-5.4-mini` by default.
 2. Node.js 22 or later and npm.
 3. [Azure Developer CLI (`azd`) 1.27.1 or later](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd), the `microsoft.foundry` extension, and Azure CLI.
-4. An identity with access to the Foundry project. For a deployed agent, grant the agent's managed identity the required model-inference role on the project.
+4. An identity with access to the Foundry project. Locally, your Azure CLI sign-in needs a model-inference role on the project, such as **Foundry User** (formerly Azure AI User). A deployed agent calls the model with its own agent identity, which can use models in its own project without a role assignment; see [Hosted agent permissions](https://learn.microsoft.com/azure/foundry/agents/concepts/hosted-agent-permissions).
 
 ## Run locally
 
