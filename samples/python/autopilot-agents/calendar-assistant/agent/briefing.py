@@ -17,6 +17,7 @@ from .date_windows import (
     local_date_start,
     valid_daily_time_bounds,
 )
+from .time_display import interval_needs_zone_labels, zone_label
 
 MAX_DISPLAY_ITEMS = 20
 MAX_REPLY_CHARS = 12_000
@@ -124,11 +125,16 @@ def _event_time(
         return "All day"
     start_at = event.start.astimezone(zone) if zone else event.start
     end_at = event.end.astimezone(zone) if zone else event.end
+    includes_zones = interval_needs_zone_labels(start_at, end_at)
     start = start_at.strftime("%I:%M %p").lstrip("0")
     end = end_at.strftime("%I:%M %p").lstrip("0")
     if start_at.date() != end_at.date():
         start = start.replace(":00 ", " ")
         end = end.replace(":00 ", " ")
+    if includes_zones:
+        start += f" {zone_label(start_at)}"
+        end += f" {zone_label(end_at)}"
+    if start_at.date() != end_at.date():
         end_with_date = (
             f"{end_at.strftime('%A, %B')} {end_at.day}, {end_at.year} at {end}"
         )
@@ -139,7 +145,7 @@ def _event_time(
             f"{start_at.year} at {start}"
         )
         return f"{start_with_date}–{end_with_date}"
-    if start[-2:] == end[-2:]:
+    if not includes_zones and start[-2:] == end[-2:]:
         start = start[:-3]
     return f"{start}–{end}"
 

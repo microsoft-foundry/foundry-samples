@@ -319,10 +319,24 @@ unsupported.
 
 ## Update and verify
 
-After source changes:
+From this sample's directory, prepare a local environment and run the offline
+checks. On Windows, the tests need the `tzdata` package installed below; this
+local prerequisite does not change `requirements.txt` or the hosted runtime.
 
 ```powershell
-python -m compileall -q agent main.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install tzdata
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m compileall -q agent main.py
+```
+
+The offline tests mock identity, model, and provider effects; no Azure or
+Microsoft 365 access is needed.
+
+For a deployment update:
+
+```powershell
 azd package
 azd deploy
 .\scripts\stop-agent-sessions.ps1 -AgentName calendar-assistant-autopilot

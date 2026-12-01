@@ -61,4 +61,5 @@ These instructions apply only to Calendar Assistant.
 - Keep `requirements.txt` fully pinned. Do not change auth scopes, service keys,
   runtime, model selection, permissions, or resource provisioning behavior as
   incidental cleanup.
-- Validate with private external tests and local compile/package checks.
+- Validate with `python -m unittest discover -s tests -v` and local
+  compile/package checks.

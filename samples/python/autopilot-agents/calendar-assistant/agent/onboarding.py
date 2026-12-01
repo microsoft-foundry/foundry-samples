@@ -733,6 +733,7 @@ class ModelInterpreter:
                             input=model_input,
                             text_format=ModelInterpretationResult,
                             max_output_tokens=MODEL_OUTPUT_MAX_TOKENS,
+                            store=False,
                         )
         except RateLimitError as error:
             raise InterpretationUnavailable(

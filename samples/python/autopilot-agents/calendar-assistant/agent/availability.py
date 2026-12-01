@@ -25,6 +25,7 @@ from .date_windows import (
     local_date_start,
     valid_daily_time_bounds,
 )
+from .time_display import interval_needs_zone_labels, zone_label
 
 MAX_SEARCH_DAYS = MAX_MEETING_SEARCH_DAYS
 MAX_SUGGESTIONS = 3
@@ -453,17 +454,22 @@ def _display_date_range(start: date, end: date) -> str:
 
 
 def _display_interval(start: datetime, end: datetime) -> str:
+    includes_zones = interval_needs_zone_labels(start, end)
+    start_text = _display_time(start.timetz().replace(tzinfo=None))
+    end_text = _display_time(end.timetz().replace(tzinfo=None))
+    if includes_zones:
+        start_text += f" {zone_label(start)}"
+        end_text += f" {zone_label(end)}"
     if start.date() != end.date():
         return (
             f"{_display_date(start.date())} at "
-            f"{_display_time(start.timetz().replace(tzinfo=None))}–"
+            f"{start_text}–"
             f"{_display_date(end.date())} at "
-            f"{_display_time(end.timetz().replace(tzinfo=None))}"
+            f"{end_text}"
         )
-    return _display_time_range(
-        start.timetz().replace(tzinfo=None),
-        end.timetz().replace(tzinfo=None),
-    )
+    if not includes_zones and start_text[-2:] == end_text[-2:]:
+        start_text = start_text[:-3]
+    return f"{start_text}–{end_text}"
 
 
 def _display_exact_interval(start: datetime, end: datetime) -> str:
@@ -472,12 +478,26 @@ def _display_exact_interval(start: datetime, end: datetime) -> str:
             f"{_display_plain_date(start.date())} at "
             f"{_display_interval(start, end)}"
         )
+    start_text = _display_time(start.timetz().replace(tzinfo=None))
+    end_text = _display_time(end.timetz().replace(tzinfo=None))
+    if interval_needs_zone_labels(start, end):
+        start_text += f" {zone_label(start)}"
+        end_text += f" {zone_label(end)}"
     return (
         f"{_display_plain_date(start.date())} at "
-        f"{_display_time(start.timetz().replace(tzinfo=None))}–"
+        f"{start_text}–"
         f"{_display_plain_date(end.date())} at "
-        f"{_display_time(end.timetz().replace(tzinfo=None))}"
+        f"{end_text}"
     )
+
+
+def _display_end_of_day_interval(start: datetime, end: datetime) -> str:
+    includes_zones = interval_needs_zone_labels(start, end)
+    start_text = _display_time(start.timetz().replace(tzinfo=None))
+    if includes_zones:
+        start_text += f" {zone_label(start)}"
+    end_label = f" {zone_label(end)}" if includes_zones else ""
+    return f"{start_text}–midnight{end_label} (end of day)"
 
 
 def _display_suggestion_interval(start: datetime, end: datetime) -> str:
@@ -489,10 +509,7 @@ def _display_suggestion_interval(start: datetime, end: datetime) -> str:
         and end.astimezone(timezone.utc)
         == local_date_start(end.date(), zone).astimezone(timezone.utc)
     ):
-        return (
-            f"{_display_time(start.timetz().replace(tzinfo=None))}–"
-            "midnight (end of day)"
-        )
+        return _display_end_of_day_interval(start, end)
     return _display_interval(start, end)
 
 
@@ -523,11 +540,19 @@ def _free_display_intervals(
 
 
 def _display_free_interval(interval: _FreeDisplayInterval) -> str:
-    start_text = _display_time(interval.start.timetz().replace(tzinfo=None))
     if interval.end_of_day:
-        return f"{start_text}–midnight (end of day)"
+        return _display_end_of_day_interval(interval.start, interval.end)
+    includes_zones = interval_needs_zone_labels(interval.start, interval.end)
+    start_text = _display_time(interval.start.timetz().replace(tzinfo=None))
     end_text = _display_time(interval.end.timetz().replace(tzinfo=None))
-    if start_text != "12 AM" and start_text[-2:] == end_text[-2:]:
+    if includes_zones:
+        start_text += f" {zone_label(interval.start)}"
+        end_text += f" {zone_label(interval.end)}"
+    if (
+        not includes_zones
+        and start_text != "12 AM"
+        and start_text[-2:] == end_text[-2:]
+    ):
         start_text = start_text[:-3]
     return f"{start_text}–{end_text}"
 
