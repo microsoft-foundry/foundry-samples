@@ -175,7 +175,7 @@ See [`langgraph/README.md`](langgraph/) for the full list and the local-run guid
 | Sample                                                                  | What it shows                                                                                                                          |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | **[Chat](langgraph/responses/01-langgraph-chat/)**                      | Minimal LangGraph agent with two local tools (`get_current_time`, `calculator`); multi-turn via `previous_response_id`.                |
-| **[LangGraph Toolbox](langgraph/responses/02-langgraph-toolbox/)**      | LangGraph agent wired to a Foundry Toolbox (`web_search` + connection-backed GitHub Copilot MCP) via `AzureAIProjectToolbox`.          |
+| **[LangGraph Toolbox](langgraph/responses/02-langgraph-toolbox/)**      | LangGraph agent loading remote tools (`web_search`, Microsoft Learn MCP) and on-demand Agent Skills from a Foundry Toolbox via `AzureAIProjectToolbox`. |
 | **[Workflows](langgraph/responses/05-workflows/)**                      | Custom `StateGraph` chaining three specialized LLM nodes — slogan writer, legal reviewer, formatter — each seeing only the prior agent's output. |
 | **[Files](langgraph/responses/06-files/)**                              | LangGraph agent with local filesystem tools and a Foundry-Toolbox `code_interpreter` for session-uploaded files.                       |
 | **[Human-in-the-Loop](langgraph/responses/07-human-in-the-loop/)**      | `StateGraph` that drafts a proposal and pauses for approval via `langgraph.types.interrupt`, serialized as `mcp_approval_request` + `function_call`. |
@@ -215,6 +215,13 @@ Already built an agent with CrewAI or your own code? The protocol SDKs (`azure-a
 | **[Background Agent](bring-your-own/responses/background-agent/)** | Long-running background processing with async execution.                                                                     |
 | **[Env Vars Agent](bring-your-own/responses/env-vars-agent/)**     | Reads env vars injected by Foundry's connection-templated secret resolver. Covers ApiKey + CustomKeys connections and a kind-aware safety policy (whole value for `metadata`/`target`, fingerprint only for `credentials`). |
 | **[Browser Automation](bring-your-own/responses/browser-automation/)** | Browser automation agent using Toolbox MCP for session lifecycle and playwright-cli for browser commands. Supports multi-session, form filling, and web scraping. |
+
+### Native A2A protocol
+
+| Sample | What it shows |
+| --- | --- |
+| **[Native A2A Echo](bring-your-own/a2a/echo/)** | Deterministic Echo in a completed A2A Task, with native Task retrieval and no model or Toolbox. |
+| **[Copilot Travel Planner with Web Search](bring-your-own/a2a/travel-planner-web-search/)** | Direct A2A specialist collaboration, bounded Toolbox web search, cited research and versioned user-isolated saved trips. |
 
 ### Invocations protocol
 
