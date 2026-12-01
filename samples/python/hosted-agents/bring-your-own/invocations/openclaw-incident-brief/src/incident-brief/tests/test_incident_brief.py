@@ -127,7 +127,8 @@ async def test_hosted_session_mismatch_is_rejected(client, monkeypatch):
     assert response.status_code == 400
 
 
-async def test_cancellation_stops_the_in_flight_model_call():
+@pytest.mark.parametrize("signal", ["cancel", "shutdown"])
+async def test_cancellation_or_shutdown_stops_the_in_flight_model_call(signal):
     started, closed = asyncio.Event(), asyncio.Event()
 
     class Responses:
@@ -144,7 +145,7 @@ async def test_cancellation_stops_the_in_flight_model_call():
     ctx = TaskContext(task_id="task", session_id="session", input={})
     task = asyncio.create_task(main.call_model(ctx, Client(), "model", "instructions", "input"))
     await asyncio.wait_for(started.wait(), timeout=10)
-    ctx.cancel.set()
+    getattr(ctx, signal).set()
     with pytest.raises(main.TaskInterrupted):
         await asyncio.wait_for(task, timeout=10)
     assert closed.is_set()

@@ -101,14 +101,18 @@ async def call_model(
             max_output_tokens=2_000,
         )
     )
-    cancellation = asyncio.create_task(ctx.cancel.wait())
+    # Container shutdown sets ctx.shutdown but not ctx.cancel, so watch both.
+    interrupts = {
+        asyncio.create_task(ctx.cancel.wait()),
+        asyncio.create_task(ctx.shutdown.wait()),
+    }
     try:
         done, _ = await asyncio.wait(
-            {model_call, cancellation},
+            {model_call, *interrupts},
             timeout=MODEL_CALL_TIMEOUT_SECONDS,
             return_when=asyncio.FIRST_COMPLETED,
         )
-        if cancellation in done:
+        if done & interrupts:
             raise TaskInterrupted()
         if model_call not in done:
             raise TimeoutError("The model call timed out")
@@ -119,10 +123,10 @@ async def call_model(
             raise ValueError("The model returned no text")
         return response.output_text.strip()
     finally:
-        for pending in (model_call, cancellation):
+        for pending in (model_call, *interrupts):
             if not pending.done():
                 pending.cancel()
-        await asyncio.gather(model_call, cancellation, return_exceptions=True)
+        await asyncio.gather(model_call, *interrupts, return_exceptions=True)
 
 
 async def make_brief(ctx: TaskContext[dict]) -> str:
