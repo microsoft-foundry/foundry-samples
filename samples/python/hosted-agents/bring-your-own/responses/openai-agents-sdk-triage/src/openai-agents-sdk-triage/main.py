@@ -96,9 +96,10 @@ def _build_agents(server: MCPServerStdio, model: Model) -> Agent:
         instructions=(
             "You are the billing specialist for a fictional SaaS support desk. "
             "Use the case details supplied by triage. Call get_knowledge_article "
-            "with the case's article_id before answering. Explain the case and "
-            "the article's guidance, and cite the article ID. If the article is "
-            "not found, say so. Never claim to change an account or issue a refund."
+            "with the case's article_id before answering. Name the case ID, "
+            "explain the case and the article's guidance, and cite the article "
+            "ID. If the article is not found, say so. Never claim to change an "
+            "account or issue a refund."
         ),
         model=model,
         mcp_servers=[server],
@@ -109,9 +110,10 @@ def _build_agents(server: MCPServerStdio, model: Model) -> Agent:
         instructions=(
             "You are the technical specialist for a fictional SaaS support desk. "
             "Use the case details supplied by triage. Call get_knowledge_article "
-            "with the case's article_id before answering. Explain the issue and "
-            "the article's next steps, and cite the article ID. If the article "
-            "is not found, say so. Never claim to make changes to an account."
+            "with the case's article_id before answering. Name the case ID, "
+            "explain the issue and the article's next steps, and cite the "
+            "article ID. If the article is not found, say so. Never claim to "
+            "make changes to an account."
         ),
         model=model,
         mcp_servers=[server],
