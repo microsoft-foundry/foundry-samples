@@ -40,7 +40,7 @@ param developerIpCidr string = ''
 param projectPrincipalId string = ''
 
 // ---- ACR Resource ----
-resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+resource containerRegistry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
   name: acrName
   location: location
   sku: {
@@ -48,6 +48,13 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' =
   }
   properties: {
     adminUserEnabled: false
+    anonymousPullEnabled: false
+    policies: {
+      // Only accept ACR-audience Entra tokens; ARM-audience tokens are not needed for pull/push.
+      azureADAuthenticationAsArmPolicy: {
+        status: 'disabled'
+      }
+    }
     publicNetworkAccess: empty(developerIpCidr) ? 'Disabled' : 'Enabled'
     networkRuleBypassOptions: 'AzureServices'
     networkRuleSet: empty(developerIpCidr) ? null : {
