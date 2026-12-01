@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "A stdio MCP server that submits release evidence to a Foundry Hosted Agent."
 requires-python = ">=3.12"
 dependencies = [
+    "aiohttp>=3.10,<4",
     "azure-identity>=1.25,<2",
     "httpx>=0.27,<1",
     "mcp>=1.15,<2",
