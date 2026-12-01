@@ -204,3 +204,26 @@ async def test_model_output_is_always_labeled_as_a_human_review_draft(monkeypatc
     draft = await main.make_review(ctx)
     assert draft.startswith("Draft for human review - not an approval.")
     assert "Risks to review" in draft
+
+
+async def test_container_shutdown_interrupts_a_blocked_model_call():
+    model_cancelled = asyncio.Event()
+    model_started = asyncio.Event()
+
+    async def create(**_kwargs):
+        model_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            model_cancelled.set()
+
+    ctx = TaskContext(task_id="task-1", session_id="session-1", input={})
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    call = asyncio.create_task(main.call_model(ctx, client, "model", "instructions", "input"))
+    await model_started.wait()
+    ctx.shutdown.set()
+
+    with pytest.raises(main.TaskInterrupted):
+        await call
+    assert model_cancelled.is_set()
+    assert not ctx.cancel.is_set()
