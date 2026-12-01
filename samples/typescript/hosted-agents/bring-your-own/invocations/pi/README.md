@@ -64,9 +64,10 @@ client ──POST /invocations──▶ server.ts ──▶ worker.ts
 
 - A Linux or macOS shell (or WSL on Windows), Node.js 26.4.0 or later, Git 2.25 or later, and npm.
 - A Foundry project with a tool-capable model deployment that supports the Responses API, and
-  an identity that can call it. Locally, that is your Azure CLI sign-in. When deployed, it is the
-  hosted agent's identity, which needs a model-inference role on the project, such as
-  **Azure AI User**.
+  an identity that can call it. Locally, that is your Azure CLI sign-in, which needs a
+  model-inference role on the project, such as **Foundry User** (formerly Azure AI User). When
+  deployed, the hosted agent's own identity calls the model; it can use models in its own project
+  without a role assignment.
 - The [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
   and its Foundry agents extension for deployment.
 - A public GitHub repository with a dependency-free JavaScript module to test. The tests can import
@@ -108,7 +109,8 @@ curl -N http://localhost:8088/invocations \
 
 `repository` may be omitted when only one repository is allowed, and `ref` defaults to the
 repository's default branch (`HEAD`). A plain-text body, or JSON with only an `input` or `message`
-string, is treated as the target path.
+string, is treated as the target path. `azd ai agent invoke` sends a positional message as a
+`text/plain` body, and sends an `--input-file` JSON document as `application/json`.
 
 ## Configuration
 
@@ -169,6 +171,7 @@ azd env set AZURE_SUBSCRIPTION_ID "YOUR-SUBSCRIPTION-ID"
 azd env set AZURE_RESOURCE_GROUP "YOUR-RESOURCE-GROUP"
 azd env set AZURE_AI_ACCOUNT_NAME "YOUR-ACCOUNT"
 azd env set AZURE_AI_PROJECT_NAME "YOUR-PROJECT"
+azd env set AZURE_AI_PROJECT_ID "/subscriptions/YOUR-SUBSCRIPTION-ID/resourceGroups/YOUR-RESOURCE-GROUP/providers/Microsoft.CognitiveServices/accounts/YOUR-ACCOUNT/projects/YOUR-PROJECT"
 azd env set AZURE_CONTAINER_REGISTRY_ENDPOINT "YOUR-REGISTRY.azurecr.io"
 azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "YOUR-MODEL-DEPLOYMENT"
 azd env set ALLOWED_GITHUB_REPOSITORIES "microsoft-foundry/foundry-samples"
@@ -180,10 +183,12 @@ azd ai agent invoke --protocol invocations \
 The included `azure.yaml` can alternatively provision a project and a default `gpt-5.4-mini`
 deployment with `azd provision`.
 
-**RBAC:** the hosted agent calls the model as its own identity, so that identity needs
-model-inference permission on the project, for example the **Azure AI User** role. Calling the
-agent requires permission to invoke agents in the project. The worker needs no GitHub
-credentials and no other Azure permissions.
+**RBAC:** the hosted agent calls the model as its own agent identity. Foundry grants that identity
+model inference in its own project by default, so no role assignment is needed when the model
+deployment is in the same project. Callers need permission to invoke agents in the project, such
+as the **Foundry Agent Consumer** or **Foundry User** role. See
+[Hosted agent permissions](https://learn.microsoft.com/azure/foundry/agents/concepts/hosted-agent-permissions).
+The worker needs no GitHub credentials and no other Azure permissions.
 
 ## Security model
 

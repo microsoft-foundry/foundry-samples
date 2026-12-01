@@ -30,7 +30,7 @@ export function parseJob(body: unknown, settings: Settings): Job {
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
     throw new RequestError('Provide {"target":"path/to/module.mjs"} and optionally "repository" and "ref".');
   }
-  // Text clients such as `azd ai agent invoke` may wrap the target path in `input` or `message`.
+  // Generic invocation clients may wrap the target path in an `input` or `message` string.
   const { input, message } = fields as Record<string, unknown>;
   const text = input ?? message;
   if (!("target" in fields) && typeof text === "string") {
