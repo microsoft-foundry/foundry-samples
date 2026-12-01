@@ -4,8 +4,10 @@ This project is a **Microsoft Foundry hosted agent** — a containerized AI agen
 
 ## Key files
 
-- `src/toolbox-langgraph/main.py` — async graph factory and Toolbox setup
+- `src/toolbox-langgraph/main.py` — async graph factory, Toolbox tools, and on-demand skill loading
 - `src/toolbox-langgraph/langgraph.json` — graph entrypoint configuration
+- `src/toolbox-langgraph/toolbox.yaml` — Toolbox tool and skill configuration
+- `src/toolbox-langgraph/skill-src/release-notes/SKILL.md` — bundled skill source to upload to Foundry
 - `src/toolbox-langgraph/Dockerfile` — container definition
 
 ## Development workflow

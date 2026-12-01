@@ -25,6 +25,7 @@ services:
         - LangGraph
         - LangChain
         - Toolbox
+        - Agent Skills
         - MCP
         - Microsoft Foundry
         - Python
@@ -39,7 +40,7 @@ services:
     kind: hosted
     name: toolbox-langgraph
     displayName: LangGraph Toolbox Agent (Responses)
-    description: LangGraph ReAct agent wired to a Foundry Toolbox in Microsoft Foundry. The toolbox exposes `web_search` plus a connection-backed GitHub Copilot MCP tool. Tools are loaded via langchain_azure_ai.tools.AzureAIProjectToolbox and hosted on Foundry over the Responses protocol.
+    description: LangGraph ReAct agent wired to a Foundry Toolbox in Microsoft Foundry. Loads remote tools (web_search, Microsoft Learn MCP) and on-demand Agent Skills from the same Toolbox via langchain_azure_ai.tools.AzureAIProjectToolbox and hosts over the Responses protocol.
     protocols:
       - protocol: responses
         version: 2.0.0
