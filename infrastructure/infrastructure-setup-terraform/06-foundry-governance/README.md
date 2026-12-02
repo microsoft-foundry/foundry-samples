@@ -12,7 +12,7 @@ Prerequisites: Terraform 1.10+, Azure CLI signed in, and **Owner** or **Resource
 cd code
 cp audit-baseline.tfvars my.tfvars   # replace subscription_id and the example values
 terraform init
-terraform plan  -var-file=my.tfvars
+terraform plan -var-file=my.tfvars
 terraform apply -var-file=my.tfvars
 ```
 

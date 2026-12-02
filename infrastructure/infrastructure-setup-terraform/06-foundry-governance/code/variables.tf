@@ -7,6 +7,11 @@ variable "resource_group_name" {
   description = "Optional. Resource group in the subscription to scope the assignments to. null = whole subscription. Ignored when foundry_resource_ids is set."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.resource_group_name == null ? true : trimspace(var.resource_group_name) != ""
+    error_message = "resource_group_name must be a resource group name, or null (omit it) to assign at the whole subscription. An empty string is not allowed."
+  }
 }
 
 variable "foundry_resource_ids" {
