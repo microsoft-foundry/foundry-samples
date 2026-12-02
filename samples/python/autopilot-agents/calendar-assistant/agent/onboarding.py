@@ -109,6 +109,10 @@ Use exactly five outcomes:
    explicit nonnegative number of local dates after the start date: 0 means
    the same date, 1 means the next date, 2 means two dates later, and so on.
    Leave it null only when using a duration or when the endpoint is incomplete.
+   Set invite_requested true only when the user asks to invite or send
+   invitations to specific people or groups. Set it false for "no attendees",
+   "just me", "no invitees", or a bare create-invite/event/hold/block request
+   that names nobody.
    Do not guess that an earlier end clock is on a later date. Weekly recurrence
    may have one weekday and an optional explicit end date; no end date means
    no end date. Existing-event changes use else. Never claim the meeting was
