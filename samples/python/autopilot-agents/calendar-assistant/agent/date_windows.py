@@ -495,6 +495,8 @@ def valid_daily_time_bounds(
     start: time | None,
     end: time | None,
 ) -> bool:
-    if start is None or end is None:
-        return start is end
+    if start is None:
+        return end is None or end > time.min
+    if end is None:
+        return True
     return start < end or (start > time.min and end == time.min)

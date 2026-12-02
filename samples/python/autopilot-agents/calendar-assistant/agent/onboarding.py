@@ -58,10 +58,12 @@ Use exactly five outcomes:
    date range. Resolve relative and yearless dates using current_local_date.
    Use paired window_start_time/window_end_time only when the user gives one
    continuous dated interval with explicit endpoint clocks, such as November
-   16 at 11 PM until November 17 at 12:01 AM. Preserve optional paired daily
-   clock bounds only for a local-time slice repeated on every selected date,
-   such as November 16 through 18 between 9 AM and 5 PM each day. Never
-   broaden either kind of time bound to a whole-day briefing.
+   16 at 11 PM until November 17 at 12:01 AM. Preserve optional daily clock
+   bounds for a local-time slice repeated on every selected date: use
+   daily_start_time alone for "after", daily_end_time alone for "before", or
+   both for a bounded slice such as 9 AM to 5 PM each day. A before-midnight
+   bound alone is a whole day, so use else to request a whole-day briefing
+   instead. Never broaden either kind of time bound to a whole-day briefing.
 
 3. suggest_times
    Report calendar availability. Resolve inclusive local dates. A general
@@ -298,6 +300,10 @@ class BriefingProposal(BaseModel):
             self.window_start_time,
             self.window_end_time,
         )
+        if self.window_start_time is not None and (
+            self.daily_start_time is not None or self.daily_end_time is not None
+        ):
+            raise ValueError("Continuous and repeated daily bounds cannot be combined")
         return self
 
 

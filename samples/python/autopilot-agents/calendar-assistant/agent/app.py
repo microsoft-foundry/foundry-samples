@@ -63,6 +63,7 @@ from .date_windows import (
     DateWindowTooWideError,
     compile_exact_duration_window,
     next_named_weekday,
+    valid_daily_time_bounds,
 )
 from .onboarding import (
     ActivityCoordinates,
@@ -727,24 +728,25 @@ def _has_active_meeting_preview(state: OnboardingState) -> bool:
 def _store_calendar_clarification(
     request: BriefingProposal | SuggestTimesProposal,
 ) -> tuple[str, str] | None:
-    if isinstance(request, BriefingProposal) and (
-        (request.daily_start_time is None) != (request.daily_end_time is None)
-        or (
-            request.daily_start_time is not None
-            and request.daily_end_time is not None
-            and request.daily_start_time >= request.daily_end_time
-            and not (
-                request.daily_start_time > "00:00" and request.daily_end_time == "00:00"
+    if isinstance(request, BriefingProposal):
+        daily_start = (
+            time.fromisoformat(request.daily_start_time)
+            if request.daily_start_time is not None
+            else None
+        )
+        daily_end = (
+            time.fromisoformat(request.daily_end_time)
+            if request.daily_end_time is not None
+            else None
+        )
+        if not valid_daily_time_bounds(daily_start, daily_end):
+            return (
+                "I couldn't use that time window. Try an \"after\" time, a "
+                "\"before\" time, or a range like \"9 AM to 5 PM\", for "
+                'example: "Show my calendar this Friday after 2 PM." I did '
+                "not read your calendar.",
+                "briefing_time_window_unsupported",
             )
-        )
-    ):
-        return (
-            "Please include both a start time and an end time in increasing "
-            'order. Please try: "Show my calendar this Friday from 12 PM to '
-            '2 PM." '
-            "I did not read your calendar.",
-            "briefing_time_window_unsupported",
-        )
     date_selection = _proposal_date_selection(request)
     if date_selection is None:
         if isinstance(request, SuggestTimesProposal):

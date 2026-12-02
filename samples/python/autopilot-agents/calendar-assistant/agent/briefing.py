@@ -65,8 +65,6 @@ def request_for_window(
     daily_start_time: str | None = None,
     daily_end_time: str | None = None,
 ) -> BriefingRequest:
-    if (daily_start_time is None) != (daily_end_time is None):
-        raise ValueError("A briefing time slice requires both clock bounds.")
     start_time = (
         time.fromisoformat(daily_start_time)
         if daily_start_time is not None
@@ -270,13 +268,18 @@ def _briefing_heading(
     if request.window_start_time is None:
         date_text = request.label
     title = f"{owner_label} calendar · {date_text}"
-    if (
-        request.daily_start_time is not None
-        and request.daily_end_time is not None
-    ):
+    if request.daily_start_time is not None and request.daily_end_time is not None:
         start = request.daily_start_time.strftime("%I:%M %p").lstrip("0")
         end = request.daily_end_time.strftime("%I:%M %p").lstrip("0")
         title += f" · {start}–{end} each day"
+    elif request.daily_start_time is not None:
+        start = request.daily_start_time.strftime("%I:%M %p").lstrip("0")
+        suffix = " each day" if request.end_date - request.start_date > timedelta(days=1) else ""
+        title += f" · after {start}{suffix}"
+    elif request.daily_end_time is not None:
+        end = request.daily_end_time.strftime("%I:%M %p").lstrip("0")
+        suffix = " each day" if request.end_date - request.start_date > timedelta(days=1) else ""
+        title += f" · before {end}{suffix}"
     return f"<p><strong>{escape(title)} ({escape(timezone_name)})</strong></p>"
 
 
@@ -290,10 +293,8 @@ def _warning(message: str) -> str:
 def _empty_day_text(request: BriefingRequest) -> str:
     if (
         request.window_start_time is not None
-        or (
-            request.daily_start_time is not None
-            and request.daily_end_time is not None
-        )
+        or request.daily_start_time is not None
+        or request.daily_end_time is not None
     ):
         return "No events in this time window."
     return "No events scheduled."
