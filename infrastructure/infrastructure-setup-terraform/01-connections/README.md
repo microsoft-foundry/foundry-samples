@@ -11,6 +11,7 @@ This folder provides Terraform examples for the most common connection categorie
 - **Storage Account**: Access Azure Storage for data
 - **Cosmos DB**: Connect to Cosmos DB databases
 - **Bing Grounding**: Enable Bing Search for grounding
+- **APIM gateway for bring-your-own-model**: [`public-byom-apim`](./public-byom-apim/) creates a public API Management gateway in front of a Foundry model and a keyless project connection
 
 ## Usage
 
