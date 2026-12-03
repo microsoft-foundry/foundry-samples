@@ -37,3 +37,6 @@ samples/python/hosted-agents/bring-your-own/voicelive/github-copilot-responses-v
 # Requires a dedicated Claude deployment and account-scope Foundry User role;
 # the shared toolbox matrix supplies neither prerequisite.
 samples/python/hosted-agents/agent-framework/responses/25-claude-foundry-toolbox
+
+# Bring-your-own-model samples need the customer's model gateway URL and key, which CI doesn't provide.
+samples/python/hosted-agents/agent-framework/responses/27-connected-model
