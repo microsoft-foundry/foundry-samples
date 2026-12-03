@@ -16,6 +16,8 @@ This folder provides Terraform examples for the most common connection categorie
 
 Each file demonstrates how to create a specific connection type using Terraform with the AzAPI provider. These are example snippets that you can integrate into your own Terraform configurations.
 
+The [`apim-project-token-limits`](./apim-project-token-limits/) folder is a complete configuration that gives a project its own access and token limits on an Azure API Management AI gateway.
+
 ## Prerequisites
 
 - An existing Microsoft Foundry account
