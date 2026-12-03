@@ -81,8 +81,12 @@ class BatchPollerTests(unittest.TestCase):
     def test_content_download_has_user_agent_but_no_speech_authorization(self):
         files_url = "https://speech.example.test/files?api-version=2025-10-15"
         content_url = "https://results.example.test/transcript.json?sig=test-sas"
+        source_url = "https://input.example.test/audio-input/batch/call.wav"
         transcript = response(
-            {"source": "https://input.example.test/audio-input/batch/call.wav?sig=test-sas"}
+            {
+                "source": f"{source_url}?sig=test-sas#private-fragment",
+                "combinedRecognizedPhrases": [{"display": "Hello."}],
+            }
         )
         self.get.side_effect = [
             response(
@@ -110,12 +114,13 @@ class BatchPollerTests(unittest.TestCase):
                 call(content_url, headers={"User-Agent": USER_AGENT}, timeout=600),
             ],
         )
-        self.storage.upload.assert_called_once_with(
-            "transcriptions",
-            "batch/call.wav.json",
-            transcript.content,
-            account="output",
-            content_type="application/json",
+        self.storage.upload.assert_called_once()
+        args, kwargs = self.storage.upload.call_args
+        self.assertEqual(args[:2], ("transcriptions", "batch/call.wav.json"))
+        self.assertEqual(kwargs, {"account": "output", "content_type": "application/json"})
+        self.assertEqual(
+            json.loads(args[2]),
+            {"source": source_url, "combinedRecognizedPhrases": [{"display": "Hello."}]},
         )
         self.storage.write_error.assert_not_called()
 
@@ -192,12 +197,17 @@ class BatchPollerTests(unittest.TestCase):
         self.storage.delete_blob.assert_not_called()
         self.storage.write_error.assert_not_called()
 
-    def test_transcript_connection_error_keeps_job(self):
+    def test_transcript_connection_error_keeps_job_without_logging_signed_url(self):
+        content_url = "https://results.example.test/file?sig=test-sas"
         self.get.side_effect = [
-            response({"values": [{"kind": "Transcription", "links": {"contentUrl": "https://results.example.test/file"}}]}),
-            requests.exceptions.ConnectionError("disconnected"),
+            response({"values": [{"kind": "Transcription", "links": {"contentUrl": content_url}}]}),
+            requests.exceptions.ConnectionError(f"disconnected: {content_url}"),
         ]
-        self.assertFalse(batch_poller._collect_succeeded(JOB_URL, {}, ["batch/call.wav"], "test-token", 10))
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertFalse(batch_poller._collect_succeeded(JOB_URL, {}, ["batch/call.wav"], "test-token", 10))
+        self.assertIn("retrying next cycle", logs.output[0])
+        self.assertNotIn("test-sas", "\n".join(logs.output))
+        self.storage.upload.assert_not_called()
         self.storage.write_error.assert_not_called()
 
     def test_polling_keeps_headers_on_next_cycle_after_transient_failure(self):

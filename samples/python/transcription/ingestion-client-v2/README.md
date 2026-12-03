@@ -92,7 +92,7 @@ These checks mock HTTP and storage calls; they do not require Azure credentials 
 
 ## Important notes
 
-- Each engine returns its native transcript JSON format.
+- Each engine returns its native transcript JSON format. Batch output removes query parameters and fragments from the transcript's `source` URL so it does not contain storage credentials.
 - Fast and LLM requests retry within a 24-minute per-delivery budget, leaving time to write the result before the 30-minute Service Bus lock-renewal window ends. Longer retryable failures return to Service Bus for another delivery.
 - Batch submission is at least once: if Speech accepts a job but its response or the local tracking-record write is lost, pending files are retried and may create a duplicate job. Transcript output uses the same blob path on retry.
 - Batch result retention (`timeToLiveHours`) can exceed seven days, but input SAS links are limited to seven days by Azure Storage. Very delayed jobs may no longer be able to read their input.

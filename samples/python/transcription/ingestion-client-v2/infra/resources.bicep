@@ -30,7 +30,9 @@ var publicNetworkAccess = enableNetworkIsolation ? 'Disabled' : 'Enabled'
 // Human-readable storage account names: st<purpose><env><shorthash>
 // (lowercase alphanumeric, <=24 chars, globally unique). env is sanitized + capped so the
 // name stays valid for any environmentName; the 6-char hash preserves global uniqueness.
-var envSlug = take(toLower(replace(replace(environmentName, '-', ''), '_', '')), 8)
+var lowerEnvironmentName = toLower(environmentName)
+var envChars = map(range(0, length(lowerEnvironmentName)), i => substring(lowerEnvironmentName, i, 1))
+var envSlug = join(take(filter(envChars, c => contains('abcdefghijklmnopqrstuvwxyz0123456789', c)), 8), '')
 var storageSuffix = '${envSlug}${take(resourceToken, 6)}'
 
 // Built-in role definition IDs

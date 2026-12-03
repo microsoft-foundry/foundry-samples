@@ -12,7 +12,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from urllib.parse import unquote, urlparse
+from urllib.parse import ParseResult, unquote, urlparse
 
 import requests
 
@@ -31,11 +31,9 @@ def _elapsed_ms(record: dict) -> int:
         return 0
 
 
-def _blob_from_source(source_url: str) -> str:
+def _blob_from_source(source_url: ParseResult) -> str:
     """Map a submitted contentUrl back to its input blob path (drops container + SAS)."""
-    if not source_url:
-        return ""
-    path = urlparse(source_url).path.lstrip("/")
+    path = source_url.path.lstrip("/")
     _, _, blob = path.partition("/")  # strip the container segment
     return unquote(blob)
 
@@ -79,22 +77,30 @@ def _collect_succeeded(job_url: str, job_json: dict, sources: list, token: str, 
         try:
             tr = requests.get(content_url, headers={"User-Agent": speech.USER_AGENT}, timeout=600)
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
-            logging.warning("Could not download transcript; retrying next cycle", exc_info=True)
+            logging.warning("Could not download transcript; retrying next cycle")
             return False
         if tr.status_code != 200:
             if tr.status_code in speech._RETRY_STATUS:
                 logging.warning("Could not download transcript (HTTP %s); retrying next cycle", tr.status_code)
                 return False
-            logging.error("Transcript download failed permanently (HTTP %s): %s", tr.status_code, content_url.split("?", 1)[0])
+            logging.error("Transcript download failed permanently (HTTP %s)", tr.status_code)
             continue
         try:
-            src = tr.json().get("source")
-        except Exception:  # noqa: BLE001 - unexpected body
-            src = None
-        blob_path = _blob_from_source(src)
-        if not blob_path:
+            transcript = tr.json()
+            src = transcript.get("source") if isinstance(transcript, dict) else None
+            if not isinstance(src, str) or not src:
+                raise ValueError("Transcript must contain a source URL")
+            source_url = urlparse(src)
+        except ValueError:
+            logging.warning("Batch transcript has invalid JSON or a missing or invalid source URL")
             continue
-        storage.upload(output_container, f"{blob_path}.json", tr.content, account="output", content_type="application/json")
+        blob_path = _blob_from_source(source_url)
+        if not blob_path:
+            logging.warning("Batch transcript source does not identify an input blob")
+            continue
+        transcript["source"] = source_url._replace(query="", fragment="").geturl()
+        payload = json.dumps(transcript, ensure_ascii=False).encode("utf-8")
+        storage.upload(output_container, f"{blob_path}.json", payload, account="output", content_type="application/json")
         written.add(blob_path)
         logging.info("INGEST status=transcribed engine=batch ms=%d blob=%s", ms, blob_path)
 
