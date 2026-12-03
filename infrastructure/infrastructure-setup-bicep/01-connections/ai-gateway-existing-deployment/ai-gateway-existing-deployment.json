@@ -1,0 +1,537 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "1594379432044475202"
+    }
+  },
+  "parameters": {
+    "gatewayName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24,
+      "metadata": {
+        "description": "Name of the gateway: 3-24 lowercase letters, digits, and hyphens."
+      }
+    },
+    "foundryAccountResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the existing Foundry account."
+      }
+    },
+    "deploymentName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the existing model deployment on the Foundry account."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Location of the gateway. AI Gateway is available in a limited set of regions."
+      }
+    },
+    "aliasName": {
+      "type": "string",
+      "defaultValue": "[parameters('deploymentName')]",
+      "metadata": {
+        "description": "Model name that callers send in the request. Defaults to the deployment name."
+      }
+    },
+    "tokensPerMinute": {
+      "type": "int",
+      "defaultValue": 10000,
+      "minValue": 1,
+      "metadata": {
+        "description": "Tokens per minute that each caller identity, such as each project, can use through the alias."
+      }
+    },
+    "projectResourceIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "Resource IDs of existing Foundry projects to give keyless access."
+      }
+    },
+    "connectionName": {
+      "type": "string",
+      "defaultValue": "ai-gateway",
+      "metadata": {
+        "description": "Name of the connection to create on each project."
+      }
+    },
+    "apiKeyName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Name of a runtime API key for an application outside Foundry. Leave empty to skip."
+      }
+    },
+    "assignRoles": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Set to false when someone else grants the roles. The README lists the roles to grant."
+      }
+    }
+  },
+  "variables": {
+    "accountSubscriptionId": "[split(parameters('foundryAccountResourceId'), '/')[2]]",
+    "accountResourceGroupName": "[split(parameters('foundryAccountResourceId'), '/')[4]]",
+    "accountName": "[split(parameters('foundryAccountResourceId'), '/')[8]]",
+    "providerName": "[replace(replace(toLower(variables('accountName')), '.', '-'), '_', '-')]",
+    "modelResourceName": "[replace(replace(toLower(parameters('deploymentName')), '.', '-'), '_', '-')]",
+    "aliasResourceName": "[replace(replace(toLower(parameters('aliasName')), '.', '-'), '_', '-')]",
+    "foundryUserRoleId": "53ca6127-db72-4b80-b1b0-d745d6d5456d",
+    "aiGatewayModelsUserRoleId": "a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+  },
+  "resources": {
+    "account": {
+      "existing": true,
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2025-06-01",
+      "subscriptionId": "[variables('accountSubscriptionId')]",
+      "resourceGroup": "[variables('accountResourceGroupName')]",
+      "name": "[variables('accountName')]"
+    },
+    "deployment": {
+      "existing": true,
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2025-06-01",
+      "subscriptionId": "[variables('accountSubscriptionId')]",
+      "resourceGroup": "[variables('accountResourceGroupName')]",
+      "name": "[format('{0}/{1}', variables('accountName'), parameters('deploymentName'))]"
+    },
+    "projects": {
+      "copy": {
+        "name": "projects",
+        "count": "[length(parameters('projectResourceIds'))]"
+      },
+      "existing": true,
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "apiVersion": "2025-06-01",
+      "subscriptionId": "[split(parameters('projectResourceIds')[copyIndex()], '/')[2]]",
+      "resourceGroup": "[split(parameters('projectResourceIds')[copyIndex()], '/')[4]]",
+      "name": "[format('{0}/{1}', split(parameters('projectResourceIds')[copyIndex()], '/')[8], split(parameters('projectResourceIds')[copyIndex()], '/')[10])]"
+    },
+    "gateway": {
+      "type": "Microsoft.ApiManagement/aigateways",
+      "apiVersion": "2026-11-01",
+      "name": "[parameters('gatewayName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {}
+    },
+    "workspace": {
+      "existing": true,
+      "type": "Microsoft.ApiManagement/aigateways/workspaces",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}', parameters('gatewayName'), 'default')]",
+      "dependsOn": [
+        "gateway"
+      ]
+    },
+    "provider": {
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}', parameters('gatewayName'), 'default', variables('providerName'))]",
+      "properties": {
+        "modelProviderType": "Foundry",
+        "displayName": "[variables('accountName')]",
+        "foundry": {
+          "endpoint": {
+            "url": "[if(endsWith(reference('account').endpoint, '/'), reference('account').endpoint, format('{0}/', reference('account').endpoint))]"
+          },
+          "resourceIds": [
+            "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('accountSubscriptionId'), variables('accountResourceGroupName')), 'Microsoft.CognitiveServices/accounts', variables('accountName'))]"
+          ]
+        },
+        "authentication": {
+          "managedIdentity": {
+            "resource": "https://cognitiveservices.azure.com/"
+          }
+        }
+      },
+      "dependsOn": [
+        "account",
+        "foundryUserRole",
+        "gateway"
+      ]
+    },
+    "model": {
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}/{3}', parameters('gatewayName'), 'default', variables('providerName'), variables('modelResourceName'))]",
+      "properties": {
+        "displayName": "[parameters('deploymentName')]",
+        "deployment": {
+          "resourceId": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('accountSubscriptionId'), variables('accountResourceGroupName')), 'Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), parameters('deploymentName'))]",
+          "modelName": "[parameters('deploymentName')]",
+          "modelVersion": "[reference('deployment').model.version]"
+        },
+        "supportedEndpoints": [
+          "/openai/v1/chat/completions",
+          "/openai/v1/responses"
+        ]
+      },
+      "dependsOn": [
+        "deployment",
+        "provider"
+      ]
+    },
+    "alias": {
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/aliases",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}', parameters('gatewayName'), 'default', variables('aliasResourceName'))]",
+      "properties": {
+        "aliasName": "[parameters('aliasName')]",
+        "backendModels": [
+          {
+            "resourceId": "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', parameters('gatewayName'), 'default', variables('providerName'), variables('modelResourceName'))]"
+          }
+        ],
+        "policies": [
+          {
+            "type": "tokenLimit",
+            "period": "minute",
+            "count": "[parameters('tokensPerMinute')]",
+            "counterKey": [
+              "identity"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        "gateway",
+        "model"
+      ]
+    },
+    "modelsUserRoles": {
+      "copy": {
+        "name": "modelsUserRoles",
+        "count": "[length(parameters('projectResourceIds'))]"
+      },
+      "condition": "[parameters('assignRoles')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.ApiManagement/aigateways/workspaces', parameters('gatewayName'), 'default')]",
+      "name": "[guid(resourceId('Microsoft.ApiManagement/aigateways/workspaces', parameters('gatewayName'), 'default'), parameters('projectResourceIds')[copyIndex()], variables('aiGatewayModelsUserRoleId'))]",
+      "properties": {
+        "principalId": "[reference(format('projects[{0}]', copyIndex()), '2025-06-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('aiGatewayModelsUserRoleId'))]"
+      },
+      "dependsOn": [
+        "gateway",
+        "[format('projects[{0}]', copyIndex())]"
+      ]
+    },
+    "apiKey": {
+      "condition": "[not(empty(parameters('apiKeyName')))]",
+      "type": "Microsoft.ApiManagement/aigateways/apiKeys",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}', parameters('gatewayName'), if(empty(parameters('apiKeyName')), 'unused', parameters('apiKeyName')))]",
+      "properties": {
+        "displayName": "[parameters('apiKeyName')]"
+      },
+      "dependsOn": [
+        "gateway"
+      ]
+    },
+    "foundryUserRole": {
+      "condition": "[parameters('assignRoles')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('aigw-foundry-user-{0}', uniqueString(resourceId('Microsoft.ApiManagement/aigateways', parameters('gatewayName'))))]",
+      "subscriptionId": "[variables('accountSubscriptionId')]",
+      "resourceGroup": "[variables('accountResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "accountName": {
+            "value": "[variables('accountName')]"
+          },
+          "principalId": {
+            "value": "[reference('gateway', '2026-11-01', 'full').identity.principalId]"
+          },
+          "roleDefinitionId": {
+            "value": "[variables('foundryUserRoleId')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "13252941111307893984"
+            }
+          },
+          "parameters": {
+            "accountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing Foundry account."
+              }
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID to give the role."
+              }
+            },
+            "roleDefinitionId": {
+              "type": "string",
+              "metadata": {
+                "description": "ID of the role definition."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('accountName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('accountName')), parameters('principalId'), parameters('roleDefinitionId'))]",
+              "properties": {
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('roleDefinitionId'))]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "gateway"
+      ]
+    },
+    "connections": {
+      "copy": {
+        "name": "connections",
+        "count": "[length(parameters('projectResourceIds'))]"
+      },
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('aigw-connection-{0}', uniqueString(parameters('projectResourceIds')[copyIndex()], parameters('connectionName')))]",
+      "subscriptionId": "[split(parameters('projectResourceIds')[copyIndex()], '/')[2]]",
+      "resourceGroup": "[split(parameters('projectResourceIds')[copyIndex()], '/')[4]]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "accountName": {
+            "value": "[split(parameters('projectResourceIds')[copyIndex()], '/')[8]]"
+          },
+          "projectName": {
+            "value": "[split(parameters('projectResourceIds')[copyIndex()], '/')[10]]"
+          },
+          "connectionName": {
+            "value": "[parameters('connectionName')]"
+          },
+          "gatewayId": {
+            "value": "[resourceId('Microsoft.ApiManagement/aigateways', parameters('gatewayName'))]"
+          },
+          "gatewayName": {
+            "value": "[parameters('gatewayName')]"
+          },
+          "gatewayLocation": {
+            "value": "[reference('gateway', '2026-11-01', 'full').location]"
+          },
+          "gatewayHostname": {
+            "value": "[reference('gateway').frontend.defaultHostname]"
+          },
+          "aliasName": {
+            "value": "[reference('alias').aliasName]"
+          },
+          "modelName": {
+            "value": "[reference('deployment').model.name]"
+          },
+          "modelVersion": {
+            "value": "[reference('deployment').model.version]"
+          },
+          "modelFormat": {
+            "value": "[reference('deployment').model.format]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "4157016880488083603"
+            }
+          },
+          "parameters": {
+            "accountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Foundry account that contains the project."
+              }
+            },
+            "projectName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing project."
+              }
+            },
+            "connectionName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the connection."
+              }
+            },
+            "gatewayId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the gateway."
+              }
+            },
+            "gatewayName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the gateway."
+              }
+            },
+            "gatewayLocation": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the gateway."
+              }
+            },
+            "gatewayHostname": {
+              "type": "string",
+              "metadata": {
+                "description": "Default host name of the gateway."
+              }
+            },
+            "aliasName": {
+              "type": "string",
+              "metadata": {
+                "description": "Alias that agents use as the model name."
+              }
+            },
+            "modelName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the model behind the alias."
+              }
+            },
+            "modelVersion": {
+              "type": "string",
+              "metadata": {
+                "description": "Version of the model behind the alias."
+              }
+            },
+            "modelFormat": {
+              "type": "string",
+              "metadata": {
+                "description": "Format of the model behind the alias."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.CognitiveServices/accounts/projects/connections",
+              "apiVersion": "2025-04-01-preview",
+              "name": "[format('{0}/{1}/{2}', parameters('accountName'), parameters('projectName'), parameters('connectionName'))]",
+              "properties": {
+                "category": "ApiManagement",
+                "target": "[format('https://{0}/default/models/openai/v1', parameters('gatewayHostname'))]",
+                "authType": "ProjectManagedIdentity",
+                "audience": "https://azure-api.net/aigateway",
+                "isSharedToAll": false,
+                "credentials": {},
+                "metadata": {
+                  "apimResourceKind": "AiGateway",
+                  "apimResource": "[string(createObject('id', parameters('gatewayId'), 'name', parameters('gatewayName'), 'gatewayUrl', format('https://{0}', parameters('gatewayHostname')), 'location', parameters('gatewayLocation'), 'subscriptionId', split(parameters('gatewayId'), '/')[2], 'resourceGroup', split(parameters('gatewayId'), '/')[4]))]",
+                  "deploymentInPath": "false",
+                  "inferenceAPIVersion": "",
+                  "models": "[string(createArray(createObject('name', parameters('aliasName'), 'properties', createObject('model', createObject('name', parameters('modelName'), 'version', parameters('modelVersion'), 'format', parameters('modelFormat'))))))]"
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "connectionName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the connection."
+              },
+              "value": "[parameters('connectionName')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "alias",
+        "deployment",
+        "gateway",
+        "modelsUserRoles"
+      ]
+    }
+  },
+  "outputs": {
+    "gatewayId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the gateway."
+      },
+      "value": "[resourceId('Microsoft.ApiManagement/aigateways', parameters('gatewayName'))]"
+    },
+    "gatewayPrincipalId": {
+      "type": "string",
+      "metadata": {
+        "description": "Principal ID of the gateway identity, for the Foundry User role when assignRoles is false."
+      },
+      "value": "[reference('gateway', '2026-11-01', 'full').identity.principalId]"
+    },
+    "runtimeBaseUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Runtime base URL for OpenAI-compatible clients."
+      },
+      "value": "[format('https://{0}/default/models/openai/v1', reference('gateway').frontend.defaultHostname)]"
+    },
+    "aliasName": {
+      "type": "string",
+      "metadata": {
+        "description": "Model name that callers send."
+      },
+      "value": "[reference('alias').aliasName]"
+    },
+    "modelReference": {
+      "type": "string",
+      "metadata": {
+        "description": "Model value for agents in each project."
+      },
+      "value": "[format('{0}/{1}', parameters('connectionName'), parameters('aliasName'))]"
+    },
+    "apiKeyId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the runtime API key, if created. Read the key with listSecrets."
+      },
+      "value": "[if(empty(parameters('apiKeyName')), '', resourceId('Microsoft.ApiManagement/aigateways/apiKeys', parameters('gatewayName'), if(empty(parameters('apiKeyName')), 'unused', parameters('apiKeyName'))))]"
+    }
+  }
+}

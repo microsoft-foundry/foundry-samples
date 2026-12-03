@@ -2,6 +2,8 @@
 
 Connections enable your AI applications to access tools and objects managed elsewhere in or outside of Azure.
 
+To publish an existing Foundry model deployment through Azure AI Gateway and give projects keyless access, see [`ai-gateway-existing-deployment`](./ai-gateway-existing-deployment/).
+
 This folder provides Terraform examples for the most common connection categories:
 
 - **AI Search**: Connect to Azure AI Search (Cognitive Search) services
