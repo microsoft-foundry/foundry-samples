@@ -1,43 +1,42 @@
 name: validate
 
-# The REAL PR-triggered build-readiness floor lane (P2.1, ADO 5449695) — distinct from the inert
-# scripts-selftest.yml dev harness. It validates every changed sample to Build Readiness
-# using the shared scripts ported in Phase 1.
+# Checks every sample a PR changes. A sample is any folder under samples/ with a sample.yaml.
 #
-# FORK-SAFE BY CONSTRUCTION (this is the headline property):
-#   - on: pull_request  (NEVER pull_request_target) — so PRs from forks run this with a
-#     read-only GITHUB_TOKEN and NO access to secrets, per GitHub's documented behavior.
-#   - The required `trusted` job ALWAYS runs. Forks execute its credential-free readiness path, then
-#     fail explicitly with a promotion-required error. A job-level fork skip is forbidden:
-#     GitHub treats a required check that concludes `skipped` as satisfied.
-#   - `trusted` uses the status-function condition `!cancelled()` so a failed/malformed `detect`
-#     dependency starts the job and fails its first contract-check step instead of skipping open.
-#   - Every credentialed live-service step has an explicit same-repo guard. Fork isolation remains
-#     layered: read-only fork token/no secrets/no OIDC issuance + step-level guards.
-#   - The job checks out and EXECUTES untrusted fork code (dotnet build, npm install,
-#     pip install, mvn compile, ...). That is intentional and safe *because* the runner is
-#     barren: nothing here can exfiltrate a credential, because there is no credential.
+# Jobs:
+#   - detect:   lists the changed samples (detect-changed-samples.sh).
+#   - validate: builds each changed sample on its own runner (validate-sample.sh). No Azure access.
+#   - trusted:  builds the changed samples again in one job, then signs in to Azure and sends one
+#               test request to the shared model deployment. Reported as `validate / trusted`.
 #
-# Frozen constraints honored: no pull_request_target, no trust-scoring, no org-membership
-# API calls, no aggregator/gate-shim job, no `on: paths:` trigger filter. "What changed" is
-# decided IN-JOB by detect-changed-samples.sh and fanned out via needs.*.outputs. The
-# trusted live-service lane (secrets, fork-gated) is the `trusted` job at the BOTTOM of THIS workflow
-# (P2.2, ADO 5449696) — a SINGLE job (never a matrix), so its required-check context is exactly
-# `trusted` (displayed by Actions as `validate / trusted`).
+# Neither check is required by the repository ruleset today, so a failure informs the PR author
+# but does not block merging. `trusted` is still written so it can be made required safely:
+# it always reports a result (never "skipped", which GitHub counts as passing a required check)
+# and it fails if `detect` fails or returns malformed output.
+#
+# Fork safety:
+#   - The trigger is `pull_request`, not `pull_request_target`. Fork PRs get a read-only
+#     GITHUB_TOKEN, no secrets and no Azure sign-in token.
+#   - Both jobs run the PR's own code (dotnet build, npm install, pip install, ...). That is safe
+#     because the build steps have no credentials to steal.
+#   - Every step that uses Azure credentials also checks that the PR is not from a fork.
+#   - For a fork PR that changes samples, `trusted` runs the build checks, then fails with a
+#     message asking a maintainer to push the commit to a branch in this repo.
+#
+# Deliberately not used: `pull_request_target`, `on: paths:` filters (detect decides in-job what
+# changed), and an extra summary job that rolls up other jobs' results.
 
 on:
   pull_request:
-    # `ready_for_review` preserves an explicit re-trigger when a draft is marked ready. The
-    # trusted job also runs on drafts: a job-level draft skip would produce a skipped check.
-    # No `branches:` filter (runs for every PR, incl. those targeting main) and no `paths:`
-    # filter (path detection is data-driven in-job, not a trigger shim).
+    # `ready_for_review` reruns the checks when a draft is marked ready. Drafts are not skipped,
+    # because a skipped check would count as passing if `trusted` were ever made required.
+    # No `branches:` or `paths:` filter: every PR runs, and `detect` decides what changed.
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
 jobs:
-  # --- Which samples did this PR touch? (in-job, data-driven) -------------------
+  # --- Which samples did this PR change? ----------------------------------------
   detect:
     runs-on: ubuntu-latest
     outputs:
@@ -50,12 +49,11 @@ jobs:
           fetch-depth: 0            # detector diffs origin/<target>..HEAD; needs full history
       - name: Detect changed samples
         id: detect
-        # Reads $GITHUB_EVENT_NAME (pull_request) + $GITHUB_BASE_REF (target branch), diffs
-        # scoped to samples/, and emits has_changes/count/samples to $GITHUB_OUTPUT. Fails
-        # loud (exit 1) if the git diff itself errors — never a fake empty set.
+        # Diffs samples/ against the PR's target branch and writes has_changes/count/samples to
+        # $GITHUB_OUTPUT. If the git diff fails, the step fails rather than reporting no changes.
         run: bash .github/scripts/detect-changed-samples.sh
 
-  # --- Validate each changed sample for build readiness, one runner per sample -
+  # --- Build each changed sample, one runner per sample -------------------------
   validate:
     needs: detect
     if: needs.detect.outputs.has_changes == 'true'   # docs-only PRs skip this job entirely
@@ -84,13 +82,13 @@ jobs:
             javascript) language=typescript ;;   # JS validated via the TS default (node/npm)
             java)       language=java ;;
             go)         language=go ;;
-            *)          language=unsupported ;;   # not in the frozen 5-lang set — skip, don't error
+            *)          language=unsupported ;;   # no build check for this language — skip, don't error
           esac
           echo "language=$language" >> "$GITHUB_OUTPUT"
           echo "sample=$SAMPLE  dir=$dir  ->  language=$language"
 
-      # Toolchain setup — versions pinned to the supported sample runtime floor.
-      # Each installs ONLY for the language this leg actually needs (barren-by-default).
+      # Toolchain setup, pinned to the oldest runtime version samples support.
+      # Only the toolchain for this sample's language is installed.
       - name: Set up .NET
         if: steps.lang.outputs.language == 'csharp'
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
@@ -147,55 +145,49 @@ jobs:
         env:
           SAMPLE: ${{ matrix.sample }}
           LANGUAGE: ${{ steps.lang.outputs.language }}
-        # validate-sample.sh owns the verdict: exit 0 = pass, 1 = sample broken (FAIL),
-        # 2 = infra sick (ERROR). Both 1 and 2 make this leg red — the floor never goes
-        # green on an unresolved run — while the script's log distinguishes them.
+        # validate-sample.sh exits 0 = pass, 1 = the sample is broken, 2 = CI or tooling problem.
+        # Both 1 and 2 fail this run so an unresolved result never shows green; the script's log
+        # says which one happened.
         run: bash .github/scripts/validate-sample.sh --language "$LANGUAGE" --sample-dir "$SAMPLE"
 
-  # === P2.2 · ADO 5449696 · trusted live-service validation ===================
-  # The credentialed counterpart to the floor `validate` job above. It produces the
-  # required-merge-gate check context `validate / trusted` (workflow name `validate` + job name
-  # `trusted`). FROZEN, non-negotiable properties (violating any is a defect):
-  #   - SINGLE JOB, no per-language matrix. A matrix of required checks reinstates the rejected
-  #     aggregator/gate-shim. Speed comes from IN-JOB parallelism (the readiness step backgrounds
-  #     validate-sample.sh per changed sample), never from fan-out into multiple checks.
-  #   - ALWAYS RUNS for every triggered PR. Affected-sample forks run credential-free readiness, then
-  #     fail in-job with a promotion-required error. Never restore a job-level fork/draft `if:`: P3.3 proved that
-  #     GitHub treats a required job that concludes `skipped` as satisfying the merge gate.
-  #   - FAILS CLOSED when `detect` fails or emits malformed outputs. The exact job-level
-  #     `!cancelled()` status condition starts trusted after dependency failure; the FIRST step
-  #     validates the dependency result/output contract before checkout or docs-only handling.
-  #   - Docs-only PRs SHORT-CIRCUIT before any Azure/secret step (has_changes gate) and yield a
-  #     PRESENT, PASSING check for both forks and same-repo PRs (correct "no sample owes live-service validation").
-  #   - Concurrency cancels superseded runs.
-  #   - Live-service validation uses the pre-provisioned WARM project via SKIP_PROVISION=true (never provisions
-  #     per PR). Cold provisioning is not yet delivered. OIDC federated login, no stored
-  #     secret. The legacy external environment identifier L4-validation MUST carry zero
-  #     protection_rules: because this always-running job
-  #     binds the environment, an environment reviewer rule would stall a fork instead of failing it.
+  # --- Build again, then confirm CI can reach Azure ------------------------------
+  # Reported as `validate / trusted`. Not required by the ruleset today. It does not run samples
+  # against Azure; it sends one test request to the shared model deployment to confirm that CI
+  # can sign in and call the service. These rules keep it safe to make required later:
+  #   - One job, no matrix, so it reports a single check. Changed samples build in parallel
+  #     inside the job instead.
+  #   - It always runs. Do not add a job-level `if:` that skips forks or drafts: GitHub counts a
+  #     skipped required check as passing.
+  #   - `!cancelled()` starts the job even when `detect` fails, and the first step then fails it,
+  #     so a broken `detect` can't look like "no samples changed".
+  #   - PRs that change no samples pass before any Azure step, for forks and same-repo PRs.
+  #   - A newer push to the same PR cancels the older run.
+  #   - It signs in to Azure with GitHub OIDC (no stored secret) and uses a project that already
+  #     exists (SKIP_PROVISION=true). Nothing is provisioned per PR.
+  #   - The L4-validation environment must have no required reviewers. Because this job always
+  #     uses the environment, a reviewer rule would leave fork PRs waiting instead of failing.
   trusted:
     needs: detect
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # Legacy external identifier: renaming it also requires an Entra OIDC subject migration.
-    # It scopes vars.AZURE_* and binds the matching Azure federated credential.
+    # The Azure sign-in setup (Entra federated credential) is tied to this exact environment name,
+    # so renaming it also needs an Azure-side change. It supplies the vars.AZURE_* values.
     environment: L4-validation
-    # Job-level permissions REPLACE the workflow default for this job: add id-token for OIDC.
+    # Job-level permissions replace the workflow default: id-token is needed for the OIDC sign-in.
     permissions:
       id-token: write
       contents: read
-    # Cancel a superseded trusted run when a newer commit lands on the same PR. Scoped to this job
-    # so the floor lane's behavior is untouched.
+    # Cancel an older run of this job when a newer commit lands on the same PR. The `validate`
+    # job is not affected.
     concurrency:
       group: validate-trusted-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     env:
-      # Reuse the warm project — never provision per PR. Cold provisioning remains future work.
+      # Use the existing project; never provision one per PR.
       SKIP_PROVISION: "true"
     steps:
-      # MUST remain first. A failed `needs` job normally skips dependents; the job-level
-      # !cancelled() condition starts trusted, and this contract check turns dependency/output
-      # corruption into a terminal failure before missing values can resemble "docs-only".
+      # Must stay the first step (the structure tests check this). It fails the job if `detect`
+      # failed or returned malformed output, before anything could treat that as "no changes".
       - name: Validate sample detection contract
         env:
           DETECT_RESULT: ${{ needs.detect.result }}
@@ -210,7 +202,7 @@ jobs:
           }
 
           if [ "$DETECT_RESULT" != "success" ]; then
-            fail_contract "Sample detection did not succeed (result=${DETECT_RESULT:-missing}); trusted fails closed."
+            fail_contract "Sample detection did not succeed (result=${DETECT_RESULT:-missing}); failing this check."
           fi
           case "$HAS_CHANGES" in
             true|false) ;;
@@ -242,19 +234,17 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # --- Docs-only short-circuit (BEFORE any secret/Azure step) ---------------
-      # If detect found no changed sample, nothing owes live-service validation, so the trusted gate is satisfied.
-      # Log and let either a fork or same-repo job end green WITHOUT touching OIDC/secrets.
+      # --- No samples changed: pass before any Azure step ------------------------
       - name: Short-circuit docs-only PRs before secrets
         if: needs.detect.outputs.has_changes != 'true'
-        run: echo "No changed samples (docs-only) -> no sample owes live-service validation -> trusted gate satisfied. Skipping build readiness and live-service validation without touching secrets."
+        run: echo "No samples changed, so there is nothing to build or check against Azure. Passing without using Azure credentials."
 
       # --- Derive which toolchains the changed samples actually need ------------
       - name: Derive languages from changed samples
         id: langs
         if: needs.detect.outputs.has_changes == 'true'
         env:
-          SAMPLES: ${{ needs.detect.outputs.samples }}   # untrusted JSON array — consumed via env, jq-parsed (never inlined)
+          SAMPLES: ${{ needs.detect.outputs.samples }}   # PR-controlled JSON; read via env and parsed with jq, never inlined
         run: |
           set -euo pipefail
           langs="$(printf '%s' "$SAMPLES" | jq -r '.[]' | awk -F/ '{print $2}' | sort -u)"
@@ -318,11 +308,10 @@ jobs:
           sudo chmod +x /usr/local/bin/yq
           yq --version
 
-      # --- Build readiness for EVERY changed sample, IN-JOB PARALLEL (no matrix)
-      # Single job; concurrency comes from backgrounding validate-sample.sh per sample. GITHUB_OUTPUT
-      # is blanked per-invocation so the parallel legs don't race on the shared output file; each
-      # leg's verdict is its exit code (0 pass / 1 fail / 2 error). Any fail OR error → job red, and
-      # the default success() gating means live-service validation never runs after a red result.
+      # --- Build every changed sample in parallel within this job ------------------
+      # Each sample runs validate-sample.sh in the background with GITHUB_OUTPUT blanked so the
+      # parallel runs don't write to the same file. Exit codes: 0 pass, 1 broken, 2 CI problem.
+      # Any 1 or 2 fails the step, and the Azure steps below don't run.
       - name: Validate changed sample build readiness (in-job parallel)
         if: needs.detect.outputs.has_changes == 'true'
         env:
@@ -348,7 +337,7 @@ jobs:
             safe="$(printf '%s' "$sample" | tr '/ ' '__')"
             n=$((n+1))
             if [ "$lang" = unsupported ]; then
-              echo "::notice::Skipping $sample — language '$dir' not in the build-readiness set."
+              echo "::notice::Skipping $sample — no build check for language '$dir'."
               echo 0 > "_build_readiness/$safe.rc"
               : > "_build_readiness/$safe.log"
               continue
@@ -367,20 +356,20 @@ jobs:
             cat "_build_readiness/$base.log" 2>/dev/null || true
             case "$rc" in
               0) pass=$((pass+1)) ;;
-              1) failed=$((failed+1));  echo "::error::BUILD READINESS FAIL ($base)" ;;
-              2) errored=$((errored+1)); echo "::error::BUILD READINESS ERROR/infra ($base)" ;;
-              *) errored=$((errored+1)); echo "::error::BUILD READINESS unexpected rc=$rc ($base)" ;;
+              1) failed=$((failed+1));  echo "::error::Build check failed: sample is broken ($base)" ;;
+              2) errored=$((errored+1)); echo "::error::Build check error: CI or tooling problem ($base)" ;;
+              *) errored=$((errored+1)); echo "::error::Build check returned unexpected exit code $rc ($base)" ;;
             esac
           done
-          echo "Build-readiness summary: total=$n pass=$pass fail=$failed error=$errored"
+          echo "Build check summary: total=$n pass=$pass fail=$failed error=$errored"
           if [ "$failed" -gt 0 ] || [ "$errored" -gt 0 ]; then
-            echo "Build readiness not green -> trusted gate red; not proceeding to live-service validation."
+            echo "Build checks did not all pass; skipping the Azure check."
             exit 1
           fi
-          echo "Build readiness green for all $pass changed sample(s)."
+          echo "Build checks passed for all $pass changed sample(s)."
 
-      # An affected-sample fork must produce a terminal FAILURE, never a skipped required check.
-      # This step uses a status function so it still emits the promotion instruction after readiness fails.
+      # A fork PR that changes samples must fail, not be skipped. `!cancelled()` lets this step
+      # post its instructions even when the build step above failed.
       - name: Reject fork until maintainer promotion
         if: ${{ !cancelled() && needs.detect.outputs.has_changes == 'true' && github.event.pull_request.head.repo.fork == true }}
         run: |
@@ -389,12 +378,10 @@ jobs:
             echo "::error::Fork runner unexpectedly received an OIDC request surface; refusing to continue."
             exit 1
           fi
-          echo "::error::Fork PRs cannot satisfy the trusted gate directly. A maintainer must promote this commit to a same-repo branch, where live-service validation can run."
+          echo "::error::Fork PRs can't run the Azure check. A maintainer must promote this commit to a branch in this repository so the check can run there."
           exit 1
 
-      # --- Reach the warm project via OIDC (only after build readiness is green) -
-      # Reached only when real samples changed and readiness passed. This
-      # is the trusted secret boundary: federated OIDC login, no stored secret.
+      # --- Sign in to Azure (same-repo PRs only, after the builds pass) -------------
       - name: Azure login via OIDC (no secret)
         if: needs.detect.outputs.has_changes == 'true' && github.event.pull_request.head.repo.fork != true
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
@@ -403,14 +390,15 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # Step name is matched by the structure tests; keep "Live-service smoke" in it.
       - name: Live-service smoke against the warm project (SKIP_PROVISION)
         if: needs.detect.outputs.has_changes == 'true' && github.event.pull_request.head.repo.fork != true
         env:
           AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT }}
-          MODEL_DEPLOYMENT: gpt-5.4-mini
+          MODEL_DEPLOYMENT: ${{ vars.MODEL_DEPLOYMENT }}
         run: |
           set -euo pipefail
-          echo "SKIP_PROVISION=$SKIP_PROVISION — targeting the pre-provisioned warm project (no azd provision)."
+          echo "Sending one test request to the existing project (SKIP_PROVISION=$SKIP_PROVISION; nothing is provisioned)."
           az account show -o json
           TOKEN="$(az account get-access-token --resource https://cognitiveservices.azure.com --query accessToken -o tsv)"
           HTTP="$(curl -sS -o resp.json -w '%{http_code}' \
@@ -421,8 +409,8 @@ jobs:
           echo "HTTP ${HTTP}"
           cat resp.json; echo
           test "${HTTP}" = "200"
-          echo "LIVE-SERVICE OK: OIDC + SKIP_PROVISION warm-project reach + least-priv inference all green."
+          echo "Azure check passed: signed in with OIDC and the model deployment answered."
 
       - name: Trusted verdict
         if: needs.detect.outputs.has_changes == 'true' && github.event.pull_request.head.repo.fork != true
-        run: echo "validate / trusted GREEN — build readiness passed for all changed samples AND the live-service warm-project smoke passed."
+        run: echo "Passed. All changed samples built, and the Azure check succeeded."
