@@ -24,3 +24,7 @@ README.md
 
 # Local environment (never bake credentials into the image)
 .env
+
+# Toolbox upload sources (loaded from Foundry Toolbox at runtime)
+skill-src/
+toolbox.yaml

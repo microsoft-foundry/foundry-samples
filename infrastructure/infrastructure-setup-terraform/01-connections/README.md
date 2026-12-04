@@ -26,6 +26,7 @@ The `.tf` files in this folder show how to create a connection for a common conn
 - **Storage Account**: Access Azure Storage for data
 - **Cosmos DB**: Connect to Cosmos DB databases
 - **Bing Grounding**: Enable Bing Search for grounding
+- **APIM gateway for bring-your-own-model**: [`public-byom-apim`](./public-byom-apim/) creates a public API Management gateway in front of a Foundry model and a keyless project connection
 
 The Azure OpenAI, Foundry, Cosmos DB, and Bing Grounding snippets are the Terraform versions of the Bicep samples of the
 same name in [`infrastructure-setup-bicep/01-connections`](../../infrastructure-setup-bicep/01-connections/). They use
