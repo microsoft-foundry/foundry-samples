@@ -1,0 +1,24 @@
+version: 1
+
+sample:
+  owner: vtomar
+  experiences: [azd, vscode]
+
+tests:
+  - name: memory-snapshot-hooks-commands
+    turns:
+      - input: status
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: MSH-STATUS-OK
+      - input: "note: hello"
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: NOTE-SAVED
+      - input: How do I reset a forgotten password?
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: "[source: KB-"
