@@ -27,11 +27,11 @@ Foundry projects/subscriptions.
 
 > [!IMPORTANT]
 > AI Gateway is a **release-gated public preview**. This sample uses the standalone
-> `Microsoft.ApiManagement/aigateways` resource with API version **`2026-11-01`**, not an API
-> Management `service`. Its workspace, provider, model, alias, and API-key operations use
-> **`2026-09-01-preview`** with the corresponding preview payloads. It deploys only where the
-> preview is enabled — currently **East US 2** and **Sweden Central**. It sits on its own
-> **`gatewayLocation`** so the account/model can live in another region.
+> `Microsoft.ApiManagement/aigateways` resource, not an API Management `service`. The gateway and
+> all of its child resources (workspace, model provider, model, alias, and runtime key) use API
+> version **`2026-11-01`**. It deploys only where the preview is enabled — currently
+> **East US 2** and **Sweden Central**. It sits on its own **`gatewayLocation`** so the
+> account/model can live in another region.
 >
 > This is a different Azure resource type, **not an in-place upgrade** of an existing
 > `Microsoft.ApiManagement/service`. Existing APIM resources are not removed by this template.
@@ -47,52 +47,40 @@ rejected by standalone gateway creation with `InvalidSkuName`.
 
 ## API versions and compatibility
 
-The published November contract is valid, but its availability must be checked **per operation**.
-A successful parent gateway GET does not establish support for provider/model/key creation or
-`listSecrets`.
+The gateway and every child resource use **`2026-11-01`**, the current AI Gateway ARM contract.
+Keep the API version and payload together. The `2026-11-01` bodies that `main.bicep` sends are:
 
-| Operation | Version used by this sample | Compatibility check in Sweden Central (2026-11-11) |
-|-----------|-----------------------------|----------------------------------------------------|
-| Parent gateway | `2026-11-01` | GET returned HTTP 200; isolated gateway creation succeeded with SKU `Standard`. |
-| Default workspace GET | `2026-09-01-preview` | HTTP 200; November returned HTTP 400 `MissingOrIncorrectVersionParameter`. |
-| Provider PUT / GET | `2026-09-01-preview` | Temporary provider creation returned HTTP 201; GET preserved managed-identity authentication. November PUT and GET rejected the version. |
-| Model PUT / GET | `2026-09-01-preview` | Temporary registration returned HTTP 201; GET preserved both endpoint paths and the token policy. November PUT and GET rejected the version. |
-| Callable model alias | `2026-09-01-preview` | Isolated alias deployment succeeded; GET returned both runtime endpoints. Alias name matches the caller's model name. |
-| Runtime key PUT / GET | `2026-09-01-preview` | Temporary key creation returned HTTP 201; an existing key's GET returned HTTP 200. November PUT and GET rejected the version. |
-| Runtime key `listSecrets` | `2026-09-01-preview` | HTTP 200 with both generated keys; November returned HTTP 400. Key values were not logged. |
-
-Keep the API version and payload together: the tested preview provider/model bodies use
-`displayName` and full endpoint paths (`/openai/v1/chat/completions`, `/openai/v1/responses`).
-The November contract uses `name`; its examples use endpoint identifiers such as `chatCompletions`.
-The token policy's `counterKey` remains an array containing `identity`; this was verified on
-read-back, not reverted to the older string form.
+| Resource | `2026-11-01` properties set by this sample |
+|----------|--------------------------------------------|
+| Model provider | `modelProviderType: 'Foundry'`, `displayName`, `foundry.endpoint.url`, `foundry.resourceIds`, and a top-level `authentication.managedIdentity.resource` (`https://cognitiveservices.azure.com/`) |
+| Model | `displayName`, `deployment` (`resourceId`, `modelName`, `modelVersion`), full endpoint paths in `supportedEndpoints` (`/openai/v1/chat/completions`, `/openai/v1/responses`), and a `tokenLimit` policy with `counterKey: ['identity']` |
+| Model alias | `aliasName` (the caller's model name) and `backendModels` with `priority`, routed by `selectionOrder: ['priority']` |
+| Runtime key | `displayName`; read the key value with `listSecrets` |
 
 Registered models are backend assets; the gateway also needs a **callable alias**. `gatewayAlias`
-maps the unchanged caller model name to `gatewayModel`, using the preview routing order
-`selectionOrder: ['priority']`. Registration alone left the isolated runtime endpoints returning
-HTTP 404; publishing the alias made both endpoints callable.
+maps the unchanged caller model name to `gatewayModel`.
 
-The temporary child probes were deleted. An isolated gateway and connection were retained for the
-live checks below. Availability can vary by rollout; recheck the target subscription and region
-before changing either version or payload.
+**Upgrading a hub deployed from an earlier version of this sample** (child resources on
+`2026-09-01-preview`): deploy the new `main.bicep` with the same parameters. The provider, model,
+alias, and key are updated in place. The gateway, its managed identity, and the runtime key stay
+the same, so existing spoke connections keep working.
 
 ## Live validation result
 
-The 2026-11-11 Sweden Central check reused an existing account, project, and `gpt-5-mini`
-deployment (`2025-08-07`), rather than creating another backend.
+Checked on 2026-12-04 in Sweden Central with `gpt-5-mini` (`2025-08-07`, capacity 1), on new
+resources that were deleted afterward (Foundry accounts purged). The default `gpt-5.4` wasn't
+deployed because the test subscription had no free `gpt-5.4` quota.
 
 | Check | Result |
 |-------|--------|
-| Compile, generated ARM consistency, Azure validation, and scoped what-if | **PASS** |
-| Isolated gateway, provider/model/alias/key, scoped Foundry User assignment, and project connection | **PASS** |
-| Direct Chat Completions and Responses inference | **PASS** — HTTP 200 and non-empty expected model text. |
-| Gateway token policy at 100 TPM | **PASS** — a bounded burst returned HTTP 429 with `Token limit is exceeded`; invalid keys returned HTTP 401. |
-| Existing backend, existing connections, and previous gateway unchanged | **PASS** — baseline comparisons matched, excluding the intended new connection. |
-| Prompt-agent inference through the project connection | **BLOCKED** — the test tenant reached its directory-object quota during agent identity creation. Connection configuration and stored credentials were verified, but are not an inference pass. |
-
-This does not validate the default `gpt-5.4` deployment or creation of a new Foundry backend.
-Subscription Owner access does not resolve a tenant directory-object quota; that requires tenant
-administration or the support contact in the service error.
+| `az bicep build` and `lint` for both files; `azuredeploy.json` regenerated | **PASS** — only BCP081 warnings (Bicep has no type definitions for `aigateways` yet). |
+| `main.bicep`: account, model deployment, project, gateway, Foundry User assignment, provider, model, alias, and runtime key | **PASS** — every gateway resource reads back at `2026-11-01` with the bodies above. |
+| Step 2 command (`listSecrets?api-version=2026-11-01`) | **PASS** — returns the runtime key. |
+| `connection.bicep` on an existing project | **PASS** — `ModelGateway` + `ApiKey` connection to the gateway base URL; the stored key matches the gateway key. |
+| Direct Chat Completions and Responses | **PASS** — HTTP 200 with `Authorization: Bearer <key>`. The `api-key` header that `connection.bicep` uses also returns HTTP 200; an invalid key returns HTTP 401. |
+| Prompt agent bound to `<connectionName>/gpt-5-mini` (Responses API) | **PASS** |
+| Token limit at 100 tokens per minute | **PASS** — a short burst returns HTTP 429 `Token limit is exceeded`. |
+| Upgrade: the previous `main.bicep` (children on `2026-09-01-preview`), then this one with the same parameters | **PASS** — the update is in place; the gateway, identity, and runtime key are unchanged, and calls still return HTTP 200. |
 
 ## Prerequisites
 
@@ -144,7 +132,7 @@ The key is intentionally **not** a deployment output. Read it from the gateway (
 
 ```powershell
 $key = az rest --method post `
-  --url "https://management.azure.com$gwId/apiKeys/default/listSecrets?api-version=2026-09-01-preview" `
+  --url "https://management.azure.com$gwId/apiKeys/default/listSecrets?api-version=2026-11-01" `
   --query primaryKey -o tsv
 ```
 
@@ -204,7 +192,7 @@ budget is throttling; wait for its retry interval before sending another prompt.
 - [Foundry golden path](../../golden-path/README.md) — this module is BYOM variant 5.
 - [Bring your own model to Foundry Agent Service](https://learn.microsoft.com/azure/foundry/agents/how-to/ai-gateway) — prompt agent + Responses API.
 - [Manage models and tools on the AI Gateway](https://learn.microsoft.com/azure/api-management/ai-gateway-manage-models-tools).
-- [AI Gateway ARM API contract (`2026-11-01`)](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/apimanagement/resource-manager/Microsoft.ApiManagement/AIGateway/stable/2026-11-01/openapi.json).
-- [AI Gateway ARM API contract (`2026-09-01-preview`)](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/apimanagement/resource-manager/Microsoft.ApiManagement/AIGateway/preview/2026-09-01-preview/openapi.json) — the published preview specification covers the parent resource, not the child operation payloads tested above.
+- [AI Gateway ARM API contract (`2026-11-01`)](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/apimanagement/resource-manager/Microsoft.ApiManagement/AIGateway/stable/2026-11-01/openapi.json) — the gateway and all the child resources this sample creates.
+- [Migrate to the AI Gateway resource type](https://learn.microsoft.com/azure/ai-gateway/ai-gateway-resource) — the `2026-11-01` ARM contract, runtime host name, and `Authorization: Bearer` keys.
 - [Assign Azure roles](https://learn.microsoft.com/azure/role-based-access-control/role-assignments-portal) — prerequisites for the gateway-to-Foundry role assignment.
 - [Role-based access control for Microsoft Foundry](https://learn.microsoft.com/azure/foundry/concepts/rbac-foundry).

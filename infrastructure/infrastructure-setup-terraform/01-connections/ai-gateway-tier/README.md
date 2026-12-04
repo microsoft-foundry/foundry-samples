@@ -23,8 +23,8 @@ Foundry model behind an AI Gateway; a **connection** attaches each consumer (spo
 > ([migration guide](https://learn.microsoft.com/azure/ai-gateway/ai-gateway-resource)). Compared with the
 > earlier type: the runtime host comes from `properties.frontend.defaultHostname` (`*.ai.gateway.azure.com`),
 > callers send keys as `Authorization: Bearer <key>`, and the callable model name is an
-> **alias**. Resource shapes and the `2025-09-01-preview` API version follow the official
-> [AI Gateway labs](https://github.com/Azure/aigateway/tree/main/labs).
+> **alias**. The gateway and all of its child resources use the stable API version **`2026-11-01`**
+> ([ARM contract](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/apimanagement/resource-manager/Microsoft.ApiManagement/AIGateway/stable/2026-11-01/openapi.json)).
 
 Deploy the gateway in a region where AI Gateway is available (`eastus2` and `swedencentral` are verified).
 
@@ -117,7 +117,7 @@ $keyName   = terraform output -raw api_key_name
 $baseUrl   = terraform output -raw gateway_models_base_url
 $model     = terraform output -raw model_name
 $key = az rest --method post `
-  --url "https://management.azure.com$gatewayId/apiKeys/$keyName/listSecrets?api-version=2025-09-01-preview" `
+  --url "https://management.azure.com$gatewayId/apiKeys/$keyName/listSecrets?api-version=2026-11-01" `
   --query primaryKey -o tsv
 
 $body = @{ model = $model; messages = @(@{ role = "user"; content = "Say hi in five words." }) } | ConvertTo-Json -Depth 5
@@ -153,6 +153,12 @@ az role assignment create --assignee-object-id (terraform output -raw gateway_pr
 terraform apply -var assign_foundry_user_role=false
 ```
 
+## Upgrade from an earlier version
+
+If you applied `hub/` when this sample used API version `2025-09-01-preview`, get the new files and run
+`terraform apply` in `hub/`. Only the model provider changes, in place, to the `2026-11-01` shape: nothing is
+replaced, and the runtime key stays the same, so existing connections keep working.
+
 ## Clean up
 
 Destroy the connection first, then the hub:
@@ -164,6 +170,15 @@ cd ../hub;     terraform destroy
 
 The hub purges its soft-deleted Foundry account during destroy (`purge_on_destroy = true`), so the name
 and model quota are released immediately. AI Gateway resources aren't soft-deleted.
+
+Azure can take a few minutes to finish deleting the hub project. If `destroy` stops on the project or the
+account with `GatewayTimeout`, `RequestConflict`, or `CannotDeleteResource` (nested resources exist), wait a
+few minutes and run `terraform destroy` again. If the account still reports the deleted project, delete the
+project once more, then run `terraform destroy` again:
+
+```powershell
+az rest --method delete --url "https://management.azure.com<account_id>/projects/<project_name>?api-version=2025-06-01"
+```
 
 ## Variables — `hub/`
 
@@ -201,15 +216,22 @@ and model quota are released immediately. AI Gateway resources aren't soft-delet
 
 ## Verification status
 
-Verified end to end in East US 2 with `terraform` 1.17 and azapi 2.14:
+Verified end to end on 2026-12-04 in Sweden Central with `terraform` 1.17, azapi 2.14, and `gpt-5-mini`
+(`2025-08-07`) instead of the default `gpt-5.4`, which had no free quota in the test subscription:
 
-- `hub/` apply (13 resources, about 3.5 minutes) and `connection/` apply; a second `plan` on each shows **no changes**.
-- Direct call through the gateway (`Authorization: Bearer`) returns a `gpt-5.4` completion; a short burst
-  returns **HTTP 429** "Token limit is exceeded"; sending both `api-key` and `Authorization` returns HTTP 400.
-- A prompt agent bound to `ai-gateway/gpt-5.4` answers through the Responses API
-  (`public-byom-apim/samples/create-agent.py`).
+- `hub/` apply (about 4 minutes) and `connection/` apply; a second `plan` on each shows **no changes**. The
+  gateway, model provider, model, alias, and key all read back at `2026-11-01`.
+- Direct Chat Completions and Responses calls through the gateway (`Authorization: Bearer`) return HTTP 200, an
+  invalid key returns HTTP 401, and a short burst returns **HTTP 429** "Token limit is exceeded".
+- A prompt agent bound to `<connection_name>/gpt-5-mini` answers through the Responses API.
 - The gateway key isn't present in either root's Terraform state.
-- `terraform destroy` removes everything and purges the soft-deleted account.
+- [Upgrade](#upgrade-from-an-earlier-version) from the `2025-09-01-preview` version: `plan` updates only the model
+  provider, in place; `apply` succeeds; the next `plan` shows no changes; the key is unchanged; calls keep working.
+- `terraform destroy` removes the connection, the gateway, its role assignment, and the hub project. In both runs,
+  Azure was slow to finish deleting the project, so the first `destroy` left the account behind. Running
+  `destroy` again finished one run; the other also needed the project deleted once more (see [Clean up](#clean-up)).
+
+The `2025-09-01-preview` version was verified on 2026-11-30 in East US 2 with the default `gpt-5.4`.
 
 ## References
 
