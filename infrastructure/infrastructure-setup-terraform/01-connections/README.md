@@ -5,12 +5,13 @@ Connections enable your AI applications to access tools and objects managed else
 ## Model gateway connections
 
 These folders are complete Terraform configurations that you can deploy with `terraform apply`. Each one is the
-Terraform version of a Bicep sample and creates the same connection from the same inputs.
+Terraform version of a Bicep sample and creates the same resources from the same inputs.
 
 | Folder | Connection | Bicep sample |
 |--------|------------|--------------|
 | [`apim`](./apim/) | `ApiManagement` connection to an API in Azure API Management | [`apim`](../../infrastructure-setup-bicep/01-connections/apim/) |
 | [`model-gateway`](./model-gateway/) | `ModelGateway` connection to another gateway or model provider | [`model-gateway`](../../infrastructure-setup-bicep/01-connections/model-gateway/) |
+| [`public-byom-apim`](./public-byom-apim/) | Creates a public API Management gateway in front of a Foundry model, plus a keyless `ApiManagement` connection | [`public-byom-apim`](../../infrastructure-setup-bicep/01-connections/public-byom-apim/) |
 
 Agents reference a model behind these connections as `<connection-name>/<model-name>`.
 
@@ -26,7 +27,6 @@ The `.tf` files in this folder show how to create a connection for a common conn
 - **Storage Account**: Access Azure Storage for data
 - **Cosmos DB**: Connect to Cosmos DB databases
 - **Bing Grounding**: Enable Bing Search for grounding
-- **APIM gateway for bring-your-own-model**: [`public-byom-apim`](./public-byom-apim/) creates a public API Management gateway in front of a Foundry model and a keyless project connection
 
 The Azure OpenAI, Foundry, Cosmos DB, and Bing Grounding snippets are the Terraform versions of the Bicep samples of the
 same name in [`infrastructure-setup-bicep/01-connections`](../../infrastructure-setup-bicep/01-connections/). They use
