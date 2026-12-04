@@ -23,6 +23,7 @@ Foundry projects/subscriptions.
 |------|------|-----|
 | [`main.bicep`](./main.bicep) | **Hub** — Foundry account + hub project + model + standalone AI Gateway (`Microsoft.ApiManagement/aigateways`) + managed-identity provider + callable model alias + token-limit policy + runtime key | Once (the admin) |
 | [`connection.bicep`](./connection.bicep) | **Spoke** — an "Admin-connected models" (`ModelGateway` + `ApiKey`) connection on an existing project, pointed at the hub | Per consumer project (same or cross-subscription) |
+| [`existing-deployment/`](./existing-deployment/) | **Existing deployment** — the same gateway steps for a model deployment you already have, with **keyless** project access (managed identity + AI Gateway Models User) | Instead of the two files above, when the Foundry resource and deployment already exist |
 
 > [!IMPORTANT]
 > AI Gateway is a **release-gated public preview**. This sample uses the standalone

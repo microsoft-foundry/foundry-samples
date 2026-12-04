@@ -49,5 +49,5 @@ works for every variant — pass `--model <connectionName>/<modelName>`.
 
 To publish an existing Foundry model deployment through Azure AI Gateway and give projects
 keyless access with a token limit, see
-[`ai-gateway-existing-deployment`](./ai-gateway-existing-deployment/). To create a new Foundry
+[`ai-gateway-tier/existing-deployment`](./ai-gateway-tier/existing-deployment/). To create a new Foundry
 account and model with the gateway, see [`ai-gateway-tier`](./ai-gateway-tier/).

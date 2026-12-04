@@ -31,7 +31,7 @@ ureRM)
 
 ## Azure AI Gateway
 
-To publish an existing Foundry model deployment through Azure AI Gateway and give projects keyless access, see [`ai-gateway-existing-deployment`](./ai-gateway-existing-deployment/).
+To publish an existing Foundry model deployment through Azure AI Gateway and give projects keyless access, see [`ai-gateway-tier/existing-deployment`](./ai-gateway-tier/existing-deployment/).
 
 ## Documentation
 

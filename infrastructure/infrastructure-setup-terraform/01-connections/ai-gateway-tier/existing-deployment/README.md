@@ -1,12 +1,12 @@
 # Publish an existing Foundry deployment through Azure AI Gateway (Terraform)
 
 Terraform version of the Bicep sample
-[`ai-gateway-existing-deployment`](../../../infrastructure-setup-bicep/01-connections/ai-gateway-existing-deployment/).
+[`ai-gateway-tier/existing-deployment`](../../../../infrastructure-setup-bicep/01-connections/ai-gateway-tier/existing-deployment/).
 It publishes an **existing** Foundry model deployment through **Azure AI Gateway**
 (`Microsoft.ApiManagement/aigateways`, API version `2026-11-01`) and gives Foundry projects
 **keyless** access to it. The same inputs create the same resources. For what each resource does,
 how to test, and the roles to grant, see the
-[Bicep README](../../../infrastructure-setup-bicep/01-connections/ai-gateway-existing-deployment/README.md).
+[Bicep README](../../../../infrastructure-setup-bicep/01-connections/ai-gateway-tier/existing-deployment/README.md).
 
 ## What it creates
 

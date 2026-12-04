@@ -5,12 +5,12 @@ This sample publishes an **existing** Foundry model deployment through **Azure A
 **keyless** access to it. Agents in each project use the model as
 `<connectionName>/<alias>`, and the gateway applies a token limit to each project.
 
-Compared with [`ai-gateway-tier`](../ai-gateway-tier/), which also creates a Foundry account,
+Compared with the parent [`ai-gateway-tier`](../) sample, which also creates a Foundry account,
 project, and model deployment and connects projects with an API key, this sample works with the
 resources you already have and connects projects without keys.
 
 A Terraform version is in
-[`infrastructure-setup-terraform/01-connections/ai-gateway-existing-deployment`](../../../infrastructure-setup-terraform/01-connections/ai-gateway-existing-deployment/).
+[`infrastructure-setup-terraform/01-connections/ai-gateway-tier/existing-deployment`](../../../../infrastructure-setup-terraform/01-connections/ai-gateway-tier/existing-deployment/).
 For background, see
 [Configure Azure AI Gateway in your Foundry resources](https://learn.microsoft.com/azure/foundry/configuration/enable-ai-api-management-gateway-portal#hub-and-spoke-pattern-with-azure-ai-gateway).
 
@@ -73,10 +73,10 @@ The outputs include `modelReference` (such as `ai-gateway/gpt-4.1-mini`), `runti
 New role assignments can take a few minutes to apply.
 
 From an agent in a project, use `modelReference` as the model, for example with
-[`public-byom-apim/samples/create-agent.py`](../public-byom-apim/samples/create-agent.py):
+[`public-byom-apim/samples/create-agent.py`](../../public-byom-apim/samples/create-agent.py):
 
 ```bash
-python ../public-byom-apim/samples/create-agent.py \
+python ../../public-byom-apim/samples/create-agent.py \
   --endpoint https://<account>.services.ai.azure.com/api/projects/<project> \
   --model    ai-gateway/gpt-4.1-mini \
   --prompt   "Say hello in five words."

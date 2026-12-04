@@ -37,13 +37,15 @@ ai-gateway-tier/
 │   ├── ai-gateway/               # gateway + Foundry User role + provider + model (token limit) + alias + runtime key
 │   └── ai-gateway-connection/    # ModelGateway "Admin-connected models" connection on a project
 ├── hub/                          # ROOT 1 — run once: Foundry account + model + hub project + modules/ai-gateway
-└── connection/                   # ROOT 2 — run per spoke project: reads gateway host + key, + modules/ai-gateway-connection
+├── connection/                   # ROOT 2 — run per spoke project: reads gateway host + key, + modules/ai-gateway-connection
+└── existing-deployment/          # OR: gateway for a deployment you already have, with keyless project access
 ```
 
 | Root | Creates | Who runs it, how often |
 |------|---------|------------------------|
 | [`hub/`](./hub/) | Resource group (optional), Foundry account (keyless) + model deployment + hub project, the AI Gateway with a managed-identity Foundry provider, the model with a per-identity **token-limit** policy, a callable **alias**, and a runtime **API key** | Admin, once |
 | [`connection/`](./connection/) | A `ModelGateway` + `ApiKey` connection on an **existing** project. It reads the gateway host name and key from the hub itself, so there's no key copy-paste; the key is read as an [ephemeral value](https://developer.hashicorp.com/terraform/language/resources/ephemeral) and sent as a write-only attribute, so it's **never stored in Terraform state** | Admin, per consumer project (same or another subscription) |
+| [`existing-deployment/`](./existing-deployment/) | The same gateway, provider, model, alias, and token limit for a Foundry resource and deployment **you already have**, plus **keyless** project connections (managed identity + AI Gateway Models User) and an optional runtime API key | Admin, instead of `hub/` and `connection/` |
 
 The private (VNet) variant is [`16-.../extensions/ai-gateway-tier-private`](../../16-private-network-standard-agent-apim-setup-preview/extensions/ai-gateway-tier-private/);
 it reuses the same two modules.
