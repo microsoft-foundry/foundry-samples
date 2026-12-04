@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+requiredVersions:
+  azd: '>=1.27.1'
+  extensions:
+    azure.ai.agents: '>=1.0.0-beta.9'
+name: claude-agent-sdk-pr-review
+services:
+  ai-project:
+    host: azure.ai.project
+  # Stores the read-only GitHub token as a Foundry connection secret. Set it with
+  # `azd env set GITHUB_TOKEN <token>` before `azd up`; it is never written to this file.
+  github-pr-review:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: https://api.github.com
+    authType: CustomKeys
+    credentials:
+      type: CustomKeys
+      keys:
+        token: ${GITHUB_TOKEN}
+    env:
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+  claude-agent-sdk-pr-review:
+    host: azure.ai.agent
+    metadata:
+      tags:
+        - AI Agent Hosting
+        - Claude Agent SDK
+        - Anthropic
+        - Invocations Protocol
+        - Bring Your Own
+        - MCP Tools
+    project: src/claude-agent-sdk-pr-review
+    language: python
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+    uses:
+      - ai-project
+      - github-pr-review
+    kind: hosted
+    name: claude-agent-sdk-pr-review
+    displayName: Claude Agent SDK PR Review (Invocations)
+    description: A read-only GitHub pull-request review worker. Foundry-hosted Claude analyzes the diff through custom in-process MCP tools and streams a validated, structured review as Server-Sent Events (SSE).
+    protocols:
+      - protocol: invocations
+        version: 2.0.0
+    env:
+      PYTHONNOUSERSITE: "1"
+      CLAUDE_CODE_USE_FOUNDRY: '1'
+      ANTHROPIC_MODEL: claude-opus-4-7
+      REVIEW_MAX_TURNS: '30'
+      REVIEW_TIMEOUT_SECONDS: '600'
+      GITHUB_TOKEN: $${{connections.github-pr-review.credentials.token}}
+    container:
+      resources:
+        cpu: '0.5'
+        memory: 1Gi
+infra:
+  provider: microsoft.foundry
