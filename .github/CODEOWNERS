@@ -46,8 +46,6 @@
 # # Mistral AI — onboarded: 2026-06-22 — partner: @peymanmohajerian — dri: @truptiparkar7
 # /samples/python/mistral/  @FILL_IN
 
-#### files referenced in docs (DO NOT EDIT, except for Docs team!!!) ##########################################
-
 #### Additional ownership entries (added via issue triage) ##############################################
 # Routing for sample paths that were uncovered during issue triage.
 # Owners chosen from CODEOWNERS pattern of peer directories and from git log of top contributors.
