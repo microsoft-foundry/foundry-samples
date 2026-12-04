@@ -9,6 +9,8 @@
 /.azure-pipelines/scripts/hosted-agents/ @microsoft-foundry/hosted-agents
 /.azure-pipelines/scripts/hosted-agent-samples-ci-skiplist @microsoft-foundry/hosted-agents
 /.azure-pipelines/scripts/hosted-agent-samples-code-ci-skiplist @microsoft-foundry/hosted-agents
+/.github/workflows/scripts-selftest.yml @microsoft-foundry/hosted-agents
+/.github/scripts/test/test_ado_pipeline_fixtures.py @microsoft-foundry/hosted-agents
 /samples/python/hosted-agents/langgraph/responses/14-middleware/ @microsoft-foundry/hosted-agents @herohua
 /.azure-pipelines/hosted-agent-tests/python/langgraph/responses/14-middleware/ @microsoft-foundry/hosted-agents @herohua
 
