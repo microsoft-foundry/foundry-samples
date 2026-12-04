@@ -1,0 +1,74 @@
+import { spawn } from "node:child_process";
+
+export interface CommandOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  signal: AbortSignal;
+  /** Output kept from stdout and stderr combined. Later output is discarded. */
+  maxOutputBytes?: number;
+}
+
+export interface CommandResult {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  output: string;
+  truncated: boolean;
+}
+
+/**
+ * Runs a command without a shell in its own process group and kills the whole group on abort.
+ * Resolves for any exit code; rejects only when the command cannot start or the signal aborts.
+ */
+export function runCommand(command: string, args: string[], options: CommandOptions): Promise<CommandResult> {
+  options.signal.throwIfAborted();
+  const limit = options.maxOutputBytes ?? 1_000_000;
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let truncated = false;
+    const kill = () => {
+      if (!child.pid) return;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.error("Could not kill process group:", error);
+      }
+    };
+    const capture = (chunk: Buffer) => {
+      const room = limit - size;
+      if (room > 0) chunks.push(chunk.subarray(0, room));
+      size += chunk.length;
+      truncated ||= size > limit;
+    };
+    child.stdout.on("data", capture);
+    child.stderr.on("data", capture);
+    options.signal.addEventListener("abort", kill, { once: true });
+
+    let spawnError: Error | undefined;
+    child.on("error", (error) => { spawnError = error; });
+    // Kill leftover background processes that still hold the pipes open.
+    child.on("exit", kill);
+    child.on("close", (exitCode, signal) => {
+      options.signal.removeEventListener("abort", kill);
+      if (spawnError) return reject(spawnError);
+      if (options.signal.aborted) return reject(options.signal.reason);
+      resolve({ exitCode, signal, output: Buffer.concat(chunks).toString("utf8"), truncated });
+    });
+  });
+}
+
+/** Runs a command and throws with a short output tail if it fails. */
+export async function runChecked(command: string, args: string[], options: CommandOptions): Promise<string> {
+  const result = await runCommand(command, args, options);
+  if (result.exitCode !== 0) {
+    const detail = result.output.trim().slice(-2_000);
+    throw new Error(`${command} ${args[0] ?? ""} failed (${result.signal ?? `exit ${result.exitCode}`}): ${detail}`);
+  }
+  return result.output;
+}
