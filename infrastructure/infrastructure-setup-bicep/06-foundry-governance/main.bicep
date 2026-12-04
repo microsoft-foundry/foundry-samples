@@ -3,6 +3,8 @@
 // agents, models, tools, hosted-agent egress and agent safety, assigned as code
 // (individually, or bundled into one custom initiative).
 //
+// PREVIEW: this sample and most of the policies it assigns are in preview. Policy names, parameters, supported values (such as tool types), evaluation and enforcement can change at any time.
+//
 // Deploy at subscription scope:
 //   az deployment sub create --location <region> --template-file main.bicep \
 //     --parameters audit-baseline.bicepparam
@@ -21,7 +23,7 @@
 
 targetScope = 'subscription'
 
-metadata description = 'Assigns Microsoft Foundry built-in Azure Policy controls for agents, models, tools, hosted-agent egress and agent safety at subscription, resource group or Foundry resource scope, individually or as one custom initiative.'
+metadata description = '(Preview) Assigns Microsoft Foundry built-in Azure Policy controls for agents, models, tools, hosted-agent egress and agent safety at subscription, resource group or Foundry resource scope, individually or as one custom initiative.'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -71,7 +73,7 @@ type toolControls = {
   @description('Audit (default), Deny or Disabled.')
   effect: effect?
 
-  @description('Approved tool types from the Foundry tool type catalog, for example ["file_search", "code_interpreter", "web_search"]. Adding "mcp" approves every MCP server.')
+  @description('Approved tool types from the Foundry tool type catalog, for example ["file_search", "code_interpreter", "web_search"]. Use GA names only; _preview variants are canonicalized to the GA name, so don\'t add them. Adding "mcp" approves every MCP server.')
   approvedToolTypes: string[]?
 
   @description('Approved MCP server URLs or patterns, including toolbox MCP endpoints your agents call. Case-insensitive; at most one "*" per value, for example "https://learn.microsoft.com/api/mcp*".')
@@ -80,7 +82,7 @@ type toolControls = {
   @description('Approved MCP connector IDs.')
   approvedMcpConnectors: string[]?
 
-  @description('Denied tool types, for example ["browser_automation", "computer_use"].')
+  @description('Denied tool types, for example ["browser_automation", "computer_use"]. Use GA names only; _preview variants are canonicalized to the GA name, so don\'t add them.')
   deniedToolTypes: string[]?
 
   @description('Denied MCP server URLs, for example ["https://mcp.example.com/*"].')

@@ -2,6 +2,8 @@
 # Agent safety stays Audit — that policy doesn't support Deny.
 # Tip: run with enforce = false first to check the assignments without blocking anyone.
 # Replace the example values (subscription, contoso, publishers, tool types).
+# Preview: policies, parameters (such as tool types) and enforcement can change at
+# any time; recheck before each rollout. See ../README.md.
 
 subscription_id     = "<subscription-id>"
 resource_group_name = null # or "<resource-group>"

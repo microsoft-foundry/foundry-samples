@@ -1,3 +1,5 @@
+// Preview: part of the 06-foundry-governance sample. Policies, parameters and
+// enforcement can change at any time; see README.md.
 // Creates the given policy assignments at resource group scope.
 // main.bicep calls this when resourceGroupName is set; Bicep needs a module to
 // deploy to a scope other than the calling file's targetScope.

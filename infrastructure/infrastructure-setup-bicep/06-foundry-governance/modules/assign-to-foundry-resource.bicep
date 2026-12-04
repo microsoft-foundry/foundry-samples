@@ -1,3 +1,5 @@
+// Preview: part of the 06-foundry-governance sample. Policies, parameters and
+// enforcement can change at any time; see README.md.
 // Creates the given policy assignments on one Foundry resource
 // (Microsoft.CognitiveServices/accounts) in this resource group.
 // main.bicep calls this once per entry in foundryResourceIds.

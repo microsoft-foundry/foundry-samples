@@ -1,3 +1,6 @@
+# Preview: part of the 06-foundry-governance sample. Policies, parameters and
+# enforcement can change at any time; see ../README.md.
+
 provider "azurerm" {
   features {}
   subscription_id = var.subscription_id

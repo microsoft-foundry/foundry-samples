@@ -1,4 +1,7 @@
-# Govern Microsoft Foundry agents, models, tools and egress with Azure Policy (Terraform)
+# Govern Microsoft Foundry agents, models, tools and egress with Azure Policy (Terraform, preview)
+
+> [!IMPORTANT]
+> **Preview.** This sample and most of the policies it assigns are in preview. Policy names, parameters, supported values (such as tool types), evaluation and enforcement can change at any time. Test in a non-production scope, start in Audit, and recheck this sample and the linked Learn articles before each rollout.
 
 Terraform version of [`06-foundry-governance`](../../infrastructure-setup-bicep/06-foundry-governance/). It assigns Microsoft Foundry **built-in Azure Policy definitions** — evaluated by Foundry whenever an agent, toolbox, model deployment or RAI policy is created or updated — at **subscription**, **resource group** or **Foundry resource** scope, either one by one or bundled into one custom initiative.
 
@@ -17,6 +20,7 @@ terraform apply -var-file=my.tfvars
 ```
 
 - Set `foundry_resource_ids` to assign at specific Foundry resources (recommended for tool policies: each assignment can evaluate only a limited number of agents and toolboxes), or `resource_group_name = "<resource-group>"` for one resource group. Unset, the assignments cover the whole subscription.
+- Use GA tool type names only (for example `web_search`, `browser_automation`). Preview names with a GA counterpart (`web_search_preview`, `browser_automation_preview`) are canonicalized to the GA name, so don't add `_preview` values to `approved_tool_types` or `denied_tool_types`.
 - Wait up to 30 minutes for assignments to take effect (30–60 minutes for hosted-agent egress), after every change including Audit → Deny. Compliance reporting can take up to 12 hours.
 - Verify a compliant and a non-compliant save of a toolbox or prompt agent, an RAI policy and a **new** hosted-agent version, then apply `enforce.tfvars` (Deny) and repeat. `enforce = false` (DoNotEnforce) switches off blocking for every assignment; it isn't the same as the `Audit` effect.
 

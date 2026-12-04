@@ -1,5 +1,7 @@
 # Audit baseline: every control in Audit mode — nothing is blocked.
 # Replace the example values (subscription, contoso, publishers, tool types).
+# Preview: policies, parameters (such as tool types) and enforcement can change at
+# any time; recheck before each rollout. See ../README.md.
 
 subscription_id     = "<subscription-id>"
 resource_group_name = null # or "<resource-group>" to scope to one resource group

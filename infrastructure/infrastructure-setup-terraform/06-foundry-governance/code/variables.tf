@@ -1,3 +1,6 @@
+# Preview: part of the 06-foundry-governance sample. Policies, parameters and
+# enforcement can change at any time; see ../README.md.
+
 variable "subscription_id" {
   description = "Subscription to assign the policies in."
   type        = string
@@ -89,7 +92,7 @@ variable "models" {
 }
 
 variable "tools" {
-  description = "Tool controls, evaluated when a toolbox or a prompt agent (Responses API, without the Copilot harness) is saved; hosted agents are governed through the toolboxes they call. Use tool type catalog values. Adding \"mcp\" to approved_tool_types approves every MCP server. MCP endpoint patterns allow at most one \"*\"."
+  description = "Tool controls, evaluated when a toolbox or a prompt agent (Responses API, without the Copilot harness) is saved; hosted agents are governed through the toolboxes they call. Use tool type catalog values (GA names only; _preview variants are canonicalized to the GA name, so don't add them). Adding \"mcp\" to approved_tool_types approves every MCP server. MCP endpoint patterns allow at most one \"*\"."
   type = object({
     effect                  = optional(string, "Audit")
     approved_tool_types     = optional(list(string), [])

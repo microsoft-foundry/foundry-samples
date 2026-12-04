@@ -1,3 +1,6 @@
+# Preview: part of the 06-foundry-governance sample. Policies, parameters and
+# enforcement can change at any time; see ../README.md.
+
 ########## Which built-in policies to assign, with which parameters.
 ########## An empty list means "don't assign that policy" — never an allow-list
 ########## policy with an empty list, which with Deny would block everything.

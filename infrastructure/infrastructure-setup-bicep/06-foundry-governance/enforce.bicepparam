@@ -1,5 +1,7 @@
 // Enforce: block non-compliant agents, models, tools and hosted-agent egress (Deny).
 // Agent safety stays Audit — that policy doesn't support Deny.
+// Preview: the policies, their parameters (such as tool types) and enforcement can
+// change at any time; recheck before each rollout. See README.md.
 //
 // Start with audit-baseline.bicepparam, review compliance, then switch to this
 // profile. Tip: deploy with enforcementMode = 'DoNotEnforce' first to check the

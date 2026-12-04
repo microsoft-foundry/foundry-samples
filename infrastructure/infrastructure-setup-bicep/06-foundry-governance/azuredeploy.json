@@ -6,9 +6,9 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "3712926507328457121"
+      "templateHash": "7113597513119715320"
     },
-    "description": "Assigns Microsoft Foundry built-in Azure Policy controls for agents, models, tools, hosted-agent egress and agent safety at subscription, resource group or Foundry resource scope, individually or as one custom initiative."
+    "description": "(Preview) Assigns Microsoft Foundry built-in Azure Policy controls for agents, models, tools, hosted-agent egress and agent safety at subscription, resource group or Foundry resource scope, individually or as one custom initiative."
   },
   "definitions": {
     "effect": {
@@ -143,7 +143,7 @@
           },
           "nullable": true,
           "metadata": {
-            "description": "Approved tool types from the Foundry tool type catalog, for example [\"file_search\", \"code_interpreter\", \"web_search\"]. Adding \"mcp\" approves every MCP server."
+            "description": "Approved tool types from the Foundry tool type catalog, for example [\"file_search\", \"code_interpreter\", \"web_search\"]. Use GA names only; _preview variants are canonicalized to the GA name, so don't add them. Adding \"mcp\" approves every MCP server."
           }
         },
         "approvedMcpEndpoints": {
@@ -173,7 +173,7 @@
           },
           "nullable": true,
           "metadata": {
-            "description": "Denied tool types, for example [\"browser_automation\", \"computer_use\"]."
+            "description": "Denied tool types, for example [\"browser_automation\", \"computer_use\"]. Use GA names only; _preview variants are canonicalized to the GA name, so don't add them."
           }
         },
         "deniedMcpEndpoints": {

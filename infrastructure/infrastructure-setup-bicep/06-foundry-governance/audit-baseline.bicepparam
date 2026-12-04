@@ -1,6 +1,8 @@
 // Audit baseline: assign every control in Audit mode. Nothing is blocked;
 // non-compliant agents, models, tools and egress rules show up in Azure Policy compliance
 // and in Foundry (Manage > Govern) so you can see the impact first.
+// Preview: the policies, their parameters (such as tool types) and enforcement can
+// change at any time; recheck before each rollout. See README.md.
 //
 // Replace the example values (contoso, publishers, tool types) with your own
 // before deploying. Keep the same controls in both profiles: switching from
