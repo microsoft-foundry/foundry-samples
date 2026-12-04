@@ -16,4 +16,4 @@ are also validated by the [Azure DevOps sample pipelines](.azure-pipelines/READM
 
 Found a bug or have a suggestion? [Open an issue](https://github.com/microsoft-foundry/foundry-samples/issues/new) — we welcome feedback from everyone!
 
-Microsoft contributors with permission to create a branch in this repository can contribute a sample or fix by opening a pull request directly against `main`. Pull requests must pass the required checks and are merged by a maintainer. See the [contributing guidelines](CONTRIBUTING.md) for setup, validation, and review details.
+Microsoft contributors with permission to create a branch in this repository can contribute a sample or fix by opening a pull request directly against `main`. Pull requests must pass the required checks. The team that owns the affected feature or area reviews the change and handles merging. See the [contributing guidelines](CONTRIBUTING.md) for setup, validation, and review details.

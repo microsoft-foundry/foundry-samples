@@ -20,13 +20,17 @@ Contributors should always submit publishable changes through a public same-repo
 4. **Validate locally.** Run the setup, build, test, or sample-specific validation documented by the affected sample. Never commit credentials, local environment files, or generated secrets.
 5. **Open a pull request against `main`.** In the pull request description, explain what changed, why it changed, and the local validation you ran. Link the relevant issue when one exists.
 
+### Retired `sample.yaml` metadata
+
+The shared validation infrastructure that read `sample.yaml` files has been removed, and nothing in this repository uses them anymore. Do not add `sample.yaml` to new samples. Feature teams should delete existing `sample.yaml` files from the sample directories they own.
+
 ### Pull request checks
 
 Pull requests run repository validation automatically:
 
 - The required checks must pass.
 - Review and address the other checks reported on the pull request.
-- Contributor pull requests are not merged automatically; after required checks pass, a maintainer considers review feedback and triggers the merge.
+- Contributor pull requests are not merged automatically. The team that owns the affected feature or area reviews the change and handles merging after the required checks pass.
 
 The [Hosted-agent policies workflow](.github/workflows/hosted-agent-policies.yml)
 checks [behavior contracts for new Python/C# hosted agents](.azure-pipelines/hosted-agent-tests/README.md)
