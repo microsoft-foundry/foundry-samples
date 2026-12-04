@@ -25,7 +25,7 @@ INSTRUCTIONS = "You are a support agent. Answer only from the provided articles 
 
 
 def leave_home_cwd() -> None:
-    """A working directory under $HOME would keep the session data disk busy during capture."""
+    """The snapshot fails while the process working directory is under $HOME."""
     if is_under_home(os.getcwd()):
         os.chdir("/")
 

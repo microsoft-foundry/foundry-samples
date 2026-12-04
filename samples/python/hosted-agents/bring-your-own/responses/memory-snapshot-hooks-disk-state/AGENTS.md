@@ -1,4 +1,4 @@
-# Coding Agent Instructions - Memory snapshot hooks (Python, Responses)
+# Coding Agent Instructions - Memory snapshot hooks with disk state (Python, Responses)
 
 This sample is a **Microsoft Foundry hosted agent**. It is a support knowledge agent built
 on the Responses protocol that shows retry-safe `before_snapshot` and `after_restore`
@@ -16,17 +16,17 @@ the agent logic.
 
 - `azure.yaml` - `azd` manifest for the Foundry project, hosted agent, model deployment,
   environment variables, and deployment mode
-- `src/memory-snapshot-hooks-python-responses/main.py` - host, Responses handler,
+- `src/memory-snapshot-hooks-disk-state-python-responses/main.py` - host, Responses handler,
   readiness, hook registration, and the `main()` startup/cleanup path
-- `src/memory-snapshot-hooks-python-responses/resources.py` - knowledge index, notes
+- `src/memory-snapshot-hooks-disk-state-python-responses/resources.py` - knowledge index, notes
   database, model clients, readiness phase, and `release_all()`
-- `src/memory-snapshot-hooks-python-responses/hooks.py` - reseed, fingerprints, the two
+- `src/memory-snapshot-hooks-disk-state-python-responses/hooks.py` - reseed, fingerprints, the two
   hooks, telemetry flush, and error sanitization
-- `src/memory-snapshot-hooks-python-responses/knowledge.json` - support articles loaded
+- `src/memory-snapshot-hooks-disk-state-python-responses/knowledge.json` - support articles loaded
   during warm-up
-- `src/memory-snapshot-hooks-python-responses/pyproject.toml` and `uv.lock` - fully
+- `src/memory-snapshot-hooks-disk-state-python-responses/pyproject.toml` and `uv.lock` - fully
   resolved Python dependencies
-- `src/memory-snapshot-hooks-python-responses/tests/` - unit tests against the real SDK
+- `src/memory-snapshot-hooks-disk-state-python-responses/tests/` - unit tests against the real SDK
   routes (excluded from deployment by `.azdignore`)
 - `README.md` - lifecycle explanation, production checklist, and run/deploy paths
 
@@ -72,7 +72,7 @@ azd ai agent invoke "status"               # Invoke the deployed agent
 azd down                                   # Remove resources created for the project
 ```
 
-Run the unit tests from `src/memory-snapshot-hooks-python-responses`:
+Run the unit tests from `src/memory-snapshot-hooks-disk-state-python-responses`:
 
 ```bash
 uv sync --frozen

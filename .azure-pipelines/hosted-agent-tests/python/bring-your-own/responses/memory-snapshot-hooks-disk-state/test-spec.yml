@@ -5,7 +5,7 @@ sample:
   experiences: [azd, vscode]
 
 tests:
-  - name: memory-snapshot-hooks-commands
+  - name: memory-snapshot-hooks-disk-state-commands
     turns:
       - input: status
         assertions:

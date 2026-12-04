@@ -6,7 +6,7 @@ requiredVersions:
   azd: '>=1.27.1'
   extensions:
     azure.ai.agents: '>=1.0.0-beta.9'
-name: memory-snapshot-hooks-python-responses
+name: memory-snapshot-hooks-disk-state-python-responses
 services:
   ai-project:
     host: azure.ai.project
@@ -19,7 +19,7 @@ services:
         sku:
           name: GlobalStandard
           capacity: 10
-  memory-snapshot-hooks-python-responses:
+  memory-snapshot-hooks-disk-state-python-responses:
     host: azure.ai.agent
     metadata:
       tags:
@@ -28,7 +28,7 @@ services:
         - Bring Your Own
         - Python
         - Memory Snapshots
-    project: src/memory-snapshot-hooks-python-responses
+    project: src/memory-snapshot-hooks-disk-state-python-responses
     language: python
     codeConfiguration:
       runtime: python_3_13
@@ -37,8 +37,8 @@ services:
     uses:
       - ai-project
     kind: hosted
-    name: memory-snapshot-hooks-python-responses
-    displayName: Memory snapshot hooks (Python, Responses)
+    name: memory-snapshot-hooks-disk-state-python-responses
+    displayName: Memory snapshot hooks with disk state (Python, Responses)
     description: A support knowledge agent with retry-safe before-snapshot and after-restore hooks.
     protocols:
       - protocol: responses

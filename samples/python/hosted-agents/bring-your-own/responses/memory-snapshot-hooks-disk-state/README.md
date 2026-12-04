@@ -10,28 +10,31 @@ Microsoft has no responsibility to you or others with respect to any of these sa
 
 # What this sample demonstrates
 
+> For the same hooks without per-session files under `$HOME`, see the [core memory snapshot hooks sample](../memory-snapshot-hooks/).
+
 A Bring Your Own hosted agent on the **Responses protocol** that shows production-grade
 [memory snapshot](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/use-hosted-agent-memory-snapshots)
 hooks for **application-owned** resources. The agent is a small support knowledge agent. It:
 
 - warms up once before capture, so every restored session starts with a loaded knowledge index;
+- keeps support notes in a SQLite database under `$HOME`;
 - releases every application-owned file and client in `before_snapshot`;
 - reseeds user-space randomness first in `after_restore`, then rebuilds its database handle and model clients;
 - keeps both hooks idempotent and retry-safe, with sanitized errors;
 - proves per-session uniqueness with non-secret fingerprints;
 - makes each hook visible in Application Insights.
 
-The same code works with and without memory snapshots, and with and without the golden data disk.
+The same code works with and without memory snapshots. Notes the agent writes under `$HOME` are still there when the session resumes after idle and after you deploy a new version of the agent (see [Storage behavior](#storage-behavior)).
 
 ## How it works
 
-The code is split into three modules in [`src/memory-snapshot-hooks-python-responses`](src/memory-snapshot-hooks-python-responses):
+The code is split into three modules in [`src/memory-snapshot-hooks-disk-state-python-responses`](src/memory-snapshot-hooks-disk-state-python-responses):
 
 | Module | Responsibility |
 | --- | --- |
-| [`main.py`](src/memory-snapshot-hooks-python-responses/main.py) | `create_app()` registers the Responses handler, readiness, and both hooks. `main()` warms up, runs the server, and releases resources on every exit. Importing the module has no side effects. |
-| [`resources.py`](src/memory-snapshot-hooks-python-responses/resources.py) | Knowledge index, SQLite notes database, model clients, the readiness phase, and `release_all()`. |
-| [`hooks.py`](src/memory-snapshot-hooks-python-responses/hooks.py) | `reseed()`, fingerprints, `before_snapshot`, `after_restore`, telemetry flush, and error sanitization. |
+| [`main.py`](src/memory-snapshot-hooks-disk-state-python-responses/main.py) | `create_app()` registers the Responses handler, readiness, and both hooks. `main()` warms up, runs the server, and releases resources on every exit. Importing the module has no side effects. |
+| [`resources.py`](src/memory-snapshot-hooks-disk-state-python-responses/resources.py) | Knowledge index, SQLite notes database, model clients, the readiness phase, and `release_all()`. |
+| [`hooks.py`](src/memory-snapshot-hooks-disk-state-python-responses/hooks.py) | `reseed()`, fingerprints, `before_snapshot`, `after_restore`, telemetry flush, and error sanitization. |
 
 Follow the shared [Python startup configuration](https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/README.md#python-startup-configuration)
 for deployment environments and dependency compatibility.
@@ -47,24 +50,16 @@ for deployment environments and dependency compatibility.
 
 ### Lifecycle
 
-```mermaid
-sequenceDiagram
-    participant P as Foundry platform
-    participant A as Agent process
-    A->>A: main(): create host, warm_up(), phase = READY, app.run()
-    P->>A: GET /readiness until 200
-    P->>A: POST /_before_snapshot
-    A->>A: release_all(), check cwd is off $HOME, phase = RELEASED
-    P->>P: detach golden data disk (when enabled), capture snapshot
-    Note over P,A: For each new session
-    P->>A: restore process, POST /_after_restore
-    A->>A: reseed(), fingerprints, reopen notes DB, rebuild clients, phase = READY
-    P->>A: user requests
-```
+1. **Warm-up.** `main()` loads the knowledge index, opens the notes database, and constructs the model clients, then starts the server.
+2. **`before_snapshot`.** Foundry calls the hook once the agent reports ready. The sample closes the notes database and the model clients.
+3. **Snapshot.** Foundry captures the warmed-up process for the agent version.
+4. **Restore.** Each new session starts from that snapshot.
+5. **`after_restore`.** The sample reseeds randomness, reopens the notes database, and rebuilds the model clients.
+6. **Requests.** Foundry forwards the session's requests only after `after_restore` succeeds.
 
 - **Startup.** `main()` builds the host first (it configures telemetry), moves the working directory off `$HOME`, and calls `warm_up()` before `app.run()`, so the port opens only when the agent is warm. Warm-up is local: it loads and indexes `knowledge.json`, opens the notes database, and constructs the model clients without requesting a token or calling the model.
-- **Readiness contract.** `GET /readiness` returns `200` only in the `READY` phase and `503` while a hook runs, after a failed hook, or after `before_snapshot` released resources. The check is local and cheap. The platform polls readiness **before capture**; it does **not** probe readiness after restore. The `200` from `after_restore` is the restore gate.
-- **No traffic during hooks.** The platform sends no user requests to the process it captures, and it hands a restored process to a session only after `after_restore` succeeds. The sample therefore needs no request gate.
+- **Readiness contract.** `GET /readiness` returns `200` only in the `READY` phase and `503` while a hook runs, after a failed hook, or after `before_snapshot` released resources. The check is local and cheap. Foundry waits for readiness before it calls `before_snapshot`; after a restore, a successful `after_restore` is what lets requests through.
+- **No requests during hooks.** Foundry calls `before_snapshot` before any session uses the process, and forwards a session's requests only after `after_restore` succeeds. The sample therefore needs no request gate.
 - **Shutdown.** The Responses host owns the shutdown handler and drains in-flight requests inside `app.run()`. The sample registers no shutdown handler; `main()` releases resources in a `finally` block after `run()` returns or fails.
 
 ### What is released and rebuilt
@@ -72,15 +67,15 @@ sequenceDiagram
 | Resource | Warm-up | `before_snapshot` | `after_restore` | Why |
 | --- | --- | --- | --- | --- |
 | Knowledge index from `knowledge.json` | load and index | kept | kept | Immutable and expensive to build; this is the work the snapshot saves. |
-| Notes database `$HOME/support/notes.db` (WAL) | open | close | reopen | Open files and memory mappings under `$HOME` keep the golden data disk busy. Closing the last connection checkpoints the WAL and removes `-wal`/`-shm`. |
+| Notes database `$HOME/support/notes.db` (WAL) | open | close | reopen | Files and memory mappings under `$HOME` must be closed before the snapshot. Closing the last connection checkpoints the WAL and removes `-wal`/`-shm`. |
 | `DefaultAzureCredential` → `AIProjectClient` → OpenAI client | construct | close (reverse order) | construct after the reseed | Connection pools, TLS sessions, and token caches must not be shared by restored sessions. |
 | Instance ID and fingerprints | generate | — | regenerate | Prove that each restored session is unique. |
 
-`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A platform retry therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened; neither makes a network call.
+`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A retried hook therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened; neither makes a network call.
 
 ### Uniqueness after restore
 
-Every session restored from one snapshot starts with the same process memory. Without a reseed, user-space random generators repeat across sessions: Python `random` (which also generates OpenTelemetry span IDs), OpenSSL's generator used by `ssl`, and the separate OpenSSL bundled with `cryptography`. `os.urandom` and `secrets` read the kernel generator, which was observed to be fresh after restore on this platform; treat that as a platform property, not a portable guarantee.
+Every session restored from one snapshot starts with the same process memory. Without a reseed, user-space random generators repeat across sessions: Python `random` (which also generates OpenTelemetry span IDs), OpenSSL's generator used by `ssl`, and the separate OpenSSL bundled with `cryptography`. `os.urandom` and `secrets` read the operating system's generator, which has been fresh after restore on Foundry; treat that as an observed behavior, not a portable guarantee.
 
 `reseed()` is the first statement of `after_restore`, before any span or client is created:
 
@@ -102,7 +97,7 @@ except ImportError:
 
 Keep the `cryptography` reseed even though this sample doesn't use `cryptography` before capture. If your warm-up does (for example, to generate or load keys), every restored session otherwise produces the same random values and keys, such as identical X25519 key pairs.
 
-Recreate any module-owned `random.Random()` objects in the same function, and use `secrets` or `uuid.uuid4()` for identifiers. Platform validation reproduced 10 of 10 restored sessions with identical generator output without the reseed and 10 of 10 distinct sessions with it (with `cryptography` 46.0.3; this sample pins 50.0.2, and a unit test checks that `RAND_add` remains available).
+Recreate any module-owned `random.Random()` objects in the same function, and use `secrets` or `uuid.uuid4()` for identifiers. In testing, restored sessions without the reseed produced identical generator output, and every session was distinct with it. A unit test checks that `RAND_add` remains available in the pinned `cryptography` version.
 
 The `status` command and the `snapshot.after_restore` span expose four fingerprints computed once, right after the reseed. Each is the first 12 hex characters of a SHA-256 digest; none is a raw random value or key:
 
@@ -120,17 +115,13 @@ Other libraries can hold their own randomness or TLS state, such as gRPC (Boring
 
 ### Storage behavior
 
-| Mode | Notes survive idle and resume | Notes survive a version upgrade |
-| --- | --- | --- |
-| No memory snapshots | Yes. Ordinary sessions persist their filesystem across turns and idle periods ([Manage hosted agent sessions](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/manage-hosted-sessions)). | Yes. The session resumes on the version the endpoint resolves, with its filesystem ([same article](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/manage-hosted-sessions)). |
-| Memory snapshots, golden data disk **off** | Not guaranteed ([Enable memory snapshots](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/use-hosted-agent-memory-snapshots)). | No. |
-| Memory snapshots, golden data disk **on** | Yes. | Yes. The session keeps its disk from the earlier version. |
+Notes the agent writes under `$HOME` are still there when the session resumes after idle and after you deploy a new version of the agent: the session keeps its `$HOME`, and the restored process reopens the same database.
 
-Correctness never depends on notes persisting; conversation state stays in the platform. Because a session can keep a disk created by an earlier version, schema changes must be idempotent: the sample uses `CREATE TABLE IF NOT EXISTS` and `PRAGMA user_version`.
+Correctness never depends on notes persisting; conversation state is stored by Foundry. A session can keep a database created by an earlier version of your agent, so schema changes must be idempotent: the sample uses `CREATE TABLE IF NOT EXISTS` and `PRAGMA user_version`.
 
 ### Time budgets
 
-Current platform defaults: capture readiness 60 seconds; `before_snapshot` 60 seconds per attempt, 3 attempts; `after_restore` 30 seconds per attempt, 3 attempts, 90 seconds total. Hooks are retried on timeouts, transport errors, 408, 429, and 5xx responses, so they run at least once. This sample targets under 10 seconds for `before_snapshot` and under 5 seconds for `after_restore`; the unit tests measure both.
+`before_snapshot` must return within 60 seconds. Foundry waits up to 30 seconds for each `after_restore` call and makes up to three attempts when the hook returns a server error or doesn't answer ([Enable memory snapshots](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/use-hosted-agent-memory-snapshots)). A hook can therefore run more than once, so both hooks must be safe to retry. This sample targets under 10 seconds for `before_snapshot` and under 5 seconds for `after_restore`; the unit tests measure both.
 
 `flush_spans_async` and `AgentSessionContext` are experimental SDK APIs and log a one-time warning when first used.
 
@@ -162,8 +153,8 @@ Current platform defaults: capture readiness 60 seconds; `before_snapshot` 60 se
 No cloning required. Create a new folder and initialize from the manifest:
 
 ```bash
-mkdir memory-snapshot-hooks && cd memory-snapshot-hooks
-azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/bring-your-own/responses/memory-snapshot-hooks/azure.yaml
+mkdir memory-snapshot-hooks-disk-state && cd memory-snapshot-hooks-disk-state
+azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/bring-your-own/responses/memory-snapshot-hooks-disk-state/azure.yaml
 ```
 
 Follow the prompts to configure your Foundry project and model deployment. If you don't have an existing Foundry project, `azd ai agent init` will guide you through creating one.
@@ -215,7 +206,7 @@ Memory snapshots are in preview. Add `enableMemorySnapshot: true` to the agent s
 
 ```yaml
 services:
-  memory-snapshot-hooks-python-responses:
+  memory-snapshot-hooks-disk-state-python-responses:
     host: azure.ai.agent
     # ...existing settings...
     enableMemorySnapshot: true
@@ -251,7 +242,7 @@ The reply must show `"restored": true`. If it shows `false`, the session started
 Install the locked dependencies from `pyproject.toml` and `uv.lock`:
 
 ```bash
-cd src/memory-snapshot-hooks-python-responses
+cd src/memory-snapshot-hooks-disk-state-python-responses
 uv sync --frozen
 ```
 
@@ -281,7 +272,7 @@ Each hook emits one span (`snapshot.before_snapshot` or `snapshot.after_restore`
 
 Telemetry arrives after 3 to 5 minutes. Correlate by session or instance ID rather than by role instance. Run these queries against the Log Analytics workspace connected to your Application Insights resource:
 
-```kusto
+```kql
 AppDependencies
 | where TimeGenerated > ago(1d) and Name startswith "snapshot."
 | project TimeGenerated, Name, Success, DurationMs,
@@ -291,7 +282,7 @@ AppDependencies
 | order by TimeGenerated desc
 ```
 
-```kusto
+```kql
 AppTraces
 | where TimeGenerated > ago(1d) and Message startswith "snapshot."
 | project TimeGenerated, Message, SeverityLevel, Session = tostring(Properties["microsoft.session.id"]), OperationId
@@ -307,9 +298,9 @@ The SDK's access-log line for `POST /_before_snapshot` is written after the resp
 2. **Single-slot hooks.** `before_snapshot_handler`, `after_restore_handler`, `readiness_handler`, and `shutdown_handler` each hold one function. Extend your existing hook; don't register a second one. The Responses host already uses the shutdown slot.
 3. **Reseed first.** Call `reseed()` as the first statement of `after_restore`.
 4. **Recreate clients.** Close every client in `before_snapshot` and create it again after the reseed.
-5. **Free `$HOME`.** Close files and memory mappings under `$HOME`, keep the working directory off `$HOME`, and stop child processes, as shown in the following pattern.
+5. **Free `$HOME`.** Close files and database connections under `$HOME` in `before_snapshot`, keep the process working directory outside `$HOME`, and stop child processes, as shown in the following pattern. Otherwise the snapshot fails.
 6. **Retry safety.** Make both hooks idempotent and safe to retry.
-7. **Schema compatibility.** Make schema changes idempotent and accept disks created by older versions.
+7. **Schema compatibility.** Make schema changes idempotent and accept databases created by earlier versions of your agent.
 8. **Telemetry.** Flush spans and logs at the end of each hook.
 9. **No secrets in errors.** Report only the step and exception type.
 
@@ -346,17 +337,17 @@ def stop_child() -> None:
 
 ## Troubleshooting
 
-### Capture fails with `GoldenDiskBusy`
+### Snapshot capture fails and the version status is `failed`
 
-The golden data disk couldn't be detached because the process still used `$HOME`. Close every file and memory mapping under `$HOME` in `before_snapshot`, keep the working directory off `$HOME`, and stop any process that uses it. On Linux, list what's still open with `ls -l /proc/<pid>/fd` and `grep "$HOME" /proc/<pid>/maps`. The unit test `test_before_snapshot_releases_everything_under_home` performs the same check.
+Read the error message in the agent version response, then check the application logs for warm-up, readiness, and `before_snapshot` errors. The snapshot fails if the process still uses `$HOME`: close every file and database connection under `$HOME` in `before_snapshot`, keep the working directory outside `$HOME`, and stop any child process that uses it. On Linux, list what's still open with `ls -l /proc/<pid>/fd` and `grep "$HOME" /proc/<pid>/maps`. The unit test `test_before_snapshot_releases_everything_under_home` performs the same check.
 
 ### Sessions fail with `session_restore_failed`
 
-`after_restore` failed on every attempt. Find the `snapshot.after_restore outcome=failed` log line and the failed `snapshot.step` event. The SDK logs a `HookError` such as `after_restore:open_notes_db:OperationalError`, which names the hook, the step, and the exception type. Readiness stays `503` until a retry succeeds.
+`after_restore` failed. Find the `snapshot.after_restore outcome=failed` log line and the failed `snapshot.step` event. The SDK logs a `HookError` such as `after_restore:open_notes_db:OperationalError`, which names the hook, the step, and the exception type. Readiness stays `503` until a retry succeeds.
 
-### Capture or restore fails with `hook_timeout`
+### Requests to a new or resumed session fail after about 90 seconds
 
-A hook exceeded its per-attempt budget. Check `snapshot.duration_ms` and the step events for the slow step. Keep `after_restore` local, and don't call the network, request tokens, or call the model from either hook.
+`after_restore` is too slow. Check `snapshot.duration_ms` and the step events for the slow step. Keep `after_restore` local, and don't call the network, request tokens, or call the model from either hook.
 
 ## Next steps
 

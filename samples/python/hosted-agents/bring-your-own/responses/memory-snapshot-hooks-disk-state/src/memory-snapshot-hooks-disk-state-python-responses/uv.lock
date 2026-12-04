@@ -899,7 +899,7 @@ wheels = [
 ]
 
 [[package]]
-name = "memory-snapshot-hooks-python-responses"
+name = "memory-snapshot-hooks-disk-state-python-responses"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

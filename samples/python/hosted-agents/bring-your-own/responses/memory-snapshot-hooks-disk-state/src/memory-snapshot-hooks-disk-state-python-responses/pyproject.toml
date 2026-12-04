@@ -1,5 +1,5 @@
 [project]
-name = "memory-snapshot-hooks-python-responses"
+name = "memory-snapshot-hooks-disk-state-python-responses"
 version = "0.1.0"
 description = "A Microsoft Foundry Responses agent with production-grade memory-snapshot hooks."
 requires-python = ">=3.13"
