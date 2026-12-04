@@ -1,0 +1,10 @@
+name: Strands Agents Responses Hosted Agent
+description: An AWS-to-Azure migration assistant built with Strands Agents and the Responses protocol.
+
+build: >-
+  cd src/strands-agents &&
+  uv sync --frozen --python 3.13
+validate: >-
+  cd src/strands-agents &&
+  uv run --frozen python -m py_compile main.py &&
+  uv run --frozen python -c "import azure.ai.agentserver.responses; import strands"
