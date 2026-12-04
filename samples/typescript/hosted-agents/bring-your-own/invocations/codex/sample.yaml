@@ -1,0 +1,4 @@
+name: Codex dependency-upgrade hosted agent
+description: Upgrade one npm dependency in a public GitHub repository, let OpenAI Codex fix the resulting test failures in a sandbox, and return the patch.
+build: "npm ci --no-audit --no-fund"
+validate: "npx --yes --package=node@26.4.0 -c 'npm run typecheck && npm test && npm run build'"
