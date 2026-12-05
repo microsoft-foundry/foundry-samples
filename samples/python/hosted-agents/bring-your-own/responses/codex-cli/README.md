@@ -20,17 +20,17 @@ Use it as a starting point when you already have Codex-based automation and want
 
 [`config.toml`](src/codex-cli-responses/config.toml) adds a Codex model provider for the Azure OpenAI v1 endpoint of your Foundry resource (`https://YOUR-RESOURCE.openai.azure.com/openai/v1`) with `wire_api = "responses"`. Instead of an API key, the provider's `auth` section runs [`get_token.py`](src/codex-cli-responses/get_token.py), which uses `DefaultAzureCredential` to print a Microsoft Entra token for `https://cognitiveservices.azure.com/.default`. In a hosted container that is the agent's managed identity; locally it is your Azure CLI login.
 
-At startup [`main.py`](src/codex-cli-responses/main.py) copies `config.toml` to `$CODEX_HOME/config.toml` (default `~/.codex`) and fills the `YOUR-RESOURCE` and `YOUR-MODEL-DEPLOYMENT` placeholders from `AZURE_OPENAI_BASE_URL` and `AZURE_AI_MODEL_DEPLOYMENT_NAME`.
+At startup [`main.py`](src/codex-cli-responses/main.py) copies `config.toml` to `$CODEX_HOME/config.toml` (default `~/.codex`), fills the `YOUR-RESOURCE` and `YOUR-MODEL-DEPLOYMENT` placeholders from `AZURE_OPENAI_BASE_URL` and `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and points the token command at its own Python interpreter and the `get_token.py` next to it, so the same file works in the container and in local runs.
 
 ### Agent Hosting
 
 The agent uses the [Azure AI AgentServer Responses SDK](https://pypi.org/project/azure-ai-agentserver-responses/). For each request, the handler runs one non-interactive Codex turn:
 
 ```bash
-codex exec --skip-git-repo-check --sandbox read-only --output-last-message <file> "<user input>"
+codex exec --ephemeral --skip-git-repo-check --sandbox read-only --output-last-message <file> "<user input>"
 ```
 
-in a fresh temporary working directory and returns Codex's final message as a `TextResponse`. If Codex fails, the reply contains its exit code and the end of its error output.
+in a fresh temporary working directory and returns Codex's final message as a `TextResponse`. `--ephemeral` keeps Codex from saving session files, so one request's prompt and answer are not left on disk for later requests. If Codex fails, the reply contains its exit code and the end of its error output. If the request is cancelled or times out, the handler stops the Codex process before it removes the working directory.
 
 ### Container image
 
@@ -143,7 +143,6 @@ set -a; source .env; set +a
 pipx install uv==0.11.7
 uv sync --frozen --python 3.12
 
-# config.toml runs `python3 <path>/get_token.py`; for a local run, point args at your local copy
 uv run --no-sync python main.py
 ```
 
@@ -154,9 +153,6 @@ curl -sS -X POST http://localhost:8088/responses \
   -H "Content-Type: application/json" \
   -d '{"input": "Reply with exactly: hello from Codex", "stream": false}'
 ```
-
-> [!NOTE]
-> `config.toml` points the token command at `/app/user_agent/get_token.py`, the path inside the container. For a manual local run, change `args` in `config.toml` to the absolute path of your local `get_token.py` and run from the activated `.venv` so `python3` has `azure-identity`.
 
 ## Customizing
 

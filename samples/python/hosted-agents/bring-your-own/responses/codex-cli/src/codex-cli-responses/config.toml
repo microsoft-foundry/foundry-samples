@@ -10,6 +10,7 @@ base_url = "https://YOUR-RESOURCE.openai.azure.com/openai/v1"
 wire_api = "responses"
 
 # Get a Microsoft Entra token for the agent's managed identity instead of using an API key.
+# main.py replaces command and args with its own Python interpreter and local get_token.py path.
 [model_providers.azure.auth]
 command = "python3"
 args = ["/app/user_agent/get_token.py"]

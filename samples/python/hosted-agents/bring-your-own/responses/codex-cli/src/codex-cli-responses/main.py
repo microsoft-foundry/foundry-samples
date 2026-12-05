@@ -9,9 +9,11 @@ protocol. See README.md for setup.
 """
 
 import asyncio
+import json
 import logging
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -28,6 +30,8 @@ logger = logging.getLogger("codex_cli_agent")
 _HERE = Path(__file__).resolve().parent
 _PLACEHOLDER_BASE_URL = "https://YOUR-RESOURCE.openai.azure.com/openai/v1"
 _PLACEHOLDER_MODEL = "YOUR-MODEL-DEPLOYMENT"
+_CONTAINER_TOKEN_COMMAND = '"python3"'
+_CONTAINER_TOKEN_SCRIPT = '"/app/user_agent/get_token.py"'
 
 _base_url = os.environ.get("AZURE_OPENAI_BASE_URL", "").strip()
 _model = os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "").strip()
@@ -40,6 +44,10 @@ def _prepare_codex_home() -> Path:
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     home.mkdir(parents=True, exist_ok=True)
     config = (_HERE / "config.toml").read_text(encoding="utf-8")
+    # Run get_token.py from this folder with this interpreter, so the token command
+    # works both in the container and in local runs (JSON strings are valid TOML strings).
+    config = config.replace(_CONTAINER_TOKEN_COMMAND, json.dumps(sys.executable), 1)
+    config = config.replace(_CONTAINER_TOKEN_SCRIPT, json.dumps(str(_HERE / "get_token.py")), 1)
     if _base_url:
         config = config.replace(_PLACEHOLDER_BASE_URL, _base_url.rstrip("/"))
     if _model:
@@ -58,13 +66,14 @@ _codex_home = _prepare_codex_home()
 app = ResponsesAgentServerHost()
 
 
-async def _run_codex(prompt: str) -> str:
+async def _run_codex(prompt: str, cancellation_signal: asyncio.Event) -> str:
     """Run one non-interactive Codex turn and return its final message."""
     workdir = Path(tempfile.mkdtemp(prefix="codex-"))
     last_message = workdir / "last-message.txt"
     cmd = [
         "codex",
         "exec",
+        "--ephemeral",
         "--skip-git-repo-check",
         "--sandbox",
         _sandbox,
@@ -82,14 +91,32 @@ async def _run_codex(prompt: str) -> str:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        communicate = asyncio.ensure_future(proc.communicate())
+        cancelled = asyncio.ensure_future(cancellation_signal.wait())
+        stopped = False
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), _timeout)
-        except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await asyncio.wait(
+                {communicate, cancelled},
+                timeout=_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            cancelled.cancel()
+            if not communicate.done():
+                # Timeout, client cancel or handler task cancellation: stop Codex
+                # before its working directory is removed.
+                stopped = True
+                proc.kill()
+                await communicate
+
+        if stopped:
+            if cancellation_signal.is_set():
+                logger.info("codex exec cancelled")
+                return "Codex run was cancelled."
             logger.warning("codex exec timed out after %s s", _timeout)
             return f"Codex did not finish within {_timeout} seconds."
 
+        stdout, stderr = communicate.result()
         logger.info("codex exec finished with exit code %s", proc.returncode)
         if proc.returncode == 0 and last_message.exists():
             answer = last_message.read_text(encoding="utf-8").strip()
@@ -106,11 +133,11 @@ async def _run_codex(prompt: str) -> str:
 async def handler(
     request: CreateResponse,
     context: ResponseContext,
-    _cancellation_signal: asyncio.Event,
+    cancellation_signal: asyncio.Event,
 ):
     """Pass the user's input to Codex and return Codex's answer."""
     prompt = await context.get_input_text() or "Say hello."
-    answer = await _run_codex(prompt)
+    answer = await _run_codex(prompt, cancellation_signal)
     return TextResponse(context, request, text=answer)
 
 
