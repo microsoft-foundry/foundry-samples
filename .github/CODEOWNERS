@@ -9,8 +9,13 @@
 /.azure-pipelines/scripts/hosted-agents/ @microsoft-foundry/hosted-agents
 /.azure-pipelines/scripts/hosted-agent-samples-ci-skiplist @microsoft-foundry/hosted-agents
 /.azure-pipelines/scripts/hosted-agent-samples-code-ci-skiplist @microsoft-foundry/hosted-agents
+/.github/workflows/scripts-selftest.yml @microsoft-foundry/hosted-agents
+/.github/scripts/test/test_ado_pipeline_fixtures.py @microsoft-foundry/hosted-agents
+/samples/python/hosted-agents/langgraph/responses/14-middleware/ @microsoft-foundry/hosted-agents @herohua
+/.azure-pipelines/hosted-agent-tests/python/langgraph/responses/14-middleware/ @microsoft-foundry/hosted-agents @herohua
 
 # Foundry Local samples — replace @microsoft-foundry/foundry-local with the actual team slug once created.
+/samples/cpp/foundry-local/        @microsoft-foundry/foundry-local
 /samples/csharp/foundry-local/     @microsoft-foundry/foundry-local
 /samples/javascript/foundry-local/ @microsoft-foundry/foundry-local
 /samples/python/foundry-local/     @microsoft-foundry/foundry-local
@@ -26,6 +31,9 @@
 /samples/python/voice-agents/     @microsoft-foundry/voice-agents-sample
 /samples/typescript/voice-agents/ @microsoft-foundry/voice-agents-sample
 
+#agent controls samples
+/samples/cli/agent-controls/ @microsoft-foundry/agent-controls
+
 #### Partner / external collaborator sample areas #######################################################
 # Partners are outside collaborators (not org members). Each entry is the source of truth for that
 # partner. Update alongside step 3 of the onboarding process in docs/external-contributions.md.
@@ -37,100 +45,6 @@
 # Mistral AI — add entry here once DRI and sample paths are confirmed:
 # # Mistral AI — onboarded: 2026-06-22 — partner: @peymanmohajerian — dri: @truptiparkar7
 # /samples/python/mistral/  @FILL_IN
-
-#### files referenced in docs (DO NOT EDIT, except for Docs team!!!) ##########################################
-/infrastructure/infrastructure-setup-bicep/01-connections/connection-key-vault.bicep @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-bicep/05-custom-policy-definitions/deny-disallowed-connections.json @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic-azurerm/code/main.tf @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic-azurerm/code/providers.tf @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic-azurerm/code/variables.tf @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic/code/main.tf @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic/code/providers.tf @microsoft-foundry/AI-Platform-Docs
-/infrastructure/infrastructure-setup-terraform/00-basic/code/variables.tf @microsoft-foundry/AI-Platform-Docs
-/samples-classic/REST/quickstart/quickstart.sh @microsoft-foundry/AI-Platform-Docs
-/samples-classic/csharp/quickstart/Samples/.env.example @microsoft-foundry/AI-Platform-Docs
-/samples-classic/csharp/quickstart/Samples/AgentFileSearch.cs @microsoft-foundry/AI-Platform-Docs
-/samples-classic/csharp/quickstart/Samples/AgentService.cs @microsoft-foundry/AI-Platform-Docs
-/samples-classic/csharp/quickstart/Samples/SimpleInference.cs @microsoft-foundry/AI-Platform-Docs
-/samples-classic/java/quickstart/src/main/java/com/azure/ai/foundry/samples/AgentSample.java @microsoft-foundry/AI-Platform-Docs
-/samples-classic/java/quickstart/src/main/java/com/azure/ai/foundry/samples/ChatCompletionSample.java @microsoft-foundry/AI-Platform-Docs
-/samples-classic/java/quickstart/src/main/java/com/azure/ai/foundry/samples/FileSearchAgentSample.java @microsoft-foundry/AI-Platform-Docs
-/samples-classic/python/quickstart/create_project.py @microsoft-foundry/AI-Platform-Docs
-/samples-classic/python/quickstart/quickstart.py @microsoft-foundry/AI-Platform-Docs
-/samples-classic/typescript/quickstart/.env.template @microsoft-foundry/AI-Platform-Docs
-/samples-classic/typescript/quickstart/src/quickstart.ts @microsoft-foundry/AI-Platform-Docs
-/samples/REST/quickstart/quickstart-chat-with-agent.sh @microsoft-foundry/AI-Platform-Docs
-/samples/REST/quickstart/quickstart-create-agent.sh @microsoft-foundry/AI-Platform-Docs
-/samples/REST/quickstart/quickstart-responses.sh @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/VoiceAgents/realtime-image-input/RealtimeImageInput.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/enterprise-agent-tutorial/1-idea-to-prototype/Evaluate/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/enterprise-agent-tutorial/1-idea-to-prototype/ModernWorkplaceAssistant/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/audio-transcription-example/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/embeddings/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/foundry-local-web-server/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/live-audio-transcription/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/native-chat-completions/NativeChatCompletions.csproj @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/native-chat-completions/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tool-calling-foundry-local-sdk/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tool-calling-foundry-local-web-server/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tutorial-chat-assistant/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tutorial-document-summarizer/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tutorial-tool-calling/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/foundry-local/tutorial-voice-to-text/Program.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/quickstart/chat-with-agent/quickstart-chat-with-agent.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/quickstart/create-agent/quickstart-create-agent.cs @microsoft-foundry/AI-Platform-Docs
-/samples/csharp/quickstart/responses/quickstart-responses.cs @microsoft-foundry/AI-Platform-Docs
-/samples/java/quickstart/chat-with-agent/src/main/java/com/azure/ai/foundry/samples/ChatWithAgent.java @microsoft-foundry/AI-Platform-Docs
-/samples/java/quickstart/create-agent/src/main/java/com/azure/ai/foundry/samples/CreateAgent.java @microsoft-foundry/AI-Platform-Docs
-/samples/java/quickstart/responses/src/main/java/com/azure/ai/foundry/samples/CreateResponse.java @microsoft-foundry/AI-Platform-Docs
-/samples/java/voice-agents/src/main/java/com/azure/ai/agents/voice/VoiceAgentLiveImageConversationSample.java @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/audio-transcription-example/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/embeddings/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/langchain-integration-example/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/live-audio-transcription/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/native-chat-completions/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/tool-calling-foundry-local/src/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/tutorial-chat-assistant/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/tutorial-document-summarizer/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/tutorial-tool-calling/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/tutorial-voice-to-text/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/foundry-local/web-server-example/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/javascript/voice-agents/realtime-image-input/app.js @microsoft-foundry/AI-Platform-Docs
-/samples/python/enterprise-agent-tutorial/1-idea-to-prototype/evaluate.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/enterprise-agent-tutorial/1-idea-to-prototype/main.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/audio-transcription/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/embeddings/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/langchain-integration/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/live-audio-transcription/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/native-chat-completions/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/tool-calling/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/tutorial-chat-assistant/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/tutorial-document-summarizer/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/tutorial-tool-calling/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/tutorial-voice-to-text/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-local/web-server/src/app.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-models/model-router/model-router-chat-completions-observability.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-models/model-router/model-router-chat-completions-session-affinity.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-models/model-router/model-router-chat-completions.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/foundry-models/model-router/model-router-foundry-responses.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/quickstart/chat-with-agent/quickstart-chat-with-agent.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/quickstart/create-agent/quickstart-create-agent.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/quickstart/responses/quickstart-responses.py @microsoft-foundry/AI-Platform-Docs
-/samples/python/voice-agents/voice_agent_realtime_image_conversation.py @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/audio-transcription-example/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/embeddings/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/foundry-local-webserver/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/live-audio-transcription/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/native-chat-completions/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/tool-calling-foundry-local/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/tutorial-chat-assistant/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/tutorial-document-summarizer/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/tutorial-tool-calling/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/rust/foundry-local/tutorial-voice-to-text/src/main.rs @microsoft-foundry/AI-Platform-Docs
-/samples/typescript/quickstart/chat-with-agent/src/quickstart-chat-with-agent.ts @microsoft-foundry/AI-Platform-Docs
-/samples/typescript/quickstart/create-agent/src/quickstart-create-agent.ts @microsoft-foundry/AI-Platform-Docs
-/samples/typescript/quickstart/responses/src/quickstart-responses.ts @microsoft-foundry/AI-Platform-Docs
-/samples/typescript/voice-agents/realtime-image-input/src/voice-agents-realtime-image-input.ts @microsoft-foundry/AI-Platform-Docs
 
 #### Additional ownership entries (added via issue triage) ##############################################
 # Routing for sample paths that were uncovered during issue triage.
@@ -151,6 +65,8 @@
 /samples/python/hosted-agents/bring-your-own/invocations/github-copilot/       @ankitbko @huimiu
 /samples/python/hosted-agents/bring-your-own/invocations/human-in-the-loop/    @ankitbko @huimiu
 /samples/python/hosted-agents/bring-your-own/responses/langgraph-toolbox/      @antriksh30 @lindazqli
+/samples/python/hosted-agents/langgraph/responses/11-deep-agents/              @microsoft-foundry/hosted-agents @Jiahui-Gu
+/.azure-pipelines/hosted-agent-tests/python/langgraph/responses/11-deep-agents/ @microsoft-foundry/hosted-agents @Jiahui-Gu
 
 # Migration scripts — v1-to-v2 migration tooling (issue #807)
 /migration/ @nikhowlettMicrosoft

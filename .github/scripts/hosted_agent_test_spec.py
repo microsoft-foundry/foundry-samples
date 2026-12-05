@@ -301,7 +301,7 @@ def validate_spec(document: Any) -> dict[str, Any]:
     sample = _require_mapping(document["sample"], "document.sample")
     _require_keys(
         sample,
-        {"owner", "experiences"},
+        {"owner", "experiences", "service", "endpoints", "toolbox"},
         "document.sample",
         {"owner", "experiences"},
     )
@@ -310,6 +310,23 @@ def validate_spec(document: Any) -> dict[str, Any]:
         raise SpecError(
             "document.sample.owner must be a Microsoft alias without @microsoft.com"
         )
+    if "service" in sample:
+        _require_string(sample["service"], "document.sample.service")
+    if "endpoints" in sample:
+        endpoints = _require_mapping(sample["endpoints"], "document.sample.endpoints")
+        for key, service in endpoints.items():
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+                raise SpecError("document.sample.endpoints keys must be environment variable names")
+            _require_string(service, f"document.sample.endpoints.{key}")
+    if "toolbox" in sample:
+        toolbox = _require_string(sample["toolbox"], "document.sample.toolbox")
+        if (
+            PurePosixPath(toolbox).is_absolute()
+            or "\\" in toolbox
+            or ":" in toolbox
+            or any(part in {"", ".", ".."} for part in toolbox.split("/"))
+        ):
+            raise SpecError("document.sample.toolbox must be a relative file inside the sample")
     experiences = sample["experiences"]
     if not isinstance(experiences, list) or not experiences:
         raise SpecError("document.sample.experiences must be a non-empty sequence")
@@ -344,7 +361,7 @@ def validate_spec(document: Any) -> dict[str, Any]:
             turn = _require_mapping(turn_value, turn_context)
             _require_keys(
                 turn,
-                {"input", "assertions", "approvals"},
+                {"input", "assertions", "approvals", "previous_turn"},
                 turn_context,
                 {"input"},
             )
@@ -354,6 +371,13 @@ def validate_spec(document: Any) -> dict[str, Any]:
                 )
             if not isinstance(turn["input"], str):
                 _validate_json_value(turn["input"], f"{turn_context}.input")
+            if "previous_turn" in turn:
+                previous_turn = turn["previous_turn"]
+                if type(previous_turn) is not int or not 1 <= previous_turn < turn_index:
+                    raise SpecError(
+                        f"{turn_context}.previous_turn must be the 1-based index "
+                        "of an earlier turn in the same test"
+                    )
             if "approvals" in turn:
                 _validate_approvals(turn["approvals"], f"{turn_context}.approvals")
             assertions = turn.get("assertions", [])
@@ -406,12 +430,21 @@ def build_plan(
     protocol: str = "responses",
     profile: str = "hosted",
 ) -> dict[str, Any]:
+    if protocol not in {"responses", "invocations", "a2a"}:
+        raise SpecError(f"unsupported protocol: {protocol}")
+    if protocol != "a2a" and {"service", "endpoints", "toolbox"} & document["sample"].keys():
+        raise SpecError("sample.service/endpoints/toolbox deployment settings require A2A")
     if profile not in PROFILE_SOURCES:
         raise SpecError(f"unsupported execution profile: {profile}")
     if profile != "hosted" and protocol != "responses":
         raise SpecError(f"the {profile} execution profile supports only the Responses protocol")
     for test_index, test in enumerate(document["tests"], start=1):
         for turn_index, turn in enumerate(test["turns"], start=1):
+            if "previous_turn" in turn and (protocol != "responses" or profile != "hosted"):
+                raise SpecError(
+                    f"document.tests[{test_index}].turns[{turn_index}].previous_turn "
+                    "is supported only by the hosted Responses execution profile"
+                )
             if profile != "hosted" and "approvals" in turn:
                 raise SpecError(
                     f"document.tests[{test_index}].turns[{turn_index}].approvals "
@@ -437,14 +470,14 @@ def build_plan(
             raise SpecError(
                 "turn approvals are supported only for the Responses protocol"
             )
-        if any(
+        if protocol != "a2a" and any(
             assertion.get("source") == "assistant_text"
             for test in document["tests"]
             for turn in test["turns"]
             for assertion in turn.get("assertions", [])
         ):
             raise SpecError(
-                "assistant_text assertions are supported only for the Responses protocol"
+                "assistant_text assertions are supported only for the Responses or A2A protocol"
             )
 
     tests: list[dict[str, Any]] = []
@@ -486,6 +519,11 @@ def build_plan(
                         "serialized_input": serialize_input(turn["input"]),
                         "assertions": turn.get("assertions", []),
                         "approvals": turn.get("approvals"),
+                        **(
+                            {"previous_turn": turn["previous_turn"]}
+                            if "previous_turn" in turn
+                            else {}
+                        ),
                     }
                 )
         tests.append(
@@ -1060,7 +1098,7 @@ def _build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--toolbox-label", default="")
     plan.add_argument("--toolbox-query", default="")
     plan.add_argument(
-        "--protocol", choices=("responses", "invocations"), default="responses"
+        "--protocol", choices=("responses", "invocations", "a2a"), default="responses"
     )
     plan.add_argument("--profile", choices=tuple(PROFILE_SOURCES), default="hosted")
     plan.add_argument("--output", type=Path, required=True)

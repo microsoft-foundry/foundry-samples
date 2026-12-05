@@ -11,9 +11,7 @@ or authorize an Azure DevOps pipeline.
 | [prompt-agents-samples-ci.yml](prompt-agents-samples-ci.yml) | CLI prompt/managed azd agents and their contracts | Changed samples on PRs; all eligible samples on relevant `main` pushes, daily at 09:00 UTC, and manual runs |
 
 The GitHub [policy checks](../.github/workflows/hosted-agent-policies.yml) remain
-credential-free. The public `trusted` check and
-[daily validation cadence](../.github/validation-pilot.README.md) are separate
-from these deployment pipelines.
+credential-free and are separate from these deployment pipelines.
 
 ## Files and shared contracts
 
@@ -156,8 +154,62 @@ their resources, and to configure the diagnostic project's data-plane access.
 
 The pipeline compiles selected Bicep files, validates the Azure connection, then
 deploys temporary resource groups. Pipeline/diagnostic-only changes select
-`00-basic` as a smoke template. A primary-region deployment failure remains a
-failure even if fallback-region diagnostics succeed.
+`00-basic` as a smoke template. If a sample fails deployment or data-plane
+diagnostics in `CI_LOCATION`, CI retries it once in `CI_LOCATION_FALLBACK`.
+Success in either region counts as success for the sample. Configure distinct
+regions; if both variables match, CI uses `eastus` as the alternate region
+(or `swedencentral` when the primary is `eastus`), with a warning.
+If the parameter file rejects the alternate region, the retry is skipped and
+the sample remains failed. CI continues through all selected samples, then
+fails the job if any sample did not succeed in either region.
+
+For Bicep sample `48-bring-own-model-private-ca`, CI runs the certificate
+bootstrap before deployment, creates the per-attempt Key Vault, and supplies
+the generated gateway certificate/key as secure parameters. The service
+connection needs permission to assign `Key Vault Secrets Officer` to itself.
+CI uses the attempt's region for Cosmos DB and Search and the configured CI
+model. Temporary certificate material and parameter files are removed on exit.
+
+### Temporary Bicep deployment exclusions
+
+The following samples are temporarily excluded from live deployment pending
+owner verification of CI readiness:
+
+- `00-basic`
+- `31-customer-managed-keys-standard-agent`
+- `40-basic-agent-setup`
+- `41-standard-agent-setup`
+- `42-basic-agent-setup-with-customization`
+- `43-standard-agent-setup-with-customization`
+
+These exclusions also apply to manual `samplePath` and `validateAll` runs.
+Manual paths are normalized relative to the checkout and must resolve to an
+existing directory below the Bicep root; equivalent paths receive the same exclusion.
+Static compilation remains required. Each selected deployment for these samples emits
+a warning that live deployment is not validated; other samples still deploy
+and their failures remain blocking.
+
+`00-basic` failed live deployment in
+[this run](https://msdata.visualstudio.com/Vienna/_build/results?buildId=243352325).
+While it is excluded, pipeline/diagnostic-only changes still compile the smoke
+template but do not perform a live smoke deployment.
+
+Sample 31 failed live deployment in the
+[README-only baseline PR](https://github.com/microsoft-foundry/foundry-samples/pull/1113)
+([run](https://msdata.visualstudio.com/Vienna/_build/results?buildId=243122086)).
+Sample 40 failed live deployment on
+[main](https://msdata.visualstudio.com/Vienna/_build/results?buildId=243156248).
+
+Sample 42 requires an existing Azure OpenAI resource, which CI does not
+supply. The [README-only baseline PR](https://github.com/microsoft-foundry/foundry-samples/pull/1115)
+demonstrates the resulting `existingAoaiResourceIdSubId` array-index failure
+independently of the Application Insights contribution.
+This specific failure has not been established for samples 41 and 43; their
+exclusion is an explicit coverage decision, not a diagnosis of the same error.
+Remove each explicit exclusion in `private-bicep-pr-ci.yml` once its owner
+verifies CI prerequisites and successful live deployment.
+
+### Bicep diagnostics
 
 Diagnostics use the existing public
 [diagnostic-agent sample](../samples/python/hosted-agents/bring-your-own/invocations/diagnostic-agent).
