@@ -29,6 +29,10 @@ ureRM)
 - Some connections require API keys or managed identity configuration
 - Role assignments may be needed for managed identity auth
 
+## Azure AI Gateway
+
+To publish an existing Foundry model deployment through Azure AI Gateway and give projects keyless access, see [`ai-gateway-tier/existing-deployment`](./ai-gateway-tier/existing-deployment/).
+
 ## Documentation
 
 - [Microsoft Foundry connections](https://learn.microsoft.com/en-us/azure/ai-foundry/concepts/connections)
