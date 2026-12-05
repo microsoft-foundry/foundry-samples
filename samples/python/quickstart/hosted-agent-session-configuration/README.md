@@ -49,7 +49,7 @@ Values outside this range are rejected during provisioning/deployment.
 ## Prerequisites
 
 1. **Azure Developer CLI (`azd`)**
-   - [Install azd](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd) (1.25 or later) and the unified Foundry CLI extension: `azd ext install microsoft.foundry`
+   - [Install azd](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd) (1.34.2 or later) and the unified Foundry CLI extension: `azd ext install microsoft.foundry`
    - This sample requires the **`azure.ai.agents` extension `>=1.0.0-beta.19`** (declared in [`azure.yaml`](azure.yaml) under `requiredVersions`)
    - Authenticated: `azd auth login`
 2. **Azure CLI** — installed and authenticated: `az login`
