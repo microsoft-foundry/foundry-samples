@@ -1,0 +1,24 @@
+# Copy to terraform.tfvars and replace the placeholders.
+
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+project_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-FOUNDRY-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME/projects/YOUR-PROJECT-NAME"
+apim_resource_id    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-APIM-RG/providers/Microsoft.ApiManagement/service/YOUR-APIM-SERVICE-NAME"
+
+models = [
+  {
+    deployment         = "gpt-4.1-mini"
+    tokens_per_minute  = 10000
+    token_quota        = 1000000
+    token_quota_period = "Monthly"
+  },
+  {
+    deployment        = "gpt-4.1"
+    tokens_per_minute = 5000
+  },
+]
+
+connection_name = "apim-gateway"
+
+# For an API that Foundry didn't create, add the policy that enforces the limits:
+# add_token_limit_api_policy = true
+# api_backend_id             = "YOUR-BACKEND-ID"

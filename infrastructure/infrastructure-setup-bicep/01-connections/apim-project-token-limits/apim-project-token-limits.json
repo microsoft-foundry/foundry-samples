@@ -1,0 +1,403 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "1061084634754688153"
+    }
+  },
+  "definitions": {
+    "projectModel": {
+      "type": "object",
+      "properties": {
+        "deployment": {
+          "type": "string",
+          "metadata": {
+            "description": "Model deployment name, as it appears in request paths (/openai/deployments/<deployment>/...)."
+          }
+        },
+        "tokensPerMinute": {
+          "type": "int",
+          "nullable": true,
+          "metadata": {
+            "description": "Tokens per minute for this project and deployment. Requests over the rate get 429."
+          }
+        },
+        "tokenQuota": {
+          "type": "int",
+          "nullable": true,
+          "metadata": {
+            "description": "Token quota for this project and deployment. Requests over the quota get 403."
+          }
+        },
+        "tokenQuotaPeriod": {
+          "type": "string",
+          "allowedValues": [
+            "Daily",
+            "Hourly",
+            "Monthly",
+            "Weekly",
+            "Yearly"
+          ],
+          "nullable": true,
+          "metadata": {
+            "description": "Quota window, in UTC. Defaults to Monthly."
+          }
+        }
+      },
+      "metadata": {
+        "description": "A model deployment that the project can use, with optional token limits."
+      }
+    }
+  },
+  "parameters": {
+    "aiFoundryAccountName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the existing Foundry account."
+      }
+    },
+    "projectName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the existing project to give access."
+      }
+    },
+    "apimResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the API Management service."
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/projectModel"
+      },
+      "minLength": 1,
+      "metadata": {
+        "description": "Model deployments that the project can use, with optional token limits."
+      }
+    },
+    "apiName": {
+      "type": "string",
+      "defaultValue": "[toLower(parameters('aiFoundryAccountName'))]",
+      "metadata": {
+        "description": "Name of the existing API in API Management that routes to your Foundry resource. For an API that Foundry created when you linked APIM in the Foundry portal, this is the account name."
+      }
+    },
+    "productName": {
+      "type": "string",
+      "defaultValue": "[toLower(format('{0}-{1}', parameters('aiFoundryAccountName'), parameters('projectName')))]",
+      "metadata": {
+        "description": "Name of the product and subscription for this project."
+      }
+    },
+    "connectionName": {
+      "type": "string",
+      "defaultValue": "apim-gateway",
+      "metadata": {
+        "description": "Name of the connection to create on the project."
+      }
+    },
+    "connectionPathSuffix": {
+      "type": "string",
+      "defaultValue": "/openai",
+      "metadata": {
+        "description": "Path that the connection adds after the API path. Use /openai when the API forwards requests to the Foundry resource root, as the API that Foundry created does. Use an empty string when the API service URL already ends in /openai."
+      }
+    },
+    "inferenceApiVersion": {
+      "type": "string",
+      "defaultValue": "2025-03-01-preview",
+      "metadata": {
+        "description": "api-version that agents send to the gateway."
+      }
+    },
+    "addTokenLimitApiPolicy": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Set to true to replace the API policy with one that enforces the token limits that each product sets. Not needed for an API that Foundry created."
+      }
+    },
+    "apiBackendId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Backend ID that the added API policy routes requests to. Used only when addTokenLimitApiPolicy is true. Leave empty when the API sets its own service URL."
+      }
+    }
+  },
+  "variables": {
+    "$fxv#0": "<policies>\n  <inbound>\n    <base />\n    <!-- set-backend-service -->\n    <!--\n      Enforce the token limits that the product sets for the deployment in this request.\n      Each product (one per Foundry project) sets these variables in its policy:\n        tokenlimit-<deployment>  tokens per minute\n        tokenquota-<deployment>  <tokens>|<Hourly|Daily|Weekly|Monthly|Yearly>\n      Each product and deployment pair has its own counter.\n    -->\n    <set-variable name=\"deployment\" value=\"@((string)context.Request.Foundry.Deployment ?? \"\")\" />\n    <set-variable name=\"tokenLimit\" value=\"@(context.Variables.GetValueOrDefault<string>(\"tokenlimit-\" + (string)context.Variables[\"deployment\"], \"\"))\" />\n    <set-variable name=\"tokenQuota\" value=\"@(context.Variables.GetValueOrDefault<string>(\"tokenquota-\" + (string)context.Variables[\"deployment\"], \"\"))\" />\n    <choose>\n      <when condition=\"@((string)context.Variables[\"tokenLimit\"] != \"\" || (string)context.Variables[\"tokenQuota\"] != \"\")\">\n        <set-variable name=\"counterKey\" value=\"@(\"product/\" + context.Product?.Id + \"/deployment/\" + (string)context.Variables[\"deployment\"])\" />\n        <set-variable name=\"quotaTokens\" value=\"@(((string)context.Variables[\"tokenQuota\"]).Split('|')[0])\" />\n        <set-variable name=\"quotaPeriod\" value=\"@{ var parts = ((string)context.Variables[\"tokenQuota\"]).Split('|'); return parts.Length > 1 ? parts[1] : \"Yearly\"; }\" />\n        <choose>\n          <!-- Rate and quota. token-quota-period must be a literal, so each period has its own element. -->\n          <when condition=\"@((string)context.Variables[\"tokenLimit\"] != \"\" && (string)context.Variables[\"tokenQuota\"] != \"\")\">\n            <choose>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Hourly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Hourly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Daily\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Daily\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Weekly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Weekly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Monthly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Monthly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <otherwise>\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Yearly\" estimate-prompt-tokens=\"false\" />\n              </otherwise>\n            </choose>\n          </when>\n          <!-- Rate only. -->\n          <when condition=\"@((string)context.Variables[\"tokenLimit\"] != \"\")\">\n            <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" tokens-per-minute=\"@(int.Parse((string)context.Variables[\"tokenLimit\"]))\" estimate-prompt-tokens=\"false\" />\n          </when>\n          <!-- Quota only. -->\n          <otherwise>\n            <choose>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Hourly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Hourly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Daily\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Daily\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Weekly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Weekly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <when condition=\"@((string)context.Variables[\"quotaPeriod\"] == \"Monthly\")\">\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Monthly\" estimate-prompt-tokens=\"false\" />\n              </when>\n              <otherwise>\n                <llm-token-limit counter-key=\"@((string)context.Variables[\"counterKey\"])\" token-quota=\"@(long.Parse((string)context.Variables[\"quotaTokens\"]))\" token-quota-period=\"Yearly\" estimate-prompt-tokens=\"false\" />\n              </otherwise>\n            </choose>\n          </otherwise>\n        </choose>\n      </when>\n    </choose>\n  </inbound>\n  <backend>\n    <base />\n  </backend>\n  <outbound>\n    <base />\n  </outbound>\n  <on-error>\n    <base />\n  </on-error>\n</policies>\n",
+    "apimSubscriptionId": "[split(parameters('apimResourceId'), '/')[2]]",
+    "apimResourceGroupName": "[split(parameters('apimResourceId'), '/')[4]]",
+    "apimServiceName": "[split(parameters('apimResourceId'), '/')[8]]",
+    "limitVariables": "[flatten(map(parameters('models'), lambda('m', concat(if(equals(tryGet(lambdaVariables('m'), 'tokensPerMinute'), null()), createArray(), createArray(format('<set-variable name=\"tokenlimit-{0}\" value=\"{1}\" />', lambdaVariables('m').deployment, lambdaVariables('m').tokensPerMinute))), if(equals(tryGet(lambdaVariables('m'), 'tokenQuota'), null()), createArray(), createArray(format('<set-variable name=\"tokenquota-{0}\" value=\"{1}|{2}\" />', lambdaVariables('m').deployment, lambdaVariables('m').tokenQuota, coalesce(tryGet(lambdaVariables('m'), 'tokenQuotaPeriod'), 'Monthly'))))))))]",
+    "productPolicy": "[join(concat(createArray('<policies>', '  <inbound>', '    <base />'), map(variables('limitVariables'), lambda('line', format('    {0}', lambdaVariables('line')))), createArray('  </inbound>', '  <backend>', '    <base />', '  </backend>', '  <outbound>', '    <base />', '  </outbound>', '  <on-error>', '    <base />', '  </on-error>', '</policies>')), '\n')]",
+    "apiPolicy": "[if(parameters('addTokenLimitApiPolicy'), replace(variables('$fxv#0'), '<!-- set-backend-service -->', if(empty(parameters('apiBackendId')), '', format('<set-backend-service backend-id=\"{0}\" />', parameters('apiBackendId')))), '')]"
+  },
+  "resources": {
+    "aiFoundry": {
+      "existing": true,
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[parameters('aiFoundryAccountName')]"
+    },
+    "project": {
+      "existing": true,
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[format('{0}/{1}', parameters('aiFoundryAccountName'), parameters('projectName'))]"
+    },
+    "apim": {
+      "existing": true,
+      "type": "Microsoft.ApiManagement/service",
+      "apiVersion": "2024-05-01",
+      "subscriptionId": "[variables('apimSubscriptionId')]",
+      "resourceGroup": "[variables('apimResourceGroupName')]",
+      "name": "[variables('apimServiceName')]"
+    },
+    "productSubscription": {
+      "existing": true,
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "apiVersion": "2024-05-01",
+      "subscriptionId": "[variables('apimSubscriptionId')]",
+      "resourceGroup": "[variables('apimResourceGroupName')]",
+      "name": "[format('{0}/{1}', variables('apimServiceName'), parameters('productName'))]",
+      "dependsOn": [
+        "gateway"
+      ]
+    },
+    "connection": {
+      "type": "Microsoft.CognitiveServices/accounts/projects/connections",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[format('{0}/{1}/{2}', parameters('aiFoundryAccountName'), parameters('projectName'), parameters('connectionName'))]",
+      "properties": {
+        "category": "ApiManagement",
+        "target": "[format('{0}/{1}{2}', reference('gateway').outputs.gatewayUrl.value, reference('gateway').outputs.apiPath.value, parameters('connectionPathSuffix'))]",
+        "authType": "ApiKey",
+        "isSharedToAll": false,
+        "credentials": {
+          "key": "[listSecrets('productSubscription', '2024-05-01').primaryKey]"
+        },
+        "metadata": {
+          "deploymentInPath": "true",
+          "inferenceAPIVersion": "[parameters('inferenceApiVersion')]",
+          "models": "[string(map(parameters('models'), lambda('m', createObject('name', lambdaVariables('m').deployment, 'properties', createObject('model', createObject('name', lambdaVariables('m').deployment, 'format', 'OpenAI'))))))]"
+        }
+      },
+      "dependsOn": [
+        "gateway"
+      ]
+    },
+    "gateway": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('apim-project-{0}', uniqueString(parameters('productName')))]",
+      "subscriptionId": "[variables('apimSubscriptionId')]",
+      "resourceGroup": "[variables('apimResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "apimServiceName": {
+            "value": "[variables('apimServiceName')]"
+          },
+          "apiName": {
+            "value": "[parameters('apiName')]"
+          },
+          "productName": {
+            "value": "[parameters('productName')]"
+          },
+          "productDescription": {
+            "value": "[format('Access for Foundry project {0} in {1}.', parameters('projectName'), parameters('aiFoundryAccountName'))]"
+          },
+          "productPolicy": {
+            "value": "[variables('productPolicy')]"
+          },
+          "apiPolicy": {
+            "value": "[variables('apiPolicy')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "3778139553530460599"
+            }
+          },
+          "parameters": {
+            "apimServiceName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing API Management service."
+              }
+            },
+            "apiName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing API that routes to the Foundry resource."
+              }
+            },
+            "productName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the product and subscription to create."
+              }
+            },
+            "productDescription": {
+              "type": "string",
+              "metadata": {
+                "description": "Description of the product."
+              }
+            },
+            "productPolicy": {
+              "type": "string",
+              "metadata": {
+                "description": "Product policy XML."
+              }
+            },
+            "apiPolicy": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "API policy XML. Leave empty to keep the API policy unchanged."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ApiManagement/service/products",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('apimServiceName'), parameters('productName'))]",
+              "properties": {
+                "displayName": "[parameters('productName')]",
+                "description": "[parameters('productDescription')]",
+                "subscriptionRequired": true,
+                "approvalRequired": false,
+                "state": "published"
+              }
+            },
+            {
+              "type": "Microsoft.ApiManagement/service/products/apis",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}/{2}', parameters('apimServiceName'), parameters('productName'), parameters('apiName'))]",
+              "dependsOn": [
+                "[resourceId('Microsoft.ApiManagement/service/products', parameters('apimServiceName'), parameters('productName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.ApiManagement/service/products/policies",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}/{2}', parameters('apimServiceName'), parameters('productName'), 'policy')]",
+              "properties": {
+                "format": "rawxml",
+                "value": "[parameters('productPolicy')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ApiManagement/service/products', parameters('apimServiceName'), parameters('productName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.ApiManagement/service/subscriptions",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('apimServiceName'), parameters('productName'))]",
+              "properties": {
+                "displayName": "[parameters('productName')]",
+                "scope": "[resourceId('Microsoft.ApiManagement/service/products', parameters('apimServiceName'), parameters('productName'))]",
+                "state": "active",
+                "allowTracing": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ApiManagement/service/products', parameters('apimServiceName'), parameters('productName'))]"
+              ]
+            },
+            {
+              "condition": "[not(empty(parameters('apiPolicy')))]",
+              "type": "Microsoft.ApiManagement/service/apis/policies",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}/{2}', parameters('apimServiceName'), parameters('apiName'), 'policy')]",
+              "properties": {
+                "format": "rawxml",
+                "value": "[parameters('apiPolicy')]"
+              }
+            }
+          ],
+          "outputs": {
+            "gatewayUrl": {
+              "type": "string",
+              "metadata": {
+                "description": "Gateway URL of the API Management service."
+              },
+              "value": "[reference(resourceId('Microsoft.ApiManagement/service', parameters('apimServiceName')), '2024-05-01').gatewayUrl]"
+            },
+            "apiPath": {
+              "type": "string",
+              "metadata": {
+                "description": "Path of the API."
+              },
+              "value": "[reference(resourceId('Microsoft.ApiManagement/service/apis', parameters('apimServiceName'), parameters('apiName')), '2024-05-01').path]"
+            },
+            "productId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the product."
+              },
+              "value": "[resourceId('Microsoft.ApiManagement/service/products', parameters('apimServiceName'), parameters('productName'))]"
+            },
+            "subscriptionName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the subscription."
+              },
+              "value": "[parameters('productName')]"
+            }
+          }
+        }
+      }
+    }
+  },
+  "outputs": {
+    "productId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the product for the project."
+      },
+      "value": "[reference('gateway').outputs.productId.value]"
+    },
+    "subscriptionName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the subscription whose key the connection uses."
+      },
+      "value": "[parameters('productName')]"
+    },
+    "connectionName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the connection on the project."
+      },
+      "value": "[parameters('connectionName')]"
+    },
+    "modelReferences": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "metadata": {
+        "description": "Model values for agents in the project."
+      },
+      "value": "[map(parameters('models'), lambda('m', format('{0}/{1}', parameters('connectionName'), lambdaVariables('m').deployment)))]"
+    }
+  }
+}

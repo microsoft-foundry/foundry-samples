@@ -9,6 +9,11 @@ header, see [`apim-secret-headers`](./apim-secret-headers/). It creates an
 `ApiManagement` model connection and a `CustomKeys` companion without exposing
 the header value in model metadata.
 
+To give a project its own access and token limits on an Azure API Management AI gateway, see
+[`apim-project-token-limits`](./apim-project-token-limits/). It creates a product, a
+subscription, and token limits for the project in APIM, and an `ApiManagement` connection on
+the project.
+
 ## BYOM golden-path variants (non-VNet)
 
 For the end-to-end **bring-your-own-model** golden path, these connections map to the
