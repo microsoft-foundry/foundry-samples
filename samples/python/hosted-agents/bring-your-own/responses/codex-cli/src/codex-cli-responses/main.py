@@ -9,6 +9,7 @@ protocol. See README.md for setup.
 """
 
 import asyncio
+import atexit
 import json
 import logging
 import os
@@ -40,9 +41,19 @@ _timeout = int(os.environ.get("CODEX_TIMEOUT_SECONDS", "300"))
 
 
 def _prepare_codex_home() -> Path:
-    """Write config.toml into CODEX_HOME, filling placeholders from env vars."""
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    home.mkdir(parents=True, exist_ok=True)
+    """Write config.toml into a sample-owned Codex home, filling placeholders from env vars.
+
+    The sample never writes to the user's own ~/.codex, so local runs keep the
+    user's normal Codex settings. By default it uses a new private temporary
+    folder that is removed on exit. Set CODEX_SAMPLE_HOME to choose a folder.
+    """
+    sample_home = os.environ.get("CODEX_SAMPLE_HOME")
+    if sample_home:
+        home = Path(sample_home)
+        home.mkdir(parents=True, exist_ok=True)
+    else:
+        home = Path(tempfile.mkdtemp(prefix="codex-home-"))
+        atexit.register(shutil.rmtree, home, ignore_errors=True)
     config = (_HERE / "config.toml").read_text(encoding="utf-8")
     # Run get_token.py from this folder with this interpreter, so the token command
     # works both in the container and in local runs (JSON strings are valid TOML strings).
@@ -79,7 +90,9 @@ async def _run_codex(prompt: str, cancellation_signal: asyncio.Event) -> str:
         _sandbox,
         "--output-last-message",
         str(last_message),
-        prompt,
+        # "-" makes Codex read the prompt from stdin, so user text such as
+        # "--help" or "resume" is never parsed as CLI options or subcommands.
+        "-",
     ]
     env = dict(os.environ, CODEX_HOME=str(_codex_home))
     try:
@@ -87,11 +100,11 @@ async def _run_codex(prompt: str, cancellation_signal: asyncio.Event) -> str:
             *cmd,
             cwd=workdir,
             env=env,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        communicate = asyncio.ensure_future(proc.communicate())
+        communicate = asyncio.ensure_future(proc.communicate(prompt.encode("utf-8")))
         cancelled = asyncio.ensure_future(cancellation_signal.wait())
         stopped = False
         try:

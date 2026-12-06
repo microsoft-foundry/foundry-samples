@@ -1,5 +1,5 @@
 # Codex CLI configuration for a Foundry model.
-# main.py copies this file to $CODEX_HOME/config.toml at startup and replaces the
+# main.py copies this file into a sample-owned Codex home at startup and replaces the
 # placeholders with AZURE_OPENAI_BASE_URL and AZURE_AI_MODEL_DEPLOYMENT_NAME when set.
 model = "YOUR-MODEL-DEPLOYMENT"
 model_provider = "azure"

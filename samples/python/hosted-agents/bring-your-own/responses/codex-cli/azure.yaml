@@ -42,6 +42,8 @@ services:
       PYTHONNOUSERSITE: "1"
       AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME=gpt-5-mini}
       AZURE_OPENAI_BASE_URL: ${AZURE_OPENAI_BASE_URL}
+      CODEX_SANDBOX: ${CODEX_SANDBOX=read-only}
+      CODEX_TIMEOUT_SECONDS: ${CODEX_TIMEOUT_SECONDS=300}
     container:
       resources:
         cpu: '0.5'

@@ -20,17 +20,17 @@ Use it as a starting point when you already have Codex-based automation and want
 
 [`config.toml`](src/codex-cli-responses/config.toml) adds a Codex model provider for the Azure OpenAI v1 endpoint of your Foundry resource (`https://YOUR-RESOURCE.openai.azure.com/openai/v1`) with `wire_api = "responses"`. Instead of an API key, the provider's `auth` section runs [`get_token.py`](src/codex-cli-responses/get_token.py), which uses `DefaultAzureCredential` to print a Microsoft Entra token for `https://cognitiveservices.azure.com/.default`. In a hosted container that is the agent's managed identity; locally it is your Azure CLI login.
 
-At startup [`main.py`](src/codex-cli-responses/main.py) copies `config.toml` to `$CODEX_HOME/config.toml` (default `~/.codex`), fills the `YOUR-RESOURCE` and `YOUR-MODEL-DEPLOYMENT` placeholders from `AZURE_OPENAI_BASE_URL` and `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and points the token command at its own Python interpreter and the `get_token.py` next to it, so the same file works in the container and in local runs.
+At startup [`main.py`](src/codex-cli-responses/main.py) copies `config.toml` into a sample-owned Codex home (a new private temporary folder, or `CODEX_SAMPLE_HOME` if set) and runs Codex with `CODEX_HOME` pointing there, so your own `~/.codex` settings are never changed. It fills the `YOUR-RESOURCE` and `YOUR-MODEL-DEPLOYMENT` placeholders from `AZURE_OPENAI_BASE_URL` and `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and points the token command at its own Python interpreter and the `get_token.py` next to it, so the same file works in the container and in local runs.
 
 ### Agent Hosting
 
 The agent uses the [Azure AI AgentServer Responses SDK](https://pypi.org/project/azure-ai-agentserver-responses/). For each request, the handler runs one non-interactive Codex turn:
 
 ```bash
-codex exec --ephemeral --skip-git-repo-check --sandbox read-only --output-last-message <file> "<user input>"
+codex exec --ephemeral --skip-git-repo-check --sandbox read-only --output-last-message <file> -
 ```
 
-in a fresh temporary working directory and returns Codex's final message as a `TextResponse`. `--ephemeral` keeps Codex from saving session files, so one request's prompt and answer are not left on disk for later requests. If Codex fails, the reply contains its exit code and the end of its error output. If the request is cancelled or times out, the handler stops the Codex process before it removes the working directory.
+in a fresh temporary working directory. The `-` tells Codex to read the prompt from stdin, and the handler writes the user input there, so text such as `--help` or `resume` is never parsed as a Codex option or subcommand. The handler returns Codex's final message as a `TextResponse`. `--ephemeral` keeps Codex from saving session files, so one request's prompt and answer are not left on disk for later requests. If Codex fails, the reply contains its exit code and the end of its error output. If the request is cancelled or times out, the handler stops the Codex process before it removes the working directory.
 
 ### Container image
 
@@ -57,6 +57,7 @@ See [`.env.example`](src/codex-cli-responses/.env.example).
 | `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Yes | Model deployment name on that resource. Declared in `azure.yaml` (default `gpt-5-mini`). |
 | `CODEX_SANDBOX` | No | Codex sandbox mode for each run: `read-only` (default), `workspace-write` or `danger-full-access`. |
 | `CODEX_TIMEOUT_SECONDS` | No | Seconds to wait for one Codex run (default `300`). |
+| `CODEX_SAMPLE_HOME` | No | Folder the sample uses as Codex home (default: a new private temporary folder, removed on exit). |
 
 ## Option 1: Azure Developer CLI (`azd`)
 
