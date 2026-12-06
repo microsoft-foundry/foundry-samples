@@ -71,7 +71,7 @@ for deployment environments and dependency compatibility.
 | `DefaultAzureCredential` → `AIProjectClient` → OpenAI client | construct | close (reverse order) | construct after the reseed | Connection pools, TLS sessions, and token caches must not be shared by restored sessions. |
 | Instance ID and fingerprints | generate | — | regenerate | Prove that each restored session is unique. |
 
-`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A retried hook therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened; neither makes a network call.
+`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A retried hook therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened. Neither makes an application network call; the only network I/O is the best-effort telemetry flush.
 
 ### Uniqueness after restore
 
@@ -202,7 +202,9 @@ azd ai agent invoke "How do I reset a forgotten password?"
 
 ### Enable memory snapshots
 
-Memory snapshots are in preview. Add `enableMemorySnapshot: true` to the agent service in `azure.yaml`:
+Memory snapshots are in preview. Enabling them with `azd` requires `azd` 1.37.0 or later and the `azure.ai.agents` extension 1.0.0-beta.23 or later; the cold-start path above works with the earlier versions in the prerequisites.
+
+Add `enableMemorySnapshot: true` to the agent service in `azure.yaml`:
 
 ```yaml
 services:
@@ -228,6 +230,14 @@ azd ai agent invoke --new-session "status"
 ```
 
 The reply must show `"restored": true`. If it shows `false`, the session started cold and memory snapshots aren't active for that version.
+
+To see a note survive a new version, keep using the same session. After a deploy, `azd ai agent invoke` can start a new session on the new version, so pass the session ID that `azd` printed on the `Session:` line of an earlier invoke:
+
+```bash
+azd ai agent invoke "note: hello"
+azd deploy
+azd ai agent invoke --session-id <session-id> "notes"
+```
 
 ## Option 2: VS Code (Foundry Toolkit)
 
@@ -268,7 +278,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ## Verify in Application Insights
 
-Each hook emits one span (`snapshot.before_snapshot` or `snapshot.after_restore`) with a `snapshot.step` event per step and the attributes `snapshot.outcome`, `snapshot.duration_ms`, `snapshot.instance_id`, the hashed `snapshot.restore`, `snapshot.age_s`, and the fingerprints. The restore span carries `microsoft.session.id`. Each hook also writes one log line that starts with `snapshot.`, then makes a bounded, best-effort flush of spans and logs.
+Each hook emits one span (`snapshot.before_snapshot` or `snapshot.after_restore`) with a `snapshot.step` event per step and the attributes `snapshot.outcome`, `snapshot.duration_ms`, `snapshot.instance_id`, the hashed `snapshot.restore`, `snapshot.age_s`, and the fingerprints. The restore span carries `microsoft.session.id`. Each hook also writes one log line that starts with `snapshot.`, then makes a best-effort flush of spans and logs. The flush waits for the exporter, so the exporter's own request timeout limits how long it takes; `/readiness` stays `503` until `after_restore`, including its flush, has finished. If the reseed fails, `after_restore` writes only the log line (`snapshot.after_restore outcome=failed error=after_restore:reseed:<ExceptionType>`) and creates no span, because span IDs come from the generator that failed to reseed.
 
 Telemetry arrives after 3 to 5 minutes. Correlate by session or instance ID rather than by role instance. Run these queries against the Log Analytics workspace connected to your Application Insights resource:
 
@@ -343,7 +353,7 @@ Read the error message in the agent version response, then check the application
 
 ### Sessions fail with `session_restore_failed`
 
-`after_restore` failed. Find the `snapshot.after_restore outcome=failed` log line and the failed `snapshot.step` event. The SDK logs a `HookError` such as `after_restore:open_notes_db:OperationalError`, which names the hook, the step, and the exception type. Readiness stays `503` until a retry succeeds.
+`after_restore` failed. Find the `snapshot.after_restore outcome=failed` log line and the failed `snapshot.step` event. The SDK logs a `HookError` such as `after_restore:open_notes_db:OperationalError`, which names the hook, the step, and the exception type. A reseed failure writes only the log line, with no span or step event. Readiness stays `503` until a retry succeeds. If every attempt fails, Foundry records the failure for that restore, so later requests to the session return the same error; after you fix the cause, stop the session and send another request.
 
 ### Requests to a new or resumed session fail after about 90 seconds
 

@@ -42,7 +42,7 @@ a local workspace.
 - `reseed()` must stay the first statement of `after_restore`. Create clients only after it.
 - Every new application-owned file, connection, client, or child process must be closed
   in `release_all()` and reopened in `after_restore`. Keep both paths idempotent.
-- Keep `after_restore` local: no network calls, token requests, or model calls.
+- Keep `after_restore` local: no application network calls, token requests, or model calls (the best-effort telemetry flush is the only network I/O).
 - Hook errors must carry only the hook, step, and exception type (`HookError`).
 
 ## Dependency workflow

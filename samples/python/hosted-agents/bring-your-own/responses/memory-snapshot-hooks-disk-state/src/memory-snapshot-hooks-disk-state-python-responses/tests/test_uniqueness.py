@@ -4,6 +4,7 @@
 
 import asyncio
 import random
+from types import SimpleNamespace
 
 from azure.ai.agentserver.core import AgentSessionContext
 from conftest import SESSION_ID
@@ -24,8 +25,23 @@ def test_reseed_gives_each_restore_unique_randomness(agent):
         restore_from(state, agent.resources, restore_id) for restore_id in ("restore-1", "restore-2")
     )
     assert first_output != second_output
-    for name in ("random", "ssl", "x25519", "span"):
+    # ssl and x25519 always differ within one test process, so only these two prove the reseed here.
+    for name in ("random", "span"):
         assert first[name] and first[name] != second[name], name
+
+
+def test_reseed_feeds_both_openssl_generators(monkeypatch):
+    calls = []
+
+    class Lib:
+        @staticmethod
+        def RAND_add(seed, size, entropy):  # noqa: N802 - OpenSSL name
+            calls.append(("cryptography", size, entropy))
+
+    monkeypatch.setattr(hooks.ssl, "RAND_add", lambda seed, entropy: calls.append(("ssl", len(seed), entropy)))
+    monkeypatch.setattr(hooks, "Binding", lambda: SimpleNamespace(lib=Lib))
+    hooks.reseed()
+    assert calls == [("ssl", 32, 32.0), ("cryptography", 32, 32.0)]
 
 
 def test_without_reseed_restores_repeat_random_output(agent, monkeypatch):

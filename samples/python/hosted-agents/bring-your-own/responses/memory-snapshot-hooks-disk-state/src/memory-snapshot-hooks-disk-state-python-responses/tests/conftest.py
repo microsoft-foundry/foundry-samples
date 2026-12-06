@@ -132,7 +132,6 @@ def home(tmp_path, monkeypatch):
     os.environ.update(
         HOME=str(home_dir),
         AGENTSERVER_STATE_ROOT=str(tmp_path / "state"),
-        FOUNDRY_MEMORY_SNAPSHOT_ENABLED="true",
         AZURE_AI_MODEL_DEPLOYMENT_NAME="test-model",
     )
     for key in ("FOUNDRY_HOSTING_ENVIRONMENT", "APPLICATIONINSIGHTS_CONNECTION_STRING", "FOUNDRY_AGENT_SESSION_ID"):

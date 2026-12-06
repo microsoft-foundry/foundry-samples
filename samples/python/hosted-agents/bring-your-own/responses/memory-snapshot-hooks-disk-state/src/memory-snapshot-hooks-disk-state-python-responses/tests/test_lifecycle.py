@@ -157,6 +157,18 @@ def test_after_restore_failure_is_sanitized_and_retryable(agent, monkeypatch, ca
 def test_reseed_failure_is_sanitized_and_blocks_readiness_until_retry(agent, monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     fail_once(monkeypatch, hooks, "reseed", RuntimeError(SECRET))
+    flushes: list[str] = []
+
+    async def flush_spans(timeout_millis: int) -> None:
+        flushes.append("spans")
+
+    class LoggerProvider:
+        def force_flush(self, timeout_millis: int) -> bool:
+            flushes.append("logs")
+            return True
+
+    monkeypatch.setattr(hooks, "flush_spans_async", flush_spans)
+    monkeypatch.setattr(hooks, "get_logger_provider", LoggerProvider)
 
     async def scenario():
         async with http(agent.app) as client:
@@ -168,7 +180,37 @@ def test_reseed_failure_is_sanitized_and_blocks_readiness_until_retry(agent, mon
 
     asyncio.run(scenario())
     assert "after_restore:reseed:RuntimeError" in caplog.text
+    lines = [record.getMessage() for record in caplog.records if record.name == "hooks"]
+    assert lines[0].startswith("snapshot.after_restore outcome=failed")
+    assert lines[0].endswith("error=after_restore:reseed:RuntimeError")
+    assert flushes == ["spans", "logs"] * 2
     assert SECRET not in caplog.text
+
+
+def test_restore_reports_ready_only_after_its_telemetry_flush(agent, monkeypatch):
+    phases = []
+
+    async def flush_spans(timeout_millis: int) -> None:
+        phases.append(agent.resources.phase)
+
+    monkeypatch.setattr(hooks, "flush_spans_async", flush_spans)
+    asyncio.run(hooks.after_restore(agent.resources, AgentSessionContext(SESSION_ID, "restore-1")))
+    assert phases == [Phase.BUSY]
+    assert agent.resources.phase is Phase.READY
+
+
+def test_fingerprint_failure_on_open_resources_blocks_readiness(agent, monkeypatch):
+    fail_once(monkeypatch, hooks, "fingerprints", RuntimeError(SECRET))
+
+    async def scenario():
+        async with http(agent.app) as client:
+            assert await readiness(client) == 200
+            assert (await after_restore(client, "restore-1")).status_code == 500
+            assert await readiness(client) == 503
+            assert (await after_restore(client, "restore-1")).status_code == 200
+            assert await readiness(client) == 200
+
+    asyncio.run(scenario())
 
 
 def test_hooks_leave_no_background_work_and_meet_time_targets(agent):
