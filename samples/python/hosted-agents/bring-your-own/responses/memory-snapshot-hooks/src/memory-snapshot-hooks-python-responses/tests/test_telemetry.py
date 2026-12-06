@@ -1,10 +1,11 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-"""Each hook emits one span with step events and one log line, then flushes both signals."""
+"""Each hook emits one span with step events and one log line; only before_snapshot flushes them."""
 
 import asyncio
 import json
 import logging
+import time
 
 from conftest import RELEASE_STEPS, SESSION_ID, SPANS, after_restore, ask, before_snapshot, http, spans_text
 
@@ -13,7 +14,7 @@ import hooks
 OVERRIDE_VALUE = "override-value-91c2"
 
 
-def test_hooks_emit_one_span_and_log_line_each_and_flush(agent, monkeypatch, caplog):
+def test_hooks_emit_one_span_and_log_line_each_and_only_capture_flushes(agent, monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     span_flushes, log_flushes = [], []
 
@@ -47,9 +48,7 @@ def test_hooks_emit_one_span_and_log_line_each_and_flush(agent, monkeypatch, cap
     assert after.attributes["snapshot.fingerprint.span"] == status["fingerprints"]["span"]
     assert after.attributes["snapshot.age_s"] == status["snapshot_age_s"] == 1.0
 
-    assert span_flushes == log_flushes == [hooks.FLUSH_TIMEOUT_MS] * 2
-    assert status["log_flush_ok"] is True
-    assert "log_flush_ok" not in spans_text()
+    assert span_flushes == log_flushes == [hooks.FLUSH_TIMEOUT_MS]
 
     lines = [record.getMessage() for record in caplog.records if record.name == "hooks"]
     assert len(lines) == 2
@@ -57,3 +56,30 @@ def test_hooks_emit_one_span_and_log_line_each_and_flush(agent, monkeypatch, cap
     assert lines[1].startswith("snapshot.after_restore outcome=ok") and lines[1].endswith("overrides=1")
     assert OVERRIDE_VALUE not in spans_text()
     assert OVERRIDE_VALUE not in "\n".join(lines)
+
+
+def test_before_snapshot_waits_for_a_slow_flush_and_ignores_export_errors(agent, monkeypatch):
+    events: list[str] = []
+
+    async def flush_spans(timeout_millis: int) -> None:
+        await asyncio.sleep(0.05)
+        events.append("spans")
+        raise RuntimeError("exporter unavailable")
+
+    class LoggerProvider:
+        def force_flush(self, timeout_millis: int) -> bool:
+            time.sleep(0.05)
+            events.append("logs")
+            raise RuntimeError("exporter unavailable")
+
+    monkeypatch.setattr(hooks, "flush_spans_async", flush_spans)
+    monkeypatch.setattr(hooks, "get_logger_provider", LoggerProvider)
+
+    async def scenario():
+        async with http(agent.app) as client:
+            response = await before_snapshot(client)
+            events.append("response")
+            return response
+
+    assert asyncio.run(scenario()).status_code == 200
+    assert events == ["spans", "logs", "response"]

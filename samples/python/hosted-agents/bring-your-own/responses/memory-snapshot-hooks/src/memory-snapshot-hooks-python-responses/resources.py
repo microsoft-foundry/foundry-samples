@@ -111,7 +111,6 @@ class Resources:
         self.restore_hash: str | None = None
         self.snapshot_age_s: float | None = None
         self.fingerprints: dict[str, str | None] = {}
-        self.log_flush_ok: bool | None = None
 
     def warm_up(self) -> None:
         self.knowledge = KnowledgeIndex()
