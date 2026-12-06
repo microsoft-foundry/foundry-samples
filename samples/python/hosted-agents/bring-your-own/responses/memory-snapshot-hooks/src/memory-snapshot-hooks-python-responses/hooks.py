@@ -7,6 +7,7 @@ reseeds user-space randomness first, then rebuilds every released resource.
 Both are retry-safe and report sanitized errors only.
 """
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -58,13 +59,13 @@ def fingerprints(span: Span) -> dict[str, str | None]:
 
 async def before_snapshot(resources: Resources) -> None:
     hook = "before_snapshot"
+    resources.phase = Phase.BUSY
     started = time.perf_counter()
     span = tracer.start_span(f"snapshot.{hook}")
     error: str | None = None
     try:
         with trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
             try:
-                resources.phase = Phase.BUSY
                 _release(span, hook, resources)
                 resources.phase = Phase.RELEASED
             except HookError as exc:
@@ -82,7 +83,12 @@ async def after_restore(resources: Resources, context: AgentSessionContext) -> N
         reseed()
     except Exception as exc:  # noqa: BLE001 - sanitized below
         resources.phase = Phase.BUSY
-        raise HookError(f"{hook}:reseed:{type(exc).__name__}") from None
+        error = f"{hook}:reseed:{type(exc).__name__}"
+        # No span here: span IDs come from the generator that failed to reseed.
+        logger.info("snapshot.%s outcome=failed error=%s", hook, error)
+        await flush_telemetry(resources)
+        raise HookError(error) from None
+    resources.phase = Phase.BUSY
     resources.instance_id = secrets.token_hex(8)
     started = time.perf_counter()
     span = tracer.start_span(f"snapshot.{hook}")
@@ -92,13 +98,11 @@ async def after_restore(resources: Resources, context: AgentSessionContext) -> N
         with trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
             try:
                 resources.fingerprints = _step(span, hook, "fingerprints", lambda: fingerprints(span))
-                resources.phase = Phase.BUSY
                 _release(span, hook, resources)
                 _step(span, hook, "open_clients", resources.open_clients)
                 _step(
                     span, hook, "mark_restored", lambda: resources.mark_restored(context.restore_id, resources.clock())
                 )
-                resources.phase = Phase.READY
             except HookError as exc:
                 error = str(exc)
                 raise
@@ -107,17 +111,22 @@ async def after_restore(resources: Resources, context: AgentSessionContext) -> N
                 _finish(span, hook, resources, started, error, details)
     finally:
         await flush_telemetry(resources)
+    # Ready only once the whole hook, including the flush, has succeeded.
+    resources.phase = Phase.READY
 
 
 async def flush_telemetry(resources: Resources) -> None:
-    """Bounded, best-effort export of hook telemetry; never fails the hook."""
+    """Best-effort export of hook telemetry; never fails the hook.
+
+    The exporter's own request timeout limits how long this takes; the SDK flush waits for it to finish.
+    """
     with contextlib.suppress(Exception):
         await flush_spans_async(timeout_millis=FLUSH_TIMEOUT_MS)
     force_flush = getattr(get_logger_provider(), "force_flush", None)
     if force_flush is None:
         return
     try:
-        resources.log_flush_ok = bool(force_flush(timeout_millis=FLUSH_TIMEOUT_MS))
+        resources.log_flush_ok = bool(await asyncio.to_thread(force_flush, timeout_millis=FLUSH_TIMEOUT_MS))
     except Exception:  # noqa: BLE001 - telemetry must not fail the hook
         resources.log_flush_ok = False
 
