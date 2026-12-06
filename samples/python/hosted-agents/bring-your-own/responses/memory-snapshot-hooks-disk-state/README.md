@@ -43,7 +43,7 @@ for deployment environments and dependency compatibility.
 
 | Input | Reply |
 | --- | --- |
-| `status` | JSON with `restored`, a hashed `restore` ID, agent `version`, `instance` ID, `fingerprints`, note count, `snapshot_age_s`, and `log_flush_ok`, followed by `MSH-STATUS-OK`. No model call. |
+| `status` | JSON with `restored`, a hashed `restore` ID, agent `version`, `instance` ID, `fingerprints`, note count, `snapshot_age_s`, followed by `MSH-STATUS-OK`. No model call. |
 | `note: <text>` | Saves a note under `$HOME/support/notes.db` and replies `NOTE-SAVED <count>`. No model call. |
 | `notes` | Lists saved notes. No model call. |
 | anything else | Retrieves the top support articles, asks the model, and appends `[source: KB-nn]`. |
@@ -71,7 +71,7 @@ for deployment environments and dependency compatibility.
 | `DefaultAzureCredential` → `AIProjectClient` → OpenAI client | construct | close (reverse order) | construct after the reseed | Connection pools, TLS sessions, and token caches must not be shared by restored sessions. |
 | Instance ID and fingerprints | generate | — | regenerate | Prove that each restored session is unique. |
 
-`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A retried hook therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened. Neither makes an application network call; the only network I/O is the best-effort telemetry flush.
+`release_all()` closes handles in reverse acquisition order, attempts every close even after one fails, clears each handle only after its close succeeds, and raises once at the end. A retried hook therefore closes only what is still open. `after_restore` calls `release_all()` before reopening, so a retry or a second restore never leaks a handle. Both hooks fail only for local faults, such as a database that can't be opened. Neither makes an application network call. The only network I/O is the best-effort telemetry flush in `before_snapshot`; `after_restore` makes none.
 
 ### Uniqueness after restore
 
@@ -278,7 +278,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ## Verify in Application Insights
 
-Each hook emits one span (`snapshot.before_snapshot` or `snapshot.after_restore`) with a `snapshot.step` event per step and the attributes `snapshot.outcome`, `snapshot.duration_ms`, `snapshot.instance_id`, the hashed `snapshot.restore`, `snapshot.age_s`, and the fingerprints. The restore span carries `microsoft.session.id`. Each hook also writes one log line that starts with `snapshot.`, then makes a best-effort flush of spans and logs. The flush waits for the exporter, so the exporter's own request timeout limits how long it takes; `/readiness` stays `503` until `after_restore`, including its flush, has finished. If the reseed fails, `after_restore` writes only the log line (`snapshot.after_restore outcome=failed error=after_restore:reseed:<ExceptionType>`) and creates no span, because span IDs come from the generator that failed to reseed.
+Each hook emits one span (`snapshot.before_snapshot` or `snapshot.after_restore`) with a `snapshot.step` event per step and the attributes `snapshot.outcome`, `snapshot.duration_ms`, `snapshot.instance_id`, the hashed `snapshot.restore`, `snapshot.age_s`, and the fingerprints. The restore span carries `microsoft.session.id`. Each hook also writes one log line that starts with `snapshot.`, `before_snapshot` then makes a best-effort flush of spans and logs, so buffered telemetry isn't frozen into the snapshot. The flush waits for the exporter, which retries, so it can take longer than its nominal timeout; `before_snapshot` runs off the request path and has a longer timeout. `after_restore` doesn't flush, so a slow telemetry endpoint can't delay a restore: its span and log line are exported on the SDK's normal batch schedule, and the log line also goes to the container console at once. `/readiness` stays `503` until `after_restore` has finished. If the reseed fails, `after_restore` writes only the log line (`snapshot.after_restore outcome=failed error=after_restore:reseed:<ExceptionType>`) and creates no span, because span IDs come from the generator that failed to reseed.
 
 Telemetry arrives after 3 to 5 minutes. Correlate by session or instance ID rather than by role instance. Run these queries against the Log Analytics workspace connected to your Application Insights resource:
 
@@ -311,7 +311,7 @@ The SDK's access-log line for `POST /_before_snapshot` is written after the resp
 5. **Free `$HOME`.** Close files and database connections under `$HOME` in `before_snapshot`, keep the process working directory outside `$HOME`, and stop child processes, as shown in the following pattern. Otherwise the snapshot fails.
 6. **Retry safety.** Make both hooks idempotent and safe to retry.
 7. **Schema compatibility.** Make schema changes idempotent and accept databases created by earlier versions of your agent.
-8. **Telemetry.** Flush spans and logs at the end of each hook.
+8. **Telemetry.** Flush spans and logs at the end of `before_snapshot`, and wait for the flush. Don't flush in `after_restore`: the export has no reliable time limit.
 9. **No secrets in errors.** Report only the step and exception type.
 
 <!-- subprocess-snippet -->
@@ -357,7 +357,7 @@ Read the error message in the agent version response, then check the application
 
 ### Requests to a new or resumed session fail after about 90 seconds
 
-`after_restore` is too slow. Check `snapshot.duration_ms` and the step events for the slow step. Keep `after_restore` local, and don't call the network, request tokens, or call the model from either hook.
+`after_restore` is too slow. Check `snapshot.duration_ms` and the step events for the slow step. Keep `after_restore` local: don't call the network, flush telemetry, request tokens, or call the model. In `before_snapshot`, the only network call should be the telemetry flush.
 
 ## Next steps
 

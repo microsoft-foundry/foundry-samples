@@ -39,7 +39,6 @@ def status_text(resources: Resources) -> str:
         "fingerprints": resources.fingerprints,
         "notes": resources.notes.count(),
         "snapshot_age_s": resources.snapshot_age_s,
-        "log_flush_ok": resources.log_flush_ok,
     }
     return f"{json.dumps(status)}\n{STATUS_MARKER}"
 

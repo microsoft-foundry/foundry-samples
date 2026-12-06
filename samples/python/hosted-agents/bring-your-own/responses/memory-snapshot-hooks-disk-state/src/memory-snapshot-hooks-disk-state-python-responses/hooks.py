@@ -75,7 +75,7 @@ async def before_snapshot(resources: Resources) -> None:
             finally:
                 _finish(span, hook, resources, started, error, {})
     finally:
-        await flush_telemetry(resources)
+        await flush_telemetry()
 
 
 async def after_restore(resources: Resources, context: AgentSessionContext) -> None:
@@ -87,7 +87,6 @@ async def after_restore(resources: Resources, context: AgentSessionContext) -> N
         error = f"{hook}:reseed:{type(exc).__name__}"
         # No span here: span IDs come from the generator that failed to reseed.
         logger.info("snapshot.%s outcome=failed error=%s", hook, error)
-        await flush_telemetry(resources)
         raise HookError(error) from None
     resources.phase = Phase.BUSY
     resources.instance_id = secrets.token_hex(8)
@@ -95,42 +94,39 @@ async def after_restore(resources: Resources, context: AgentSessionContext) -> N
     span = tracer.start_span(f"snapshot.{hook}")
     span.set_attribute("microsoft.session.id", context.session_id)
     error: str | None = None
-    try:
-        with trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
-            try:
-                resources.fingerprints = _step(span, hook, "fingerprints", lambda: fingerprints(span))
-                _release(span, hook, resources)
-                _step(span, hook, "open_notes_db", resources.open_notes_db)
-                _step(span, hook, "open_clients", resources.open_clients)
-                _step(
-                    span, hook, "mark_restored", lambda: resources.mark_restored(context.restore_id, resources.clock())
-                )
-            except HookError as exc:
-                error = str(exc)
-                raise
-            finally:
-                details = {"overrides": len(context.session_env_overrides)}
-                _finish(span, hook, resources, started, error, details)
-    finally:
-        await flush_telemetry(resources)
-    # Ready only once the whole hook, including the flush, has succeeded.
+    with trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
+        try:
+            resources.fingerprints = _step(span, hook, "fingerprints", lambda: fingerprints(span))
+            _release(span, hook, resources)
+            _step(span, hook, "open_notes_db", resources.open_notes_db)
+            _step(span, hook, "open_clients", resources.open_clients)
+            _step(
+                span, hook, "mark_restored", lambda: resources.mark_restored(context.restore_id, resources.clock())
+            )
+        except HookError as exc:
+            error = str(exc)
+            raise
+        finally:
+            details = {"overrides": len(context.session_env_overrides)}
+            _finish(span, hook, resources, started, error, details)
+    # Ready only once the whole hook has succeeded.
     resources.phase = Phase.READY
 
 
-async def flush_telemetry(resources: Resources) -> None:
-    """Best-effort export of hook telemetry; never fails the hook.
+async def flush_telemetry() -> None:
+    """Best-effort export of buffered spans and logs before capture; never fails the hook.
 
-    The exporter's own request timeout limits how long this takes; the SDK flush waits for it to finish.
+    Only `before_snapshot` calls this, so buffered telemetry isn't frozen into the snapshot. The SDK doesn't enforce
+    `FLUSH_TIMEOUT_MS`, and the exporter retries, so a slow endpoint can make this take much longer. The flush is
+    awaited, never cancelled, so no export is running when the process is frozen. `after_restore` doesn't flush: it
+    stays local, and its telemetry is exported on the SDK's normal schedule.
     """
     with contextlib.suppress(Exception):
         await flush_spans_async(timeout_millis=FLUSH_TIMEOUT_MS)
     force_flush = getattr(get_logger_provider(), "force_flush", None)
-    if force_flush is None:
-        return
-    try:
-        resources.log_flush_ok = bool(await asyncio.to_thread(force_flush, timeout_millis=FLUSH_TIMEOUT_MS))
-    except Exception:  # noqa: BLE001 - telemetry must not fail the hook
-        resources.log_flush_ok = False
+    if force_flush is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(force_flush, timeout_millis=FLUSH_TIMEOUT_MS)
 
 
 def _check_cwd() -> None:

@@ -183,20 +183,35 @@ def test_reseed_failure_is_sanitized_and_blocks_readiness_until_retry(agent, mon
     lines = [record.getMessage() for record in caplog.records if record.name == "hooks"]
     assert lines[0].startswith("snapshot.after_restore outcome=failed")
     assert lines[0].endswith("error=after_restore:reseed:RuntimeError")
-    assert flushes == ["spans", "logs"] * 2
+    assert flushes == []
     assert SECRET not in caplog.text
 
 
-def test_restore_reports_ready_only_after_its_telemetry_flush(agent, monkeypatch):
+def test_restore_never_flushes_and_reports_ready_only_after_rebuild(agent, monkeypatch):
+    flushes: list[str] = []
     phases = []
 
     async def flush_spans(timeout_millis: int) -> None:
+        flushes.append("spans")
+
+    class LoggerProvider:
+        def force_flush(self, timeout_millis: int) -> bool:
+            flushes.append("logs")
+            return True
+
+    open_clients = agent.resources.open_clients
+
+    def record_phase_and_open_clients() -> None:
         phases.append(agent.resources.phase)
+        open_clients()
 
     monkeypatch.setattr(hooks, "flush_spans_async", flush_spans)
+    monkeypatch.setattr(hooks, "get_logger_provider", LoggerProvider)
+    monkeypatch.setattr(agent.resources, "open_clients", record_phase_and_open_clients)
     asyncio.run(hooks.after_restore(agent.resources, AgentSessionContext(SESSION_ID, "restore-1")))
     assert phases == [Phase.BUSY]
     assert agent.resources.phase is Phase.READY
+    assert flushes == []
 
 
 def test_fingerprint_failure_on_open_resources_blocks_readiness(agent, monkeypatch):
