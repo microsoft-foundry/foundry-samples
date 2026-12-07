@@ -1,0 +1,32 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "aiFoundryAccountName": {
+            "value": "YOUR-FOUNDRY-ACCOUNT-NAME"
+        },
+        "projectName": {
+            "value": "YOUR-PROJECT-NAME"
+        },
+        "apimResourceId": {
+            "value": "/subscriptions/YOUR-SUBSCRIPTION-ID/resourceGroups/YOUR-APIM-RG/providers/Microsoft.ApiManagement/service/YOUR-APIM-SERVICE-NAME"
+        },
+        "models": {
+            "value": [
+                {
+                    "deployment": "gpt-4.1-mini",
+                    "tokensPerMinute": 10000,
+                    "tokenQuota": 1000000,
+                    "tokenQuotaPeriod": "Monthly"
+                },
+                {
+                    "deployment": "gpt-4.1",
+                    "tokensPerMinute": 5000
+                }
+            ]
+        },
+        "connectionName": {
+            "value": "apim-gateway"
+        }
+    }
+}
