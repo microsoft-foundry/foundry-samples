@@ -49,7 +49,7 @@ def _prepare_codex_home() -> Path:
     """
     sample_home = os.environ.get("CODEX_SAMPLE_HOME")
     if sample_home:
-        home = Path(sample_home)
+        home = Path(sample_home).expanduser().resolve()
         home.mkdir(parents=True, exist_ok=True)
     else:
         home = Path(tempfile.mkdtemp(prefix="codex-home-"))
