@@ -31,6 +31,9 @@ traffic — without VNet injection or private endpoints.
 
 Reference: [Bring your own model to Foundry Agent Service](https://learn.microsoft.com/azure/foundry/agents/how-to/ai-gateway).
 
+A Terraform version is in
+[`infrastructure-setup-terraform/01-connections/public-byom-apim`](../../../infrastructure-setup-terraform/01-connections/public-byom-apim/).
+
 ## Where this fits in the golden path
 
 This sample covers **steps 4 and 5** of the non-VNet golden path. See the
