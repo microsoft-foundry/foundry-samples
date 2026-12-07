@@ -27,8 +27,8 @@ toolboxes in the target Foundry project.
 3. Incoming requests are handled by `ResponsesAgentServerHost` on port `8088`.
 4. The agent is initialized **lazily** (once, on the first request) and reused for all
    subsequent turns — the MCP client is kept alive to prevent session garbage-collection.
-5. The SDK handles tool errors and sanitizes tool schemas. If consent is required
-   while loading tools, it returns a fallback tool with authorization instructions.
+5. The SDK sanitizes tool schemas. If consent is required while loading tools,
+   it returns a fallback tool with authorization instructions.
 
 ## Prerequisites
 
@@ -379,15 +379,15 @@ Check that `TOOLBOX_ENDPOINT` is set and the toolbox exists. The URL must includ
 
 ### OAuth consent required
 
-For a toolbox connection that requires OAuth, follow the consent URL returned in
-the tool output. If the SDK returned an `oauth_consent_required` fallback tool
-during tool loading, restart the agent after authorization to reload its tools.
-If consent was required during a tool call, retry the request after authorization.
+If the SDK returns an `oauth_consent_required` fallback tool while loading tools,
+follow its consent URL, then restart the agent to reload its tools. An OAuth
+protocol error during a tool call may fail the request without returning a consent
+URL in the tool output.
 
-### Tool call failures don't crash the agent
+### Tool call errors
 
-The SDK sets `handle_tool_error = True` on loaded tools, so MCP tool errors are
-returned as tool messages using the SDK's default error text.
+The SDK returns `ToolException` errors as tool messages. MCP protocol and
+transport exceptions can still fail the request.
 
 ### Tool schemas rejected by OpenAI
 
