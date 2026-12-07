@@ -30,7 +30,9 @@ def _send(
     body: dict[str, Any] | None = None,
     allow_not_found: bool = False,
 ) -> HttpResponse:
-    response = client.send_request(HttpRequest(method, f"{path}?api-version={API_VERSION}", json=body))
+    # A nextLink is already a full URL with the API version.
+    url = path if path.startswith("https://") else f"{path}?api-version={API_VERSION}"
+    response = client.send_request(HttpRequest(method, url, json=body))
     if response.status_code >= 400 and not (allow_not_found and response.status_code == 404):
         raise HttpResponseError(response=response, error_format=ARMErrorFormat)
     return response
@@ -40,6 +42,16 @@ def get(client: AIGatewayMgmtClient, resource_id: str) -> dict[str, Any] | None:
     """Return the resource, or None if it doesn't exist."""
     response = _send(client, "GET", resource_id, allow_not_found=True)
     return None if response.status_code == 404 else response.json()
+
+
+def list_resources(client: AIGatewayMgmtClient, collection_id: str) -> list[dict[str, Any]]:
+    """Return every resource in a collection, such as a provider's models, across all pages."""
+    page = _send(client, "GET", collection_id).json()
+    resources = page.get("value", [])
+    while page.get("nextLink"):
+        page = _send(client, "GET", page["nextLink"]).json()
+        resources += page.get("value", [])
+    return resources
 
 
 def is_sample_owned(resource: dict[str, Any]) -> bool:

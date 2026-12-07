@@ -3,12 +3,17 @@
 Removes the project connection if this sample created it for this gateway, the role assignments these scripts granted,
 and the runtime key, alias, model registration, and model provider that this sample created. Deletes the gateway itself
 only if create-gateway.py created it.
+
+Deleting a model provider also deletes every model registered under it. So on a gateway that this sample didn't create,
+the script keeps a provider that still has other models, and keeps the gateway identity's Foundry User role while a
+model provider in the gateway still uses the Foundry account.
 """
 
 import argparse
 
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceNotFoundError
+from azure.mgmt.aigateway import AIGatewayMgmtClient
 
 import gateway_rest
 from common import (
@@ -25,6 +30,15 @@ from common import (
     revoke_role,
     setting,
 )
+
+
+def account_in_use(client: AIGatewayMgmtClient, workspace_id: str, account_id: str) -> bool:
+    """Whether a model provider in the gateway's workspace still lists the Foundry account."""
+    for provider in gateway_rest.list_resources(client, f"{workspace_id}/modelProviders"):
+        foundry = provider.get("properties", {}).get("foundry") or {}
+        if account_id.lower() in (resource_id.lower() for resource_id in foundry.get("resourceIds", [])):
+            return True
+    return False
 
 
 def main() -> None:
@@ -53,7 +67,10 @@ def main() -> None:
     if owns_gateway:
         print(f"- Gateway '{gateway_name}' and everything in it")
     else:
-        print(f"- The runtime key, alias, model, and provider that this sample created in gateway '{gateway_name}'")
+        print(
+            f"- The runtime key, alias, model, and provider that this sample created in gateway '{gateway_name}'. "
+            "A provider that still has other models is kept, and so is the role while a provider uses the account."
+        )
     if not args.yes and input("Continue? [y/N] ").strip().lower() != "y":
         raise SystemExit("Canceled.")
 
@@ -83,15 +100,11 @@ def main() -> None:
             )
 
     account = foundry.accounts.get(resource_group, account_name)
-    revoke_role(
-        authorization,
-        account.id,
-        gateway.identity.principal_id,
-        FOUNDRY_USER_ROLE_ID,
-        f"Foundry User on '{account_name}' from the gateway identity",
-    )
+    gateway_role = (account.id, gateway.identity.principal_id, FOUNDRY_USER_ROLE_ID)
+    gateway_role_label = f"Foundry User on '{account_name}' from the gateway identity"
 
     if owns_gateway:
+        revoke_role(authorization, *gateway_role, gateway_role_label)
         print(f"Deleting gateway '{gateway_name}'. This can take several minutes...")
         # The SDK requires etag and match_condition; Unconditionally skips the etag check.
         gateways.ai_gateway_resources.begin_delete(
@@ -109,15 +122,25 @@ def main() -> None:
         f"{provider_id}/models/{arm_name(deployment_name)}",
         provider_id,
     ):
-        name = resource_id.rsplit("/", 2)[-2:]
+        name = "/".join(resource_id.rsplit("/", 2)[-2:])
         resource = gateway_rest.get(gateways, resource_id)
         if resource is None:
             continue
         if not gateway_rest.is_sample_owned(resource):
-            print(f"Skipped {'/'.join(name)}: this sample didn't create it.")
+            print(f"Skipped {name}: this sample didn't create it.")
+            continue
+        # Deleting a provider also deletes its models, including models that this sample didn't create.
+        if resource_id == provider_id and gateway_rest.list_resources(gateways, f"{provider_id}/models"):
+            print(f"Skipped {name}: it still has other models.")
             continue
         gateway_rest.delete(gateways, resource_id)
-        print(f"Deleted {'/'.join(name)}.")
+        print(f"Deleted {name}.")
+
+    # The gateway calls the account with this role for every model provider that lists the account.
+    if account_in_use(gateways, workspace_id, account.id):
+        print(f"Skipped {gateway_role_label}: a model provider in the gateway still uses the account.")
+    else:
+        revoke_role(authorization, *gateway_role, gateway_role_label)
 
 
 if __name__ == "__main__":

@@ -188,6 +188,10 @@ for this gateway, the role assignments that these scripts granted, and the runti
 model provider that this sample created. It deletes the gateway only if `create-gateway.py` created it. It doesn't
 delete your Foundry account, deployment, or project.
 
+Deleting a model provider also deletes every model registered under it. So on a gateway that this sample didn't create,
+the script keeps the model provider while other models are registered under it. It also keeps the gateway identity's
+**Foundry User** role while a model provider in the gateway still uses your Foundry account.
+
 ## Troubleshooting
 
 - **`AuthorizationFailed` for `Microsoft.Authorization/roleAssignments/write`:** Contributor can't grant roles. Ask an
