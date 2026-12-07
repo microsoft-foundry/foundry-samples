@@ -1,0 +1,29 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "gatewayName": {
+            "value": "your-ai-gateway"
+        },
+        "location": {
+            "value": "eastus2"
+        },
+        "foundryAccountResourceId": {
+            "value": "/subscriptions/YOUR-SUBSCRIPTION-ID/resourceGroups/YOUR-FOUNDRY-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME"
+        },
+        "deploymentName": {
+            "value": "gpt-4.1-mini"
+        },
+        "tokensPerMinute": {
+            "value": 10000
+        },
+        "projectResourceIds": {
+            "value": [
+                "/subscriptions/YOUR-SUBSCRIPTION-ID/resourceGroups/YOUR-FOUNDRY-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME/projects/YOUR-PROJECT-NAME"
+            ]
+        },
+        "apiKeyName": {
+            "value": ""
+        }
+    }
+}

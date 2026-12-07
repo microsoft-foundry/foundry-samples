@@ -54,6 +54,10 @@ ureRM)
 - The service stores `isSharedToAll` as `true` on a connection on the Foundry account and as `false` on a project
   connection, whatever value is sent
 
+## Azure AI Gateway
+
+To publish an existing Foundry model deployment through Azure AI Gateway and give projects keyless access, see [`ai-gateway-tier/existing-deployment`](./ai-gateway-tier/existing-deployment/).
+
 ## Documentation
 
 - [Microsoft Foundry connections](https://learn.microsoft.com/en-us/azure/ai-foundry/concepts/connections)

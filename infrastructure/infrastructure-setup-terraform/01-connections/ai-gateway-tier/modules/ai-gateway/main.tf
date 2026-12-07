@@ -8,12 +8,12 @@
 #
 # Uses the aigateways resource type, which replaced the deprecated
 # Microsoft.ApiManagement/service + AIGateway SKU (no new creates since
-# 2026-10-14; retired 2027-01-15). Shapes and API version mirror the official
-# labs: https://github.com/Azure/aigateway/tree/main/labs
+# 2026-10-14; retired 2027-01-15). Uses the GA 2026-11-01 API version and its
+# resource shapes for the gateway and all child resources.
 # ============================================================================
 
 locals {
-  api_version             = "2025-09-01-preview"
+  api_version             = "2026-11-01"
   foundry_user_role_id    = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
   foundry_subscription_id = split("/", var.foundry_account_id)[2]
   foundry_endpoint        = endswith(var.foundry_account_endpoint, "/") ? var.foundry_account_endpoint : "${var.foundry_account_endpoint}/"
@@ -86,17 +86,18 @@ resource "azapi_resource" "model_provider" {
 
   body = {
     properties = {
-      kind        = "Foundry"
-      displayName = "Foundry"
-      description = "Foundry account imported over the gateway's managed identity."
+      modelProviderType = "Foundry"
+      displayName       = "Foundry"
+      description       = "Foundry account imported over the gateway's managed identity."
       foundry = {
-        endpoint    = local.foundry_endpoint
+        endpoint = {
+          url = local.foundry_endpoint
+        }
         resourceIds = [var.foundry_account_id]
-        authentication = {
-          kind = "ManagedIdentity"
-          managedIdentity = {
-            resource = "https://cognitiveservices.azure.com/"
-          }
+      }
+      authentication = {
+        managedIdentity = {
+          resource = "https://cognitiveservices.azure.com/"
         }
       }
     }
@@ -114,7 +115,6 @@ resource "azapi_resource" "model" {
   body = {
     properties = {
       displayName = var.model_deployment_name
-      apiFormat   = "OpenAIChatCompletions"
       supportedEndpoints = [
         "/openai/v1/chat/completions",
         "/openai/v1/responses"

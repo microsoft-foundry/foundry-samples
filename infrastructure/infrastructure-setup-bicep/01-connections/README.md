@@ -49,3 +49,10 @@ After creating any of these connections, an agent references the model as
 The connection-agnostic script
 [`public-byom-apim/samples/create-agent.py`](./public-byom-apim/samples/create-agent.py)
 works for every variant — pass `--model <connectionName>/<modelName>`.
+
+## Azure AI Gateway
+
+To publish an existing Foundry model deployment through Azure AI Gateway and give projects
+keyless access with a token limit, see
+[`ai-gateway-tier/existing-deployment`](./ai-gateway-tier/existing-deployment/). To create a new Foundry
+account and model with the gateway, see [`ai-gateway-tier`](./ai-gateway-tier/).
