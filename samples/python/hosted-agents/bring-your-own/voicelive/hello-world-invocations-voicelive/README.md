@@ -14,7 +14,7 @@ A minimal "hello world" hosted agent using the **Bring Your Own** approach with 
 
 This is the simplest possible BYO integration — the protocol SDK handles the HTTP endpoints, session resolution, client header forwarding, and OpenTelemetry tracing. You supply the model call using the [Foundry SDK (`azure-ai-projects`)](https://pypi.org/project/azure-ai-projects/). 
 
-Once the agent is deployed, you can interact with the agent using voice through the included [`voicelive_client.py`](voicelive_client.py) client.
+Once the agent is deployed, you can interact with the agent using voice through the shared [`voicelive_client.py`](../client/voicelive_client.py) client.
 
 ## How It Works
 

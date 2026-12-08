@@ -55,7 +55,7 @@ shuttle audio bytes and control events.
 | [azure.yaml](azure.yaml) | `azd ai agent init` manifest. |
 | [Dockerfile](src/hello-world-dotnet-invocations-ws/Dockerfile) | `mcr.microsoft.com/dotnet/sdk:10.0-alpine` build → `aspnet:10.0-alpine` runtime. |
 | [.env.example](src/hello-world-dotnet-invocations-ws/.env.example) | Required Voice Live env vars. |
-| [chat_client/index.html](chat_client/index.html) | Standalone browser client (mic + transcript) for local dev. |
+| [chat_client/index.html](src/hello-world-dotnet-invocations-ws/chat_client/index.html) | Standalone browser client (mic + transcript) for local dev. |
 | [chat_client/Proxy](chat_client/Proxy/Program.cs) | ASP.NET Core proxy that serves `index.html` and injects an `Authorization: Bearer` header onto the upstream WebSocket — used to talk to a deployed Foundry agent from the browser. |
 | [E2ELocal](E2ELocal/Program.cs) | Headless console test that sends a text turn and asserts audio + events come back. |
 
@@ -90,7 +90,7 @@ See [`.env.example`](src/hello-world-dotnet-invocations-ws/.env.example) for the
 ## Running locally
 
 ```bash
-cd samples/csharp/hosted-agents/bring-your-own/invocations_ws/HelloWorld
+cd samples/csharp/hosted-agents/bring-your-own/invocations_ws/HelloWorld/src/hello-world-dotnet-invocations-ws
 
 export AZURE_VOICELIVE_ENDPOINT="https://<account>.cognitiveservices.azure.com/"
 export AZURE_VOICELIVE_MODEL="gpt-realtime-1.5"

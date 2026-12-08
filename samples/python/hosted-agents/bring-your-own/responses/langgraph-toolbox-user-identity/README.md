@@ -279,7 +279,7 @@ azd ai agent init \
 
 # 2. Set required environment variables
 azd env set enableHostedAgentVNext "true" -e my-env
-azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-4o" -e my-env  # must match the deployment name in azure.yaml
+azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-5.4-mini" -e my-env  # must match the deployment name in azure.yaml
 
 # 3. Provision infrastructure and deploy the container
 azd up -e my-env
@@ -346,7 +346,7 @@ my-project/
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `FOUNDRY_PROJECT_ENDPOINT` | **Yes** | Project endpoint URL — platform-injected at runtime |
-| `MODEL_DEPLOYMENT_NAME` | **Yes** | Model deployment name (e.g. `gpt-4.1`) |
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | **Yes** | Model deployment name (e.g. `gpt-5.4-mini`) |
 | `TOOLBOX_ENDPOINT` | **Yes** | Full toolbox MCP endpoint URL including toolbox name and api-version |
 
 `TOOLBOX_ENDPOINT` is the full pre-constructed MCP URL. Two forms are supported:
