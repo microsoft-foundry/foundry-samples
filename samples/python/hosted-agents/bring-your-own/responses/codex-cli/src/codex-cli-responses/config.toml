@@ -16,3 +16,11 @@ command = "python3"
 args = ["/app/user_agent/get_token.py"]
 timeout_ms = 30000
 refresh_interval_ms = 300000
+
+# Applies only when CODEX_SANDBOX=workspace-write. By default Codex also makes /tmp and $TMPDIR
+# writable, and the sample's Codex home (this file, including the token command above) is a
+# temporary folder that every request reuses. Excluding both keeps it read-only to the commands
+# Codex runs; each request's working directory stays writable.
+[sandbox_workspace_write]
+exclude_slash_tmp = true
+exclude_tmpdir_env_var = true

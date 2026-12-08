@@ -157,7 +157,7 @@ curl -sS -X POST http://localhost:8088/responses \
 
 ## Customizing
 
-- **Sandbox**: the default `read-only` sandbox lets Codex read files but not change them or run commands that write. Set `CODEX_SANDBOX=workspace-write` to let Codex edit files in its temporary working directory. Review [Codex sandboxing](https://github.com/openai/codex/blob/main/docs/sandbox.md) before widening it.
+- **Sandbox**: the default `read-only` sandbox lets Codex read files but not change them or run commands that write. Set `CODEX_SANDBOX=workspace-write` to let Codex edit files in its temporary working directory. In that mode, the `[sandbox_workspace_write]` settings in `config.toml` keep `/tmp` and `$TMPDIR` read-only, so commands Codex runs can't change the sample's Codex configuration; commands that need scratch space should write inside the working directory. Review [Codex sandboxing](https://github.com/openai/codex/blob/main/docs/sandbox.md) before widening it.
 - **Model**: any Responses API model deployment on the same resource works; change `AZURE_AI_MODEL_DEPLOYMENT_NAME`.
 - **Codex version**: change `CODEX_VERSION` and `CODEX_SHA256` in the Dockerfile.
 
