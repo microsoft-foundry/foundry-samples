@@ -391,7 +391,7 @@ deviates from the row below points at a misconfiguration, not auth.
 | AI Services (openai) | `<acct>.openai.azure.com` | (same as above) | `200 Service Operational` |
 | AI Services (services.ai) | `<acct>.services.ai.azure.com` | `<acct>.services.ai.azure.com` (account-specific cert) | `200 OK` (`server: Kestrel`) |
 
-Any cert issuer other than a `Microsoft TLS …` / `Microsoft Azure RSA TLS Issuing CA …` / per-account cert (for example, an enterprise TLS inspection CA) suggests the TLS handshake was intercepted by a network device instead of terminating at the expected Private Endpoint.
+Any cert issuer other than a `Microsoft TLS …` / `Microsoft Azure RSA TLS Issuing CA …` / per-account cert (for example, an enterprise TLS inspection CA) suggests the TLS handshake was intercepted by a network device instead of terminating at the expected Private Endpoint. One exception: outbound HTTPS from a hosted agent can pass through the platform's own egress proxy, which re-signs TLS with its own certificate authority (see [Certificate handling](https://learn.microsoft.com/azure/foundry/agents/how-to/add-hosted-agent-guardrails#certificate-handling)). When `cert_issuer` in `conn.tls` is the egress proxy CA, a successful TCP connection and TLS handshake show only that the sandbox reached the proxy, not that traffic reached the Private Endpoint. Check `conn.http` to confirm the request got a response.
 
 ## Realistic multi-service response
 
