@@ -190,7 +190,7 @@ This sample has two caller scripts.
 
 ### 1. Minimal A-A-B previous_response_id isolation test
 
-Use [scripts/invoke_previous_response_isolation.py](scripts/invoke_previous_response_isolation.py) when you only want to verify the core platform behavior. The script generates a fresh `agent_session_id` when `--session-id` is not provided and uses `alice` and `bob` as the acted-for users. In the Responses protocol, the first `create response` call with that session ID creates/opens the session.
+Use [scripts/invoke_previous_response_isolation.py](src/hello-world-session-multiplexing-python-responses/scripts/invoke_previous_response_isolation.py) when you only want to verify the core platform behavior. The script generates a fresh `agent_session_id` when `--session-id` is not provided and uses `alice` and `bob` as the acted-for users. In the Responses protocol, the first `create response` call with that session ID creates/opens the session.
 
 ```bash
 cd src/hello-world-session-multiplexing-python-responses
@@ -211,7 +211,7 @@ If you want to force a specific session, pass `--session-id <session-id>`.
 
 ### 2. Lazy sticky session-pool demo
 
-Use [scripts/invoke_session_pool.py](scripts/invoke_session_pool.py) to demonstrate caller-owned load balancing with `alice` and `bob` as the acted-for users. The default `sticky-fill` strategy is lazy: if a user has no sticky mapping yet, it reuses the first session with available capacity; if none exists, it generates the next `agent_session_id`. The script also includes `round-robin` for demonstrating alternate assignment. It calls the A-A-B helper only when `alice` and `bob` are assigned to the same session.
+Use [scripts/invoke_session_pool.py](src/hello-world-session-multiplexing-python-responses/scripts/invoke_session_pool.py) to demonstrate caller-owned load balancing with `alice` and `bob` as the acted-for users. The default `sticky-fill` strategy is lazy: if a user has no sticky mapping yet, it reuses the first session with available capacity; if none exists, it generates the next `agent_session_id`. The script also includes `round-robin` for demonstrating alternate assignment. It calls the A-A-B helper only when `alice` and `bob` are assigned to the same session.
 
 ```bash
 cd src/hello-world-session-multiplexing-python-responses

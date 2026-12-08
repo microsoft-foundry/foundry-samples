@@ -131,6 +131,7 @@ Try sending `{"message": "save a note - book reservation for dinner"}`, then `{"
 1. Sign in to Azure with the Azure CLI (`az login`) and build:
 
    ```bash
+   cd src/notetaking-agent-dotnet-invocations
    dotnet build
    ```
 

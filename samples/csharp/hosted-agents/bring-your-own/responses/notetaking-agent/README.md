@@ -131,6 +131,7 @@ get all my notes
 1. Sign in to Azure with the Azure CLI (`az login`) and build:
 
    ```bash
+   cd src/notetaking-agent-dotnet-responses
    dotnet build
    ```
 

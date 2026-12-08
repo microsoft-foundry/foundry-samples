@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent that lo
 
 ### Authoring skills
 
-Each skill is a Markdown file with a YAML front matter block. This sample ships two source skills under [`skills/`](skills/):
+Each skill is a Markdown file with a YAML front matter block. This sample ships two source skills under [`skills/`](src/agent-skills/skills/):
 
 | Skill | Purpose |
 |---|---|
@@ -21,13 +21,13 @@ Each `SKILL.md` includes a unique `*-CANARY-*` token that the model is asked to 
 
 The sample includes a convenience provisioning step that checks whether each skill exists in Foundry and uploads it if not, gated behind the `PROVISION_SAMPLE_SKILLS=true` env var. **In production, skill provisioning is an external concern** — it is NOT the hosted agent's responsibility. A real deployment pipeline would provision skills separately (for example via a CI/CD step, a CLI script, or a management portal).
 
-The provisioning uses `ProjectAgentSkills.CreateSkillFromPackageAsync(directoryPath)` from the `Azure.AI.Projects.Agents` SDK. The method packages the `SKILL.md` directory as a ZIP and uploads it to Foundry.
+The provisioning uses `ProjectAgentSkills.CreateSkillVersionFromFilesAsync(name, directoryPath)` from the `Azure.AI.Projects.Agents` SDK. The method packages the `SKILL.md` directory as a ZIP and uploads it to Foundry.
 
 > **Preview opt-in.** The Foundry Skills API is currently a preview surface and requires the `Foundry-Features: Skills=V1Preview` opt-in header on every request (uploads, lookups, and downloads). The `Azure.AI.Projects` SDK does not yet inject this on the Skills sub-client, so the sample registers a small `FoundryFeaturesPolicy` pipeline policy on the `AgentAdministrationClient`. Once the SDK starts emitting the header by default, the policy can be removed.
 
 ### Downloading skills at agent startup
 
-[`Program.cs`](src/agent-skills/Program.cs) reads the comma-separated `SKILL_NAMES` env var and, for each skill name, downloads the ZIP archive from Foundry via `ProjectAgentSkills.DownloadSkillAsync(name)`, then unpacks it into a **separate runtime directory** at `downloaded_skills/<name>/` (kept distinct from the static `skills/` source folder). Locally this directory is under the application folder; in Foundry containers it is under the writable per-session home directory.
+[`Program.cs`](src/agent-skills/Program.cs) reads the comma-separated `SKILL_NAMES` env var and, for each skill name, downloads the skill content from Foundry via `ProjectAgentSkills.GetSkillContentAsync(name, skillDir)` into a **separate runtime directory** at `downloaded_skills/<name>/` (kept distinct from the static `skills/` source folder). Locally this directory is under the application folder; in Foundry containers it is under the writable per-session home directory.
 
 An `AgentSkillsProvider` is then built over `downloaded_skills/` and attached to the agent as an `AIContextProvider`. The provider follows the [Agent Skills](https://agentskills.io/) progressive-disclosure pattern:
 
@@ -190,6 +190,7 @@ Set `SKILL_NAMES` (and `PROVISION_SAMPLE_SKILLS=true` on a first run) in `.env`,
 1. Restore dependencies:
 
    ```bash
+   cd src/agent-skills
    dotnet restore
    ```
 

@@ -1,6 +1,6 @@
 # Egress Control Test Agent (.NET, Responses Protocol)
 
-An [Agent Framework](https://github.com/microsoft/agent-framework) C# agent for testing **managed egress proxy policies** on Microsoft Foundry hosted agents. It is the .NET counterpart to the [Python egress-control sample](../../../../../python/hosted-agents/agent-framework/responses/18-egress-control/README.md).
+An [Agent Framework](https://github.com/microsoft/agent-framework) C# agent for testing **managed egress proxy policies** on Microsoft Foundry hosted agents. It is the .NET counterpart to the [Python egress-control sample](../../../../python/hosted-agents/agent-framework/responses/18-egress-control/README.md).
 
 ## Administrator policy authoring (control plane)
 

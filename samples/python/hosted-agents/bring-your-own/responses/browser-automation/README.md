@@ -45,7 +45,7 @@ The provisioning hook can create a Playwright workspace when the current identit
 
 ```dotenv
 FOUNDRY_PROJECT_ENDPOINT=https://<account>.services.ai.azure.com/api/projects/<project>
-AZURE_AI_MODEL_DEPLOYMENT_NAME=gpt-4.1
+AZURE_AI_MODEL_DEPLOYMENT_NAME=gpt-6-sol
 TOOLBOX_NAME=browser-automation-tools
 ```
 

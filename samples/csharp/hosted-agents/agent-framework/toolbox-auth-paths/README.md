@@ -84,7 +84,7 @@ Once the toolbox exists, set `TOOLBOX_NAME=auth-paths-tools` (already the manife
 
 ## Continuous integration
 
-The `hosted-agents-cloud-e2e` workflow treats this as a **toolbox sample** (its directory name contains `toolbox`) and runs with `SKIP_PROVISION=true`, so it does **not** run `azd provision` and never receives a PAT. Instead it consumes a toolbox that already exists in a shared Foundry project, the same way [`langgraph-toolbox`](../../../python/hosted-agents/bring-your-own/responses/langgraph-toolbox/) does. To enable it there, register an `auth-paths-tools` toolbox in that project (see [Create the toolbox yourself](#create-the-toolbox-yourself), above) and add one `label=url|query` line to the `TOOLBOX_ENDPOINT` repository variable:
+The `hosted-agents-cloud-e2e` workflow treats this as a **toolbox sample** (its directory name contains `toolbox`) and runs with `SKIP_PROVISION=true`, so it does **not** run `azd provision` and never receives a PAT. Instead it consumes a toolbox that already exists in a shared Foundry project, the same way [`langgraph-toolbox`](../../../../python/hosted-agents/bring-your-own/responses/langgraph-toolbox/) does. To enable it there, register an `auth-paths-tools` toolbox in that project (see [Create the toolbox yourself](#create-the-toolbox-yourself), above) and add one `label=url|query` line to the `TOOLBOX_ENDPOINT` repository variable:
 
 ```
 auth-paths=https://<account>.services.ai.azure.com/api/projects/<project>/toolboxes/auth-paths-tools/mcp?api-version=v1|<query that exercises the github tool>
@@ -180,6 +180,7 @@ The `auth-paths-tools` toolbox must already exist (see [Provisioning the toolbox
 1. Restore dependencies:
 
    ```bash
+   cd src/toolbox-auth-paths-dotnet-agent-framework
    dotnet restore
    ```
 
