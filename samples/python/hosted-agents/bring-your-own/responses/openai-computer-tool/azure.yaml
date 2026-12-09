@@ -15,7 +15,7 @@ services:
         model:
           format: OpenAI
           name: gpt-5.4
-          version: '2026-06-01'
+          version: '2026-03-05'
         sku:
           name: GlobalStandard
           capacity: 10
