@@ -50,10 +50,20 @@ tool action is middleware feedback, not a rejected host-level interrupt.
 ### Tracing and privacy
 
 The host captures messages, tool arguments, and results in traces by default.
-Use only synthetic email data when trying this sample. For sensitive workloads,
-set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` to keep spans
-without capturing message and tool content. This setting does not redact stored
-conversations or checkpoints.
+When running locally without Application Insights or OTLP configured, the host
+exports spans to the terminal by default. Terminal output can therefore include
+email text. Use only synthetic email data and check terminal output for sensitive
+content before sharing it.
+
+To keep spans without capturing message and tool content:
+
+- **Local:** Set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` in
+  `src/langgraph-middleware/.env` and restart the host.
+- **Deployed:** Add `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'`
+  under `services.langgraph-middleware.env` in `azure.yaml` and redeploy. The
+  local `.env` setting does not configure the hosted agent.
+
+This setting does not redact stored conversations or checkpoints.
 
 The stock host owns LangChain instrumentation, exporters, and Foundry span
 enrichment. Do **not** also call `enable_auto_tracing()` or install a second
