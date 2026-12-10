@@ -12,6 +12,7 @@ samples/csharp/hosted-agents/bring-your-own/activity/github-copilot
 samples/csharp/hosted-agents/bring-your-own/invocations_ws/HelloWorld
 samples/python/hosted-agents/bring-your-own/activity/echo
 samples/python/hosted-agents/bring-your-own/activity/github-copilot
+samples/python/hosted-agents/bring-your-own/activity/toolbox-oauth-consent
 samples/python/hosted-agents/bring-your-own/invocations_ws/duplex-live-agent
 samples/python/hosted-agents/bring-your-own/invocations_ws/hello-world
 samples/python/hosted-agents/bring-your-own/invocations_ws/livekit-server
