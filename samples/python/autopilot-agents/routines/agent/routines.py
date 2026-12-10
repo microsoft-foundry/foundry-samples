@@ -24,6 +24,7 @@ from .activity_routing import MESSAGE_DELIVERY_EVENT_NAME
 
 ROUTINE_OPERATION_TIMEOUT_SECONDS = 30
 EXPECTED_RECIPIENT_ROLE = "agenticUser"
+CONVERSATION_TYPES = frozenset({"personal", "groupChat", "channel"})
 MESSAGE_SCHEDULE_NAME_PREFIX = "message-schedule-v2"
 MESSAGE_SCHEDULE_OWNER_PREFIX = "routines-autopilot:message:v2"
 DELIVERY_TRIGGER_NAME = "delivery"
@@ -48,7 +49,7 @@ _ACTION_READ_ONLY_METADATA_KEYS = _COMMON_READ_ONLY_METADATA_KEYS
 
 
 class ContextValidationError(ValueError):
-    """The authenticated activity lacks required personal-chat routing."""
+    """The authenticated activity lacks required chat routing."""
 
 
 class StartOutcome(str, Enum):
@@ -117,7 +118,7 @@ def build_routine_scope(
     blueprint_id: str,
     expected_tenant_id: str,
 ) -> RoutineScope:
-    """Validate authenticated personal-chat scope and capture action routing."""
+    """Validate authenticated chat scope for the sender and capture action routing."""
     activity = context.activity
     sender = activity.from_property
     recipient = activity.recipient
@@ -148,9 +149,9 @@ def build_routine_scope(
         )
     if channel_id != "msteams":
         raise ContextValidationError("Routine commands are supported only in Teams.")
-    if required["conversation.type"] != "personal":
+    if required["conversation.type"] not in CONVERSATION_TYPES:
         raise ContextValidationError(
-            "Routine commands are supported only in a personal Teams chat."
+            "Routine commands are supported only in Teams chats and channels."
         )
     if required["recipient.role"] != EXPECTED_RECIPIENT_ROLE:
         raise ContextValidationError(

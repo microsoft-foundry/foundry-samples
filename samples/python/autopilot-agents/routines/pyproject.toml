@@ -1,7 +1,7 @@
 [project]
 name = "agent"
 version = "0.1.0"
-description = "Microsoft 365 Autopilot sample for model-directed timers and recurring reminders in a personal Teams chat."
+description = "Microsoft 365 Autopilot sample for model-directed timers and recurring reminders in Teams chats and channels."
 authors = [{ name = "Microsoft", email = "support@microsoft.com" }]
 requires-python = ">=3.11"
 dependencies = [

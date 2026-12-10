@@ -1,6 +1,7 @@
 # Routines Autopilot
 
-Create a timer or recurring reminder from a personal Microsoft Teams message.
+Create a timer or recurring reminder from a Microsoft Teams personal chat, group
+chat or channel message.
 The model interprets the request; the application calls the Routines SDK and
 reports what the service actually confirmed.
 
@@ -8,10 +9,14 @@ reports what the service actually confirmed.
 send "Hello World" in 10 minutes
 send "Review triage" every weekday at 9 AM America/New_York
 stop routine
-status
+what's scheduled?
 ```
 
-There is **one active routine per authenticated personal chat**. Stop it before
+There is **one active routine per person per conversation**, and a pending
+one-shot counts as active. A personal chat holds one per person, a group chat
+holds one per member, and a channel holds one per member per thread: each thread
+has its own conversation ID, so a new top-level post starts a separate routine.
+In group chats and channels, @mention the bot. Stop it before
 requesting a different one; the sample never silently replaces it. Repeating an
 identical request leaves an enabled routine unchanged or re-enables it if disabled.
 
@@ -22,15 +27,18 @@ identical request leaves an enabled routine unchanged or re-enables it if disabl
 | Unquoted text | `send me Take a break in 10 minutes` |
 | Cron | `send "Hydrate" using cron */10 * * * * in UTC` |
 | Stop | `stop routine`, `cancel my routine`, or `delete my routine` |
-| Stored schedule | `status` (trimmed, case-insensitive; no model call) |
+| Stored schedule | `what's scheduled?` or `do I have a reminder?` |
 
 Quotes and reminder text are optional. The model copies supplied text or chooses
 a short message when none was given. Delivery sends the stored text without
 another model call.
 
 Stop/cancel/delete mean **disable**, not hard deletion. A delivery already
-running may finish. `status` reports the stored message and UTC timer instant
-or raw cron and timezone. Recurring confirmations instead use a short
+running may finish. A status reply reports the stored message and either the
+timer time or the raw cron and timezone. One-shot confirmations and status show
+the time in the requesting Teams client's time zone, such as
+`at 4:37 PM on Dec 9 (America/New_York)`, or in UTC when Teams sends no zone.
+Recurring confirmations instead use a short
 model-written description followed by the stored timezone.
 
 Timers whose due time has passed are excluded from active status and stop
@@ -60,14 +68,18 @@ If details are missing, resend the complete request rather than just `yes`,
 
 ## Model decision to SDK call
 
-The four strict results live beside their dispatch in [agent/app.py](agent/app.py):
+The five strict results live beside their dispatch in [agent/app.py](agent/app.py):
 
 | Result | Model-owned values | Application operation |
 | --- | --- | --- |
 | `one_shot` | Absolute aware UTC `at`, `message` | Timer trigger, guarded `create_or_update(name, body)` |
 | `schedule` | Five-field `cron`, IANA `time_zone`, `message`, display-only `summary` | Schedule trigger, guarded `create_or_update(name, body)` |
 | `stop` | None | Find the current chat's owned routine, then `disable(name)` |
-| `else` | `answer` | Ordinary reply or clarification; no routine lookup or mutation |
+| `status` | None | Read the current chat's owned routines and report the stored state |
+| `else` | `answer` | Ordinary reply or clarification sent as Teams Markdown; no routine lookup or change |
+
+Application-written confirmations, status replies and scheduled deliveries are sent as
+escaped Teams XML so stored reminder text stays literal.
 
 The model receives the message, authenticated Activity timestamp and available
 timezone. It performs duration and calendar arithmetic and returns one strict
@@ -77,7 +89,7 @@ repair the model's timing, or retry with another model.
 `schedule.summary` describes the actual cron, but is used only for the reply
 after SDK success and exact readback. It does not affect the stored schedule,
 ownership or delivery payload. Python does not verify its meaning against cron;
-use `status` to inspect the stored values.
+ask what's scheduled to inspect the stored values.
 
 The outbound credential and client flow is:
 
@@ -113,15 +125,20 @@ It is not a general calendar assistant or a production scheduling service.
 Verify interpretation and delivery in your intended Teams environment before
 relying on it; a scheduling reply or status lookup is not delivery proof.
 
-Only the current authenticated personal chat can create or stop a routine.
 The model cannot choose credentials, tenant, sender, conversation, service URL
-or resource name. Group and tagged-channel messages receive guidance without
-reading or changing routines.
+or resource name.
+
+In a group chat or channel, the bot acts only when it is @mentioned, and the
+app removes the mention before the model sees the text.
+An unmentioned group-chat message gets brief guidance only; unmentioned channel
+messages are ignored. Each person can create, stop or see only their own routine
+in that conversation. A routine created in a group chat or channel posts its
+reminder into that same conversation, so everyone there sees it.
 
 Native checks require an aware UTC timer, nonblank text, a named timezone and
 five cron fields. Past timers are rejected, not moved forward. Valid structured
 output can still contain wrong arithmetic, weekdays, text or timezone choices;
-inspect the returned UTC instant or stored cron/zone.
+inspect the returned timer time or stored cron/zone.
 
 Recurring schedules have a documented default five-minute minimum; this does
 not impose a minimum lead time on one-shot timers. Cron describes clock marks,
@@ -136,7 +153,8 @@ changed. Foreign, malformed or conflicting state is not overwritten. Uncertain
 write outcomes, including unavailable responses, are read back by exact name.
 SDK retries are disabled for create, re-enable and disable; reads keep their
 default retry policy. A routine may exist or fire after an unconfirmed write;
-use `status` before retrying. A model failure does not execute a stop request.
+ask what's scheduled before retrying. A model failure does not execute a stop
+request.
 
 Sender, recipient and conversation display names are metadata, not identity.
 Renaming or omitting these labels does not replace or rewrite a routine.
@@ -294,7 +312,7 @@ The native host manages logging and OpenTelemetry.
 
 | Setting | Meaning |
 | --- | --- |
-| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Required deployment selected during provisioning; used for four-outcome model responses. |
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Required deployment selected during provisioning; used for five-outcome model responses. |
 | `FOUNDRY_AGENT365_TRACING_ENABLED` | `"true"` enables the host's built-in Agent 365 tracing in Foundry. |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `"false"` keeps model-content capture disabled. |
 
@@ -349,7 +367,7 @@ qualify model interpretation, service behavior or Teams delivery.
 | Clarification asks for missing details | Resend the complete request with timing and a named zone where required. |
 | A different routine is already active | Send `stop routine`, confirm the actual outcome, then request the new routine. |
 | Schedule rejected | Inspect the supplied UTC instant or cron/zone and service constraints. No fallback silently changes timing. |
-| Outcome is uncertain | Use `status` before retrying; no second mutation was automatically submitted. |
+| Outcome is uncertain | Ask what's scheduled before retrying; the request was not automatically sent again. |
 | Acknowledged but not delivered | Compare the stored UTC target/cron/zone and actual delivery timestamp, allowing for service delay. |
 
 Before customer use, verify model interpretation and actual timer/recurring
