@@ -290,7 +290,8 @@ async def handle_model_message(context: TurnContext, project: AIProjectClient) -
         else:
             if isinstance(result, OneShot):
                 at = _timer_target(result, requested_at)
-                if at.replace(microsecond=0) <= _utc_now():
+                # Rounding must not revive a timer whose requested time has already passed.
+                if min(result.at, at).replace(microsecond=0) <= _utc_now():
                     await _send_activity(
                         context,
                         "That timer is no longer in the future. No routine was changed. "
