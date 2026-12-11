@@ -376,7 +376,8 @@ def _schedule_description(spec: RoutineSpec, display_time_zone: str | None = Non
         zone = canonical_time_zone(display_time_zone) or "UTC"
         local = spec.schedule.at.astimezone(ZoneInfo(zone))
         year = "" if local.year == _utc_now().astimezone(local.tzinfo).year else f", {local.year}"
-        return f"at {local.hour % 12 or 12}:{local:%M %p} on {local:%b} {local.day}{year} ({zone})"
+        clock = f"{local:%M:%S %p}" if local.second else f"{local:%M %p}"
+        return f"at {local.hour % 12 or 12}:{clock} on {local:%b} {local.day}{year} ({zone})"
     return f'with cron "{spec.schedule.cron_expression}" in "{canonical_time_zone(spec.schedule.time_zone)}"'
 
 
