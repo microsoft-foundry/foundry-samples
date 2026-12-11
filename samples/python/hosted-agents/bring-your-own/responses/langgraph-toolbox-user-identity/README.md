@@ -27,11 +27,8 @@ toolboxes in the target Foundry project.
 3. Incoming requests are handled by `ResponsesAgentServerHost` on port `8088`.
 4. The agent is initialized **lazily** (once, on the first request) and reused for all
    subsequent turns — the MCP client is kept alive to prevent session garbage-collection.
-5. When the toolbox requires OAuth consent (for example, GitHub MCP or user-identity
-  delegated tools that have not been authorized yet), the MCP server returns error code
-  `-32006`. The agent detects this,
-   logs the consent URL, and surfaces it to the caller via a fallback tool instead of
-   crashing.
+5. The SDK sanitizes tool schemas. If consent is required while loading tools,
+   it returns a fallback tool with authorization instructions.
 
 ## Prerequisites
 
@@ -382,21 +379,19 @@ Check that `TOOLBOX_ENDPOINT` is set and the toolbox exists. The URL must includ
 
 ### OAuth consent required
 
-If a toolbox connection requires OAuth (e.g. GitHub), the agent logs:
-```
-OAuth consent required. Open the following URL in a browser to authorize...
-```
-Open the URL, complete the OAuth flow, then restart the agent. Until consent is granted,
-the agent returns a `oauth_consent_required` tool message to callers.
+If the SDK returns an `oauth_consent_required` fallback tool while loading tools,
+follow its consent URL, then restart the agent to reload its tools. An OAuth
+protocol error during a tool call may fail the request without returning a consent
+URL in the tool output.
 
-### Tool call failures don't crash the agent
+### Tool call errors
 
-`handle_tool_error = True` is set on all loaded tools, so MCP tool errors are returned
-as tool messages rather than raising exceptions that would break conversation state.
+The SDK returns `ToolException` errors as tool messages. MCP protocol and
+transport exceptions can still fail the request.
 
 ### Tool schemas rejected by OpenAI
 
-The agent sanitizes malformed schemas from MCP servers (missing `properties` on
+The SDK sanitizes malformed schemas from MCP servers (missing `properties` on
 `object`-type schemas). If you see `400 Invalid tool schema` errors, check the raw
 tool schema returned by your MCP server.
 
