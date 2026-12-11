@@ -72,7 +72,7 @@ The five strict results live beside their dispatch in [agent/app.py](agent/app.p
 
 | Result | Model-owned values | Application operation |
 | --- | --- | --- |
-| `one_shot` | Absolute aware UTC `at`, `message` | Timer trigger, guarded `create_or_update(name, body)` |
+| `one_shot` | Absolute aware UTC `at`, `exact_seconds`, `message` | Timer trigger, guarded `create_or_update(name, body)` |
 | `schedule` | Five-field `cron`, IANA `time_zone`, `message`, display-only `summary` | Schedule trigger, guarded `create_or_update(name, body)` |
 | `stop` | None | Find the current chat's owned routine, then `disable(name)` |
 | `status` | None | Read the current chat's owned routines and report the stored state |
@@ -83,8 +83,9 @@ escaped Teams XML so stored reminder text stays literal.
 
 The model receives the message, authenticated Activity timestamp and available
 timezone. It performs duration and calendar arithmetic and returns one strict
-result in `{"result": ...}`. Python does not parse the English request again,
-repair the model's timing, or retry with another model.
+result in `{"result": ...}`. Python does not parse the English request again or
+retry with another model, and it changes the model's timing only by the minute
+rounding described below.
 
 `schedule.summary` describes the actual cron, but is used only for the reply
 after SDK success and exact readback. It does not affect the stored schedule,
@@ -108,6 +109,9 @@ trigger and `invoke_agent_activityprotocol_api` action for the authenticated
 chat. Creation, re-enable and disable require exact readback before reporting
 success. Timer storage uses whole-second Unix timestamps: the application drops
 subseconds before naming and creating the routine, then reports that stored instant.
+Unless the model sets `exact_seconds` because the request states seconds, a timer at
+least a minute away is rounded to the nearest minute, so "in 10 minutes" sent at
+10:10:28 PM fires and reports "at 10:20 PM" rather than "10:20:28 PM".
 
 `DefaultAzureCredential` supplies the outbound Foundry credential. Depending on
 configuration, this may be a service principal, workload credential, managed

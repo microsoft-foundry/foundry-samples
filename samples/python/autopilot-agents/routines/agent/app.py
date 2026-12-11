@@ -76,6 +76,9 @@ not a week or annual recurrence. Use explicit or available activity_time_zone
 for local calendar calculations. Never shift past times forward. Clarify
 ambiguous/nonexistent local times or missing required zones. A past lunch time
 needs a complete fresh future-date request, not just "What date?".
+Set exact_seconds true only when the request itself states seconds, such as
+"in 90 seconds" or "at 9:00:45"; minutes, hours, days and plain clock times
+are false.
 
 schedule: output five-field cron (minute hour day-of-month month weekday) and
 IANA time_zone using explicit or available zone; clarify if missing. Respect
@@ -143,6 +146,7 @@ class OneShot(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     kind: Literal["one_shot"]
     at: datetime
+    exact_seconds: bool
     message: NonblankText
 
     @field_validator("at")
@@ -285,7 +289,8 @@ async def handle_model_message(context: TurnContext, project: AIProjectClient) -
             reply = stop_result_message(stopped, shared_chat=shared_chat)
         else:
             if isinstance(result, OneShot):
-                if result.at.replace(microsecond=0) <= _utc_now():
+                at = _timer_target(result, requested_at)
+                if at.replace(microsecond=0) <= _utc_now():
                     await _send_activity(
                         context,
                         "That timer is no longer in the future. No routine was changed. "
@@ -293,7 +298,7 @@ async def handle_model_message(context: TurnContext, project: AIProjectClient) -
                            else "Send a new future request.")
                     )
                     return
-                spec = build_timer_routine_spec(scope, at=result.at, message_text=result.message)
+                spec = build_timer_routine_spec(scope, at=at, message_text=result.message)
             else:
                 spec = build_scheduled_routine_spec(
                     scope,
@@ -369,6 +374,14 @@ def stop_result_message(outcome: StopOutcome, *, shared_chat: bool = False) -> s
             f"disable request. {_status_hint(shared_chat)} to check it before trying again."
         )
     return "I couldn't confirm that the routine was stopped. Nothing else was changed."
+
+
+def _timer_target(result: OneShot, requested_at: datetime) -> datetime:
+    # A minute-level request such as "in 10 minutes" inherits the message's clock seconds;
+    # round it to the minute so replies don't show precision the user never asked for.
+    if result.exact_seconds or result.at - requested_at < timedelta(minutes=1):
+        return result.at
+    return (result.at + timedelta(seconds=30)).replace(second=0, microsecond=0)
 
 
 def _schedule_description(spec: RoutineSpec, display_time_zone: str | None = None) -> str:
