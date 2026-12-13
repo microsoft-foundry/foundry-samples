@@ -262,9 +262,9 @@ The pool script owns session assignment. The A-A-B helper only proves isolation 
 
 ## Troubleshooting
 
-### Local calls return `A user context is required`
+### Local calls return `500` (`internal server error`)
 
-This is expected. Local requests do not include hosted protocol 2.0.0 platform context. Deploy the agent and use `scripts/invoke_previous_response_isolation.py` or `scripts/invoke_session_pool.py` to verify session multiplexing.
+This is expected. The agent log shows `ValueError: A user context is required`. Local requests do not include hosted protocol 2.0.0 platform context. Deploy the agent and use `scripts/invoke_previous_response_isolation.py` or `scripts/invoke_session_pool.py` to verify session multiplexing.
 
 ### Hosted calls return `403` when using `x-ms-user-identity`
 
