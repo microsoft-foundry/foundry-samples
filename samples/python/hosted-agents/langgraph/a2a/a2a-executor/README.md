@@ -29,15 +29,15 @@ Conversation state is managed server-side by the platform via
 
 ### Incoming A2A (the key part)
 
-The agent **code** is a plain Responses agent. A2A is added **declaratively** in
-[azure.yaml](azure.yaml) / [azure.yaml](azure.yaml):
+The agent **code** is a plain Responses agent. A2A is added **declaratively** on the `math-expert` service in
+[azure.yaml](azure.yaml):
 
 ```yaml
-agent_endpoint:
+agentEndpoint:
   protocols:
     - responses
     - a2a
-agent_card:
+agentCard:
   description: A math expert that performs arithmetic operations and explains the steps
   version: 1.0.0
   skills:
@@ -50,7 +50,7 @@ agent_card:
 ```
 
 `azd deploy` applies both at agent **create** time (requires azd `azure.ai.agents`
-extension >= 0.1.30) — no out-of-band PATCH or setup script is needed. After
+extension >= 1.0.0-beta.9, as declared in `azure.yaml`) — no out-of-band PATCH or setup script is needed. After
 deploy, the agent card is served at:
 
 ```

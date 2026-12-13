@@ -6,12 +6,12 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent that lo
 
 ### Authoring skills
 
-Each skill is a Markdown file with a YAML front matter block. This sample ships two source skills under [`skills/`](skills/):
+Each skill is a Markdown file with a YAML front matter block. This sample ships two source skills under [`skills/`](src/agent-framework-agent-foundry-skills-responses/skills/):
 
 | Skill | Purpose |
 |---|---|
-| [`support-style`](skills/support-style/SKILL.md) | Voice, formatting, and signature rules for Contoso Outdoors support replies. |
-| [`escalation-policy`](skills/escalation-policy/SKILL.md) | When and how to escalate a customer ticket. |
+| [`support-style`](src/agent-framework-agent-foundry-skills-responses/skills/support-style/SKILL.md) | Voice, formatting, and signature rules for Contoso Outdoors support replies. |
+| [`escalation-policy`](src/agent-framework-agent-foundry-skills-responses/skills/escalation-policy/SKILL.md) | When and how to escalate a customer ticket. |
 
 Each `SKILL.md` includes a unique `*-CANARY-*` token that the model is asked to echo, so you can prove the skill was loaded from Foundry (not hallucinated) by checking the response.
 
@@ -158,12 +158,13 @@ Because skills are loaded on demand, the canary token in a response also proves 
 
 **Set up the Python virtual environment**
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
+  cd src/agent-framework-agent-foundry-skills-responses
   uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-foundry-skills-responses/.venv`.
 
 **Run and debug the agent**
 

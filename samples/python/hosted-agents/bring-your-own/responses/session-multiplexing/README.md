@@ -87,9 +87,11 @@ See [`.env.example`](src/hello-world-session-multiplexing-python-responses/.env.
 **Local development (without `azd`):**
 
 ```bash
+cd src/hello-world-session-multiplexing-python-responses
 cp .env.example .env  # skip if .env already exists
 # Edit .env with your values
-source .env
+set -a && source .env && set +a
+cd ../..
 ```
 
 > [!NOTE]

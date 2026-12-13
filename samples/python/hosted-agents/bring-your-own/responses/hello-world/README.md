@@ -65,10 +65,12 @@ See [`.env.example`](src/hello-world-python-responses/.env.example) or `.env` fo
 **Local development (without `azd`):**
 
 ```bash
-# Copy and fill in values, then source
+# Copy and fill in values, then export them
+cd src/hello-world-python-responses
 cp .env.example .env  # skip if .env already exists
 # Edit .env with your values
-source .env
+set -a && source .env && set +a
+cd ../..
 ```
 
 > [!NOTE]

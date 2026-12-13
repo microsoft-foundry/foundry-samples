@@ -14,7 +14,7 @@ This sample shows how to use **`sessionConfiguration.idleTimeoutSeconds`** in `a
 
 ## What it does
 
-When users interact with a hosted agent, each conversation runs in a **session** — a stateful container that keeps the agent process alive between messages. By default, a session is terminated after **15 minutes (900 seconds)** of inactivity.
+When users interact with a hosted agent, each conversation runs in a **session** — a stateful container that keeps the agent process alive between messages. By default, a session's compute is suspended after **15 minutes (900 seconds)** of inactivity. The session isn't deleted: the next request resumes it, with a cold start.
 
 `sessionConfiguration.idleTimeoutSeconds` is a **deploy-time property** on the hosted agent. You declare it in `azure.yaml` and `azd` applies it when the agent version is created — no SDK code required.
 

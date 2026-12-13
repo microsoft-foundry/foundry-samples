@@ -158,14 +158,14 @@ Only needed for the **org-wide** path (publishing to your tenant app catalog), n
 
 ### Step 1: Open the correct workspace folder
 
-The launch configuration and tasks are defined inside `src/github-copilot/`, not the repo root. VS Code must have that folder loaded as a workspace root before F5 works.
+The launch configuration and tasks are defined inside `src/github-copilot-activity/`, not the repo root. VS Code must have that folder loaded as a workspace root before F5 works.
 
 If you opened the repo root folder, add the inner folder first:
 
 1. **File → Add Folder to Workspace…**
-2. Select `src/github-copilot/` and click **Add**.
+2. Select `src/github-copilot-activity/` and click **Add**.
 
-The Explorer panel should now show `github-copilot` as a workspace root (with its own `.vscode/` visible). You can then save this as a multi-root workspace file if you like.
+The Explorer panel should now show `github-copilot-activity` as a workspace root (with its own `.vscode/` visible). You can then save this as a multi-root workspace file if you like.
 
 ### Step 2: Prepare the LLM model and .env file
 

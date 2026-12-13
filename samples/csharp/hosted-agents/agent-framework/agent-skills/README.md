@@ -10,8 +10,8 @@ Each skill is a Markdown file with a YAML front matter block. This sample ships 
 
 | Skill | Purpose |
 |---|---|
-| [`support-style`](skills/support-style/SKILL.md) | Voice, formatting, and signature rules for Contoso Outdoors support replies. |
-| [`escalation-policy`](skills/escalation-policy/SKILL.md) | When and how to escalate a customer ticket. |
+| [`support-style`](src/agent-skills/skills/support-style/SKILL.md) | Voice, formatting, and signature rules for Contoso Outdoors support replies. |
+| [`escalation-policy`](src/agent-skills/skills/escalation-policy/SKILL.md) | When and how to escalate a customer ticket. |
 
 Each `SKILL.md` includes a unique `*-CANARY-*` token that the model is asked to echo, so you can prove the skill was loaded from Foundry (not hallucinated) by checking the response.
 

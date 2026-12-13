@@ -82,10 +82,12 @@ See [`.env.example`](src/foreground-background-agents-voicelive/.env.example) fo
 **Local development (without `azd`):**
 
 ```bash
-# Copy and fill in values, then source
+# Copy and fill in values, then export them
+cd src/foreground-background-agents-voicelive
 cp .env.example .env
 # Edit .env with your values
-source .env
+set -a && source .env && set +a
+cd ../..
 ```
 
 > [!NOTE]

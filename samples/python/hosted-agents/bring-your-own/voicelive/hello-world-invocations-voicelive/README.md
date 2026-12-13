@@ -67,9 +67,11 @@ See [`.env.example`](src/hello-world-python-invocations-voicelive/.env.example) 
 **Local development (without `azd`):**
 
 ```bash
+cd src/hello-world-python-invocations-voicelive
 cp .env.example .env  # skip if .env already exists
 # Edit .env and fill in your values, then:
 export $(grep -v '^#' .env | xargs)
+cd ../..
 ```
 
 > [!NOTE]
@@ -223,7 +225,7 @@ This forces the image to be built for the required `amd64` architecture.
 
 ## Using the Agent with Voice Live
 
-Once the agent is deployed to Microsoft Foundry, you can interact with it using **real-time voice** through the [Azure VoiceLive SDK](https://pypi.org/project/azure-ai-voicelive/). The included [`voicelive_client.py`](voicelive_client.py) connects to a VoiceLive endpoint, streams microphone audio to the agent, and plays back the agent's spoken response.
+Once the agent is deployed to Microsoft Foundry, you can interact with it using **real-time voice** through the [Azure VoiceLive SDK](https://pypi.org/project/azure-ai-voicelive/). The shared [`voicelive_client.py`](../client/voicelive_client.py) connects to a VoiceLive endpoint, streams microphone audio to the agent, and plays back the agent's spoken response.
 
 ### Prerequisites
 
@@ -242,6 +244,7 @@ pip install azure-ai-voicelive[aiohttp]==1.3.0b1 azure-identity pyaudio
 ### Running the Voice Live Client
 
 ```bash
+curl -O https://raw.githubusercontent.com/microsoft-foundry/foundry-samples/main/samples/python/hosted-agents/bring-your-own/voicelive/client/voicelive_client.py
 python voicelive_client.py \
   --endpoint "https://<your-foundry-resource>.services.ai.azure.com" \
   --agent-name "<your-agent-name>" \

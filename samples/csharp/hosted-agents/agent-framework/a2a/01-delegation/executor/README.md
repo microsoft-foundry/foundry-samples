@@ -26,4 +26,4 @@ azd ai agent invoke --local "What is 15 multiplied by 23?"
 
 ## Deploying
 
-See the [parent README](../README.md) — `azd provision` + `azd deploy` to deploy the agent, then run [`scripts/setup-a2a`](scripts/) to enable incoming A2A. Copy the A2A endpoint URL it prints; you'll paste it into the caller's `azd ai agent init` prompt.
+See the [parent README](../README.md) — `azd provision` + `azd deploy` to deploy the agent, then run [`scripts/setup-a2a`](src/agent-framework-a2a-executor-responses-dotnet/scripts/) to enable incoming A2A. Copy the A2A endpoint URL it prints; you'll paste it into the caller's `azd ai agent init` prompt.

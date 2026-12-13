@@ -56,8 +56,8 @@ shuttle audio bytes and control events.
 | [Dockerfile](src/hello-world-dotnet-invocations-ws/Dockerfile) | `mcr.microsoft.com/dotnet/sdk:10.0-alpine` build → `aspnet:10.0-alpine` runtime. |
 | [.env.example](src/hello-world-dotnet-invocations-ws/.env.example) | Required Voice Live env vars. |
 | [chat_client/index.html](src/hello-world-dotnet-invocations-ws/chat_client/index.html) | Standalone browser client (mic + transcript) for local dev. |
-| [chat_client/Proxy](chat_client/Proxy/Program.cs) | ASP.NET Core proxy that serves `index.html` and injects an `Authorization: Bearer` header onto the upstream WebSocket — used to talk to a deployed Foundry agent from the browser. |
-| [E2ELocal](E2ELocal/Program.cs) | Headless console test that sends a text turn and asserts audio + events come back. |
+| [chat_client/Proxy](src/hello-world-dotnet-invocations-ws/chat_client/Proxy/Program.cs) | ASP.NET Core proxy that serves `index.html` and injects an `Authorization: Bearer` header onto the upstream WebSocket — used to talk to a deployed Foundry agent from the browser. |
+| [E2ELocal](src/hello-world-dotnet-invocations-ws/E2ELocal/Program.cs) | Headless console test that sends a text turn and asserts audio + events come back. |
 
 ## Prerequisites
 
@@ -104,7 +104,7 @@ dotnet run
 In a second terminal:
 
 ```bash
-cd samples/csharp/hosted-agents/bring-your-own/invocations_ws/HelloWorld
+cd samples/csharp/hosted-agents/bring-your-own/invocations_ws/HelloWorld/src/hello-world-dotnet-invocations-ws
 dotnet run --project E2ELocal
 # [e2e] session_started:    True
 # [e2e] audio_bytes recvd:  230400
@@ -129,7 +129,7 @@ dotnet run --project E2ELocal -- \
 
 ### Browser test (standalone client)
 
-The sample ships a tiny single-file browser client in [`chat_client/`](chat_client/index.html).
+The sample ships a tiny single-file browser client in [`chat_client/`](src/hello-world-dotnet-invocations-ws/chat_client/index.html).
 Because most browsers refuse mic access from `file://` URLs and Foundry
 requires an `Authorization` header on the WebSocket, the page is meant
 to be served by the bundled proxy, which also bridges the upstream WS:
@@ -224,8 +224,8 @@ Where the segments come from:
 Every request must also include `Authorization: Bearer <Entra token>`
 for the `https://ai.azure.com` resource. Browsers can't set headers
 on a `WebSocket`, which is why the bundled
-[`chat_client/Proxy`](chat_client/Proxy) injects the token server-side
-and the [`E2ELocal`](E2ELocal) CLI does the same via
+[`chat_client/Proxy`](src/hello-world-dotnet-invocations-ws/chat_client/Proxy) injects the token server-side
+and the [`E2ELocal`](src/hello-world-dotnet-invocations-ws/E2ELocal) CLI does the same via
 `az account get-access-token`.
 
 Then test the hosted agent end-to-end with the bundled CLI (which sends

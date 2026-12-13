@@ -151,7 +151,7 @@ azd ai agent init \
   --no-prompt
 ```
 
-`azd` downloads the sample into `src/livekit-server-azd/`, adopts its
+`azd` downloads the sample into `src/livekit-server/`, adopts its
 `azure.yaml`, and seeds an env file under `.azure/<env-name>/.env`.
 
 ### 2. (Optional) reuse an existing ACR attached to your project
@@ -183,18 +183,18 @@ azd env set LIVEKIT_API_SECRET       <livekit-secret>
 ### 4. Deploy
 
 ```bash
-azd deploy livekit-server-azd
+azd deploy livekit-server
 ```
 
 Stream logs while testing:
 
 ```bash
-azd ai agent monitor livekit-server-azd --follow
+azd ai agent monitor livekit-server --follow
 ```
 
 > The local `.env` file is excluded from the Docker image via `.dockerignore`
 > and is **only** used for local runs. For redeploys after code changes just
-> re-run `azd deploy livekit-server-azd`; `azd ai agent init` is one-time
+> re-run `azd deploy livekit-server`; `azd ai agent init` is one-time
 > per workspace.
 
 ### Concrete example
@@ -216,7 +216,7 @@ azd env set CONTAINER_REGISTRY_RESOURCE_GROUP <acr-resource-group>
 
 # ...azd env set the AZURE_/LIVEKIT_ variables above...
 
-azd deploy livekit-server-azd
+azd deploy livekit-server
 ```
 
 ## Resources
