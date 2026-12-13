@@ -3,9 +3,10 @@
 azure-ai-agentserver-activity==1.0.0b1
 
 # Microsoft 365 Agents SDK
-microsoft-agents-hosting-core
-microsoft-agents-authentication-msal
-microsoft-agents-activity
+# azure-ai-agentserver-activity 1.0.0b1 is not compatible with 1.8.0 and later.
+microsoft-agents-hosting-core==1.7.0
+microsoft-agents-authentication-msal==1.7.0
+microsoft-agents-activity==1.7.0
 
 # The M365 SDK connector imports aiohttp but does not declare it; pin explicitly.
 aiohttp>=3.9.0
