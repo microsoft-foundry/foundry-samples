@@ -194,10 +194,13 @@ Set optional values with `azd env set <variable> <value>` before deployment.
 - Listing and title search use `ADO_MAX_BOARD_ITEMS`; exact-ID operations can
   work above that count. Large or incomplete reads are reported as incomplete.
 - Long descriptions, acceptance criteria and comments are shown as excerpts.
+  Description and acceptance-criteria comparisons use only the shown excerpts.
 - Changes are never retried automatically. If a result is uncertain, check the
   board or Recycle Bin in Azure DevOps before repeating it.
 - Re-delivered messages are recognized only while the app keeps running; after a
   restart, check the board before repeating a request.
+  Protection is in memory and limited to the last 128 requests per chat and 128
+  chats; an older re-delivery may repeat a change, so check the board first.
 - Concurrent edits can block an update. Check the latest item before trying again.
 
 ## Troubleshooting

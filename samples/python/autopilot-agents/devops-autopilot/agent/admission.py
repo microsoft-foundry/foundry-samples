@@ -153,7 +153,7 @@ class LiteralSourceValidator:
             outside = (re.sub(r"(?<![\w#])" + re.escape(value) + r"(?!\w)", " " * len(value), outside)
                        if re.fullmatch(r"#?[0-9]+", value) else outside.replace(value, " " * len(value)))
         if priority is not None:
-            outside = re.sub(r"(?<![\w#])" + str(priority) + r"(?!\w)", " ", outside)
+            outside = re.sub(r"(?<![\w#])" + str(priority) + r"(?!\w)", " ", outside, count=1)
         matches = list(re.finditer(r"(?<![\w/:])#*([0-9]+)(?!\w)", outside))
         if any((match.span(1), match[1]) not in original for match in matches):
             raise AdmissionError("Supplied field data cannot expose a different item ID token.")

@@ -667,7 +667,7 @@ class AdoClient:
             if columns and (columns[0].state_mappings.get(item.item_type) is None
                             or columns[0].split is True and type(item.board_fields.get(live.fields["doneField"])) is not bool):
                 raise ContractError("The completed-item mapping or split-part projection is incomplete.")
-            if (item.area != self.scope.area or item.iteration != self.scope.iteration
+            if (item.area != self.scope.area or not in_backlog_iteration(self.scope, item.iteration)
                     or len(columns) != 1 or columns[0].id not in done.outgoing_columns
                     or columns[0].state_mappings.get(item.item_type) != item.state):
                 raise missing

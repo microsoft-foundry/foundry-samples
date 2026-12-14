@@ -1001,16 +1001,17 @@ def format_history(target: Item, entries: tuple[HistoryEntry, ...], complete: bo
     baseline = entries[0] if not complete and entries else None
     previous: Mapping[str, str | int | None] = baseline.fields if baseline is not None else {}
     for entry in entries[1:] if baseline is not None else entries:
-        for field in sorted(entry.fields):
+        for field in sorted(previous.keys() | entry.fields.keys()):
             if proposal.field == "state" or proposal.state_filter is not None:
                 if field != "System.State":
                     continue
-            value = entry.fields[field]
+            value = entry.fields.get(field)
             if proposal.state_filter is not None and (not isinstance(value, str) or value.casefold() != proposal.state_filter.casefold()):
                 continue
             if field not in previous or value != previous[field]:
+                current = excerpt(value) if field in entry.fields else "(cleared)"
                 changes.append(f"- {history_time(entry.date)} | "
-                               f"{FIELD_LABELS.get(field, field)}: {excerpt(previous.get(field))} -> {excerpt(value)}")
+                               f"{FIELD_LABELS.get(field, field)}: {excerpt(previous.get(field))} -> {current}")
         previous = entry.fields
     text = f"I found {len(changes)} {'change' if len(changes) == 1 else 'changes'} for {item_summary(target)} and am showing the latest {min(50, len(changes))}:"
     text += "\n" + ("\n".join(changes[-50:]) if changes else "I found no matching changes.")
