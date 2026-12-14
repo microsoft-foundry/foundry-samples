@@ -1,0 +1,78 @@
+<policies>
+  <inbound>
+    <base />
+    <!-- set-backend-service -->
+    <!--
+      Enforce the token limits that the product sets for the deployment in this request.
+      Each product (one per Foundry project) sets these variables in its policy:
+        tokenlimit-<deployment>  tokens per minute
+        tokenquota-<deployment>  <tokens>|<Hourly|Daily|Weekly|Monthly|Yearly>
+      Each product and deployment pair has its own counter.
+    -->
+    <set-variable name="deployment" value="@((string)context.Request.Foundry.Deployment ?? "")" />
+    <set-variable name="tokenLimit" value="@(context.Variables.GetValueOrDefault<string>("tokenlimit-" + (string)context.Variables["deployment"], ""))" />
+    <set-variable name="tokenQuota" value="@(context.Variables.GetValueOrDefault<string>("tokenquota-" + (string)context.Variables["deployment"], ""))" />
+    <choose>
+      <when condition="@((string)context.Variables["tokenLimit"] != "" || (string)context.Variables["tokenQuota"] != "")">
+        <set-variable name="counterKey" value="@("product/" + context.Product?.Id + "/deployment/" + (string)context.Variables["deployment"])" />
+        <set-variable name="quotaTokens" value="@(((string)context.Variables["tokenQuota"]).Split('|')[0])" />
+        <set-variable name="quotaPeriod" value="@{ var parts = ((string)context.Variables["tokenQuota"]).Split('|'); return parts.Length > 1 ? parts[1] : "Yearly"; }" />
+        <choose>
+          <!-- Rate and quota. token-quota-period must be a literal, so each period has its own element. -->
+          <when condition="@((string)context.Variables["tokenLimit"] != "" && (string)context.Variables["tokenQuota"] != "")">
+            <choose>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Hourly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Hourly" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Daily")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Daily" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Weekly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Weekly" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Monthly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Monthly" estimate-prompt-tokens="false" />
+              </when>
+              <otherwise>
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Yearly" estimate-prompt-tokens="false" />
+              </otherwise>
+            </choose>
+          </when>
+          <!-- Rate only. -->
+          <when condition="@((string)context.Variables["tokenLimit"] != "")">
+            <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" tokens-per-minute="@(int.Parse((string)context.Variables["tokenLimit"]))" estimate-prompt-tokens="false" />
+          </when>
+          <!-- Quota only. -->
+          <otherwise>
+            <choose>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Hourly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Hourly" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Daily")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Daily" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Weekly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Weekly" estimate-prompt-tokens="false" />
+              </when>
+              <when condition="@((string)context.Variables["quotaPeriod"] == "Monthly")">
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Monthly" estimate-prompt-tokens="false" />
+              </when>
+              <otherwise>
+                <llm-token-limit counter-key="@((string)context.Variables["counterKey"])" token-quota="@(long.Parse((string)context.Variables["quotaTokens"]))" token-quota-period="Yearly" estimate-prompt-tokens="false" />
+              </otherwise>
+            </choose>
+          </otherwise>
+        </choose>
+      </when>
+    </choose>
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

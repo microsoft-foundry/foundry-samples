@@ -1,20 +1,22 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-"""LangGraph toolbox agent with Foundry Toolbox tools (Responses protocol).
+"""LangGraph toolbox agent with Foundry Toolbox tools and skills (Responses protocol).
 
 Exports a LangGraph agent built with `langchain.agents.create_agent` for the
 configuration-driven `langchain_azure_ai.agents.hosting.run` entrypoint.
-Tools are loaded at startup from a Foundry Toolbox via
-`langchain_azure_ai.tools.AzureAIProjectToolbox`.
+Tools and the skill catalog (`skill://index.json`) are loaded at startup from
+a Foundry Toolbox via `langchain_azure_ai.tools.AzureAIProjectToolbox`.
+Only skill metadata enters the system prompt; the agent reads `SKILL.md` and
+supporting text on demand through `read_skill_resource`.
 
-The toolbox exposes `web_search` plus a connection-backed GitHub Copilot
-MCP tool. When the toolbox returns an OAuth consent error (MCP code
-``-32006``), this sample surfaces the consent URL to the caller through a
-`handle_tool_error` callback instead of crashing the turn.
+When the toolbox returns an OAuth consent error (MCP code ``-32006``), this
+sample surfaces the consent URL to the caller through a `handle_tool_error`
+callback instead of crashing the turn.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -25,10 +27,9 @@ from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain_core.tools import BaseTool
-from langchain_openai import ChatOpenAI
-
 from langchain_azure_ai.tools import AzureAIProjectToolbox
+from langchain_core.tools import BaseTool, ToolException, tool
+from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
@@ -62,6 +63,8 @@ def _build_chat_model() -> ChatOpenAI:
         api_key=token_provider,
         use_responses_api=True,
         output_version="responses/v1",
+        # LangGraph manages message history instead of the model service.
+        store=False,
     )
 
 
@@ -147,8 +150,66 @@ def _sanitize_tool_schema(tool: BaseTool) -> None:
         schema["properties"] = props
 
 
-# ── Toolbox tools ────────────────────────────────────────────────────
-async def _load_toolbox_tools() -> list[BaseTool]:
+# ── Toolbox tools and skills ─────────────────────────────────────────
+def _has_skills(catalog: str) -> bool:
+    if not catalog.strip():
+        return False
+    try:
+        parsed = json.loads(catalog)
+    except json.JSONDecodeError:
+        return True
+    if isinstance(parsed, dict) and isinstance(parsed.get("skills"), list):
+        return bool(parsed["skills"])
+    return True
+
+
+async def _load_skill_catalog(toolbox: AzureAIProjectToolbox) -> str:
+    try:
+        resources = await toolbox.aget_resources(uris="skill://index.json")
+        catalog = "\n\n".join(resource.as_string() for resource in resources)
+    except Exception:
+        logger.info(
+            "No skill catalog available on Foundry Toolbox '%s'; continuing with tools only.",
+            toolbox.toolbox_name,
+        )
+        return ""
+    if not _has_skills(catalog):
+        logger.info(
+            "Foundry Toolbox '%s' has no attached skills; continuing with tools only.",
+            toolbox.toolbox_name,
+        )
+        return ""
+    logger.info("Loaded skill catalog from Foundry Toolbox '%s'.", toolbox.toolbox_name)
+    return catalog
+
+
+def _build_skill_reader(toolbox: AzureAIProjectToolbox) -> BaseTool:
+    @tool
+    async def read_skill_resource(uri: str) -> str:
+        """Read a skill's SKILL.md or supporting text from this Toolbox.
+
+        Use a skill:// URI from the catalog or a loaded skill. Read SKILL.md
+        before following a skill, then read references only when needed.
+        """
+        if not uri.startswith("skill://"):
+            raise ToolException("Use a skill:// URI from this Toolbox.")
+        try:
+            resources = await toolbox.aget_resources(uris=uri)
+            content = "\n\n".join(resource.as_string() for resource in resources)
+        except Exception as exc:
+            raise ToolException(
+                "Could not read the skill resource. Check the skill:// URI "
+                "or retry if the Toolbox is temporarily unavailable."
+            ) from exc
+        if not content.strip():
+            raise ToolException(f"No skill content returned for {uri}.")
+        return content
+
+    read_skill_resource.handle_tool_error = True
+    return read_skill_resource
+
+
+async def _load_toolbox() -> tuple[list[BaseTool], str]:
     toolbox = AzureAIProjectToolbox(toolbox_name=os.environ["TOOLBOX_NAME"])
     tools = await toolbox.get_tools()
     logger.info(
@@ -160,11 +221,24 @@ async def _load_toolbox_tools() -> list[BaseTool]:
         _sanitize_tool_schema(t)
         t.handle_tool_error = _consent_aware_error_handler
         logger.info("Loaded toolbox tool: %s", t.name)
-    return tools
+    catalog = await _load_skill_catalog(toolbox)
+    if catalog:
+        tools = [*tools, _build_skill_reader(toolbox)]
+    return tools, catalog
 
 
 # ── Graph factory ────────────────────────────────────────────────────
 async def create_graph():
-    """Load Toolbox tools and create the graph used by the hosting entrypoint."""
-    tools = await _load_toolbox_tools()
-    return create_agent(_build_chat_model(), tools=tools, system_prompt=SYSTEM_PROMPT)
+    """Load Toolbox tools and skills and create the hosted graph."""
+    tools, catalog = await _load_toolbox()
+    system_prompt = SYSTEM_PROMPT
+    if catalog:
+        system_prompt = (
+            f"{SYSTEM_PROMPT}\n"
+            "Available skills are listed in the Toolbox catalog below. "
+            "When a skill matches the user's request, call read_skill_resource "
+            "with its SKILL.md URI before following its procedure. Read "
+            "supporting resources only when needed.\n\n"
+            + catalog
+        )
+    return create_agent(_build_chat_model(), tools=tools, system_prompt=system_prompt)
