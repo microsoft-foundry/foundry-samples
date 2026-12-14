@@ -77,28 +77,40 @@ def consent_urls(error: BaseException, allowed_origins: frozenset[str]) -> list[
         if not isinstance(current, McpError) or current.error.code != -32006:
             continue
 
-        # tools/list prefixes its JSON details with a human-readable summary.
-        message = current.error.message
-        start = message.find("{")
-        if start < 0:
-            continue
-        try:
-            details = json.loads(message[start:])
-        except json.JSONDecodeError:
-            continue
-        errors = details.get("errors") if isinstance(details, dict) else None
-        if not isinstance(errors, list):
-            continue
-        for item in errors:
-            if not isinstance(item, dict) or item.get("type") != "mcp":
+        data = current.error.data
+        message = current.error.message.removeprefix("Request failed (remote): ")
+        candidates: list[object]
+        if isinstance(data, dict) and "detail" in data:
+            # An explicit but invalid detail must not fall back to the message.
+            candidates = [data["detail"]]
+        elif _origin(message) is not None:
+            candidates = [message]
+        else:
+            # tools/list prefixes its JSON details with a human-readable summary.
+            start = message.find("{")
+            if start < 0:
                 continue
-            challenge = item.get("error")
-            if (
-                not isinstance(challenge, dict)
-                or challenge.get("code") != "CONSENT_REQUIRED"
-            ):
+            try:
+                details = json.loads(message[start:])
+            except json.JSONDecodeError:
                 continue
-            url = challenge.get("message")
+            errors = details.get("errors") if isinstance(details, dict) else None
+            if not isinstance(errors, list):
+                continue
+            candidates = []
+            for item in errors:
+                if not isinstance(item, dict) or item.get("type") not in (
+                    "mcp",
+                    "a2a_preview",
+                ):
+                    continue
+                challenge = item.get("error")
+                if (
+                    isinstance(challenge, dict)
+                    and challenge.get("code") == "CONSENT_REQUIRED"
+                ):
+                    candidates.append(challenge.get("message"))
+        for url in candidates:
             if (
                 isinstance(url, str)
                 and _origin(url) in allowed_origins

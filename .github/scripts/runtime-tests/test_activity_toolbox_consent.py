@@ -53,13 +53,13 @@ URL = f"{ORIGIN}/authorize?state=synthetic-secret"
 ALLOWED = frozenset({ORIGIN})
 
 
-def challenge(url=URL, *, code=-32006, details=None):
+def challenge(url=URL, *, code=-32006, details=None, source_type="mcp"):
     if details is None:
         details = {
             "errors": [
                 {
                     "name": "github",
-                    "type": "mcp",
+                    "type": source_type,
                     "error": {"code": "CONSENT_REQUIRED", "message": url},
                 }
             ]
@@ -70,6 +70,42 @@ def challenge(url=URL, *, code=-32006, details=None):
 
 
 class ConsentParsingTests(unittest.TestCase):
+    def test_direct_execution_challenges_are_accepted(self):
+        errors = [
+            McpError(ErrorData(code=-32006, message=URL)),
+            McpError(ErrorData(code=-32006, message=URL, data={"other": "value"})),
+            McpError(ErrorData(code=-32006, message="Request failed (remote): " + URL)),
+            McpError(
+                ErrorData(
+                    code=-32006,
+                    message="Tool execution requires consent.",
+                    data={"detail": URL},
+                )
+            ),
+        ]
+        for error in errors:
+            with self.subTest(data=error.error.data, message=error.error.message):
+                self.assertEqual(consent.consent_urls(error, ALLOWED), [URL])
+
+    def test_invalid_detail_does_not_fall_back_to_message(self):
+        for detail in (None, {}, [URL], 42, "", "https://attacker.test/authorize"):
+            with self.subTest(detail=detail):
+                error = McpError(
+                    ErrorData(code=-32006, message=URL, data={"detail": detail})
+                )
+                self.assertEqual(consent.consent_urls(error, ALLOWED), [])
+
+    def test_detail_takes_precedence_over_message(self):
+        detail = f"{ORIGIN}/second?state=other"
+        error = McpError(ErrorData(code=-32006, message=URL, data={"detail": detail}))
+        self.assertEqual(consent.consent_urls(error, ALLOWED), [detail])
+
+    def test_work_iq_discovery_challenge_is_accepted(self):
+        self.assertEqual(
+            consent.consent_urls(challenge(source_type="a2a_preview"), ALLOWED),
+            [URL],
+        )
+
     def test_wrappers_groups_and_cycles_preserve_unique_challenges(self):
         error = challenge()
         wrapper = RuntimeError("SDK wrapper", error)
@@ -94,7 +130,15 @@ class ConsentParsingTests(unittest.TestCase):
         ]
         for url in urls[:-1]:
             with self.subTest(url=url):
-                self.assertEqual(consent.consent_urls(challenge(url), ALLOWED), [])
+                for error in (
+                    challenge(url),
+                    challenge(url, source_type="a2a_preview"),
+                    McpError(ErrorData(code=-32006, message=url)),
+                    McpError(
+                        ErrorData(code=-32006, message="Failed", data={"detail": url})
+                    ),
+                ):
+                    self.assertEqual(consent.consent_urls(error, ALLOWED), [])
         self.assertEqual(consent.consent_urls(challenge(urls[-1]), ALLOWED), [urls[-1]])
         self.assertEqual(consent.consent_urls(challenge(), frozenset()), [])
 
@@ -102,6 +146,8 @@ class ConsentParsingTests(unittest.TestCase):
         errors = [
             ValueError(f"CONSENT_REQUIRED {URL}"),
             challenge(code=-32603),
+            McpError(ErrorData(code=-32603, message=URL, data={"detail": URL})),
+            challenge(source_type="unsupported"),
             McpError(ErrorData(code=-32006, message="tools/list failed {invalid")),
             challenge(details=[]),
             challenge(details={"errors": "not a list"}),
@@ -110,6 +156,16 @@ class ConsentParsingTests(unittest.TestCase):
                 details={
                     "errors": [
                         {"type": "mcp", "error": {"code": "OTHER", "message": URL}}
+                    ]
+                }
+            ),
+            challenge(
+                details={
+                    "errors": [
+                        {
+                            "type": "a2a_preview",
+                            "error": {"code": "OTHER", "message": URL},
+                        }
                     ]
                 }
             ),
@@ -228,7 +284,9 @@ class ActivityConsentTests(unittest.IsolatedAsyncioTestCase):
             self.context.send_activity.await_args.args[0], "Actual tool result"
         )
 
-    async def test_real_mcp_discovery_reaches_card_and_isolates_caller_context(self):
+    async def test_real_work_iq_discovery_reaches_card_and_isolates_caller_context(
+        self,
+    ):
         requests = []
         clients = []
         real_async_client = httpx.AsyncClient
@@ -259,7 +317,7 @@ class ActivityConsentTests(unittest.IsolatedAsyncioTestCase):
                 json={
                     "jsonrpc": "2.0",
                     "id": body["id"],
-                    "error": challenge().error.model_dump(),
+                    "error": challenge(source_type="a2a_preview").error.model_dump(),
                 },
             )
 
@@ -320,6 +378,7 @@ class ActivityConsentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(client.is_closed for client in clients))
         self.assertEqual(self.context.send_activity.await_count, 2)
         for call in self.context.send_activity.await_args_list:
+            self.assertIsInstance(call.args[0], Activity)
             self.assertEqual(
                 call.args[0].attachments[0].content["buttons"][0]["value"], URL
             )
@@ -373,7 +432,13 @@ class ActivityConsentTests(unittest.IsolatedAsyncioTestCase):
 
         async def read_tool():
             tool_calls.append("read_tool")
-            raise challenge()
+            raise McpError(
+                ErrorData(
+                    code=-32006,
+                    message="Tool execution requires consent.",
+                    data={"detail": URL},
+                )
+            )
 
         async with (
             httpx.AsyncClient(transport=httpx.MockTransport(model_transport)) as http,
@@ -390,6 +455,13 @@ class ActivityConsentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_calls, ["read_tool"])
         self.assertNotIn("synthetic-secret", json.dumps(model_requests))
         self.assertEqual(consent.consent_urls(caught.exception, ALLOWED), [URL])
+        with patch.object(
+            sample, "run_agent", new=AsyncMock(side_effect=caught.exception)
+        ):
+            await sample.on_message(self.context, None)
+        activity = self.context.send_activity.await_args.args[0]
+        self.assertEqual(activity.attachments[0].content["buttons"][0]["value"], URL)
+        self.assertNotIn(URL, activity.text)
 
 
 if __name__ == "__main__":

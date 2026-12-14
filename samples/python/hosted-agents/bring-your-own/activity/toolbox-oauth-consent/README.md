@@ -27,6 +27,11 @@ Function middleware prevents ordinary tool exceptions from being converted into
 model-visible error results. The framework may make a final provider request to
 close an aborted tool turn; the middleware does not give it the raw challenge.
 
+The parser recognizes MCP and Work IQ (`a2a_preview`) discovery consent errors,
+plus MCP `-32006` execution errors with a consent URL in `data.detail` or directly
+in the message. An explicit `data.detail` takes precedence; an invalid detail
+does not fall back to the message. All forms use the same origin allowlist.
+
 **No automatic resume:** this sample stores no pending prompts, access tokens, or
 consent URLs. It does not implement a sign-in callback. Declining or closing the
 authorization page does not send an approval/denial event to this application.
