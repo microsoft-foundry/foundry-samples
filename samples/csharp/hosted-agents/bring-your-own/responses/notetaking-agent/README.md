@@ -114,9 +114,7 @@ Stream logs from the running agent with `azd ai agent monitor`.
 
 ### Run and debug the agent
 
-Press **F5** to start the agent. The agent starts and the **Agent Inspector** opens automatically. Chat with the agent in the Inspector:
-
-![Agent Inspector](../../../../assets/agent-inspector-responses.png)
+Press **F5** to start the agent. The agent starts and the **Agent Inspector** opens automatically. Chat with the agent in the Inspector.
 
 Try:
 
