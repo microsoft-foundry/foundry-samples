@@ -33,7 +33,6 @@ use the hosted-agent runtime.
   'canadacentral'
   'northcentralus'
   'southeastasia'
-  'westus2'
 
   //only class B and C
   'koreacentral'
