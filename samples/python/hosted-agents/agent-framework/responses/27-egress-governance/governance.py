@@ -22,7 +22,24 @@ DEFINITIONS = {
     "headers": "29be091c-88f9-419b-8ad9-82ce5dc452d3",
     "agent": "d279dbb1-e60e-4ca0-8c2f-cc7a0f46166b",
 }
-PREFIX = "/providers/Microsoft.Authorization/policyDefinitions/"
+REFERENCE_IDS = {
+    "baseline": "RaiPolicyEgressBaseline",
+    "rewrite": "RaiPolicyEgressRewriteRestrictions",
+    "headers": "RaiPolicyEgressHeaderCredentialSafety",
+    "agent": "HostedAgentEgressRestrictions",
+}
+INITIATIVES = {
+    "baseline": {
+        "id": "007862ee-7a5d-4c00-911b-8a29e9b1adc6",
+        "members": ["baseline", "agent"],
+    },
+    "comprehensive": {
+        "id": "c780c8f1-50d5-4e92-a11e-29a658cb248c",
+        "members": ["baseline", "rewrite", "headers", "agent"],
+    },
+}
+DEFINITION_PREFIX = "/providers/Microsoft.Authorization/policyDefinitions/"
+INITIATIVE_PREFIX = "/providers/Microsoft.Authorization/policySetDefinitions/"
 ACCOUNT = re.compile(
     r"^/subscriptions/([0-9a-fA-F-]{36})/resourceGroups/([^/]+)/"
     r"providers/Microsoft\.CognitiveServices/accounts/([a-zA-Z0-9-]+)$",
@@ -133,18 +150,18 @@ def initialize(args):
     require(
         *request("GET", endpoint + "/agents?api-version=v1&limit=1"), allowed=(200,)
     )
-    for member, definition in DEFINITIONS.items():
+    for name, initiative in INITIATIVES.items():
         require(
             *request(
                 "GET",
                 "https://management.azure.com"
-                + PREFIX
-                + definition
+                + INITIATIVE_PREFIX
+                + initiative["id"]
                 + "?api-version=2023-04-01",
             ),
             allowed=(200,),
         )
-        print(f"Found published {member} definition: {definition}")
+        print(f"Found published {name} initiative: {initiative['id']}")
     parameters = json.loads(Path(__file__).with_name("parameters.json").read_text())
     state = {
         "run": "egov-" + uuid.uuid4().hex[:12],
@@ -169,48 +186,93 @@ def own(args, state, kind, url):
     save(args.state, state)
 
 
+def delete_owned(args, state, item):
+    if item.get("deleted"):
+        return
+    url = item["url"]
+    allowed_prefixes = (
+        "https://management.azure.com"
+        + state["account"]
+        + "/providers/Microsoft.Authorization/policyAssignments/"
+        + state["run"]
+        + "-",
+        "https://management.azure.com"
+        + state["account"]
+        + "/raiPolicies/"
+        + state["run"]
+        + "-",
+        state["endpoint"] + "/agents/" + state["run"] + "-",
+    )
+    if not url.startswith(allowed_prefixes):
+        raise ValueError("Cleanup target is outside this run's ownership prefix.")
+    require(*request("DELETE", url), allowed=(200, 202, 204, 404))
+    deadline = time.monotonic() + 300
+    while True:
+        status, body = request("GET", url)
+        if status == 404:
+            break
+        require(status, body, allowed=(200, 202))
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                "Resource deletion is still pending. Keep the state file and rerun cleanup."
+            )
+        time.sleep(2)
+    item["deleted"] = True
+    save(args.state, state)
+    print("Deleted and verified absent: " + url.split("?")[0])
+
+
 def assign(args, state):
     if args.confirm_account != state["account"]:
         raise ValueError(
             "--confirm-account must exactly match the disposable account ID."
         )
-    selected = ["baseline", "agent"]
-    if args.profile == "full":
-        selected += ["rewrite", "headers"]
-    for member in DEFINITIONS:
-        url = (
-            "https://management.azure.com"
-            + state["account"]
-            + "/providers/Microsoft.Authorization/policyAssignments/"
-            + state["run"]
-            + "-"
-            + member
-            + "?api-version=2024-04-01"
-        )
-        exists = any(item["url"] == url for item in state["owned"])
-        if member not in selected and not exists:
-            continue
-        own(args, state, "assignment", url)
-        params = {
-            "effect": {"value": args.effect if member in selected else "Disabled"}
-        }
-        if member != "headers":
-            params.update(copy.deepcopy(state["parameters"]))
-            if member == "rewrite":
-                params.pop("allowedActionTypes")
-        properties = {
-            "displayName": f"Egress governance sample: {member}",
-            "description": "Disposable sample assignment; all applicable resources on this account.",
-            "policyDefinitionId": PREFIX + DEFINITIONS[member],
-            "enforcementMode": "Default",
-            "parameters": params,
-        }
-        require(*request("PUT", url, {"properties": properties}))
-        actual = require(*request("GET", url), allowed=(200,))["properties"]
-        for field in ("policyDefinitionId", "enforcementMode", "parameters"):
-            if actual[field] != properties[field]:
-                raise RuntimeError("Assignment readback mismatch: " + field)
-        print(f"{member}: {params['effect']['value']} ({url.split('?')[0]})")
+    initiative = INITIATIVES[args.initiative]
+    url = (
+        "https://management.azure.com"
+        + state["account"]
+        + "/providers/Microsoft.Authorization/policyAssignments/"
+        + state["run"]
+        + "-"
+        + args.initiative
+        + "?api-version=2024-04-01"
+    )
+    for item in state["owned"]:
+        if item["kind"] == "assignment" and item["url"] != url and not item.get("deleted"):
+            delete_owned(args, state, item)
+    own(args, state, "assignment", url)
+    refs = [REFERENCE_IDS[member] for member in initiative["members"]]
+    overrides = (
+        []
+        if args.effect == "Audit"
+        else [
+            {
+                "kind": "policyEffect",
+                "value": args.effect,
+                "selectors": [
+                    {"kind": "policyDefinitionReferenceId", "in": refs}
+                ],
+            }
+        ]
+    )
+    properties = {
+        "displayName": f"Egress governance sample: {args.initiative} initiative",
+        "description": "Disposable sample initiative assignment; all applicable resources on this account.",
+        "policyDefinitionId": INITIATIVE_PREFIX + initiative["id"],
+        "enforcementMode": "Default",
+        "parameters": copy.deepcopy(state["parameters"]),
+        "overrides": overrides,
+    }
+    require(*request("PUT", url, {"properties": properties}))
+    actual = require(*request("GET", url), allowed=(200,))["properties"]
+    for field in ("policyDefinitionId", "enforcementMode", "parameters"):
+        if actual[field] != properties[field]:
+            raise RuntimeError("Assignment readback mismatch: " + field)
+    if (actual.get("overrides") or []) != overrides:
+        raise RuntimeError("Assignment readback mismatch: overrides")
+    state["active_initiative"] = args.initiative
+    save(args.state, state)
+    print(f"{args.initiative} initiative: {args.effect} ({url.split('?')[0]})")
     print(
         "Allow propagation before probing. Data-plane changes can take 30-60 minutes."
     )
@@ -272,22 +334,33 @@ def assert_result(status, body, expected, state, member, error_code):
     if expected == "allowed":
         require(status, body)
         return
+    initiative = state.get("active_initiative")
+    if initiative not in INITIATIVES:
+        raise RuntimeError(
+            "No active initiative assignment in state. Run assign first."
+        )
     assignment = (
         state["account"]
         + "/providers/Microsoft.Authorization/policyAssignments/"
         + state["run"]
         + "-"
-        + member
+        + initiative
     )
-    definition = PREFIX + DEFINITIONS[member]
+    initiative_id = INITIATIVE_PREFIX + INITIATIVES[initiative]["id"]
+    definition = DEFINITION_PREFIX + DEFINITIONS[member]
+    reference_id = REFERENCE_IDS[member]
 
     def attributed(value):
         if isinstance(value, dict):
             fields = {key.replace("_", "").lower(): val for key, val in value.items()}
             if (
                 str(fields.get("policyassignmentid", "")).lower() == assignment.lower()
+                and str(fields.get("policysetdefinitionid", "")).lower()
+                == initiative_id.lower()
                 and str(fields.get("policydefinitionid", "")).lower()
                 == definition.lower()
+                and str(fields.get("policydefinitionreferenceid", "")).lower()
+                == reference_id.lower()
             ):
                 return True
             return any(attributed(child) for child in value.values())
@@ -395,39 +468,10 @@ def agent(args, state):
 def cleanup(args, state):
     order = {"assignment": 0, "agent": 1, "guardrail": 2}
     for item in sorted(state["owned"], key=lambda item: order[item["kind"]]):
-        if item.get("deleted"):
-            continue
-        url = item["url"]
-        allowed_prefixes = (
-            "https://management.azure.com"
-            + state["account"]
-            + "/providers/Microsoft.Authorization/policyAssignments/"
-            + state["run"]
-            + "-",
-            "https://management.azure.com"
-            + state["account"]
-            + "/raiPolicies/"
-            + state["run"]
-            + "-",
-            state["endpoint"] + "/agents/" + state["run"] + "-",
-        )
-        if not url.startswith(allowed_prefixes):
-            raise ValueError("Cleanup target is outside this run's ownership prefix.")
-        require(*request("DELETE", url), allowed=(200, 202, 204, 404))
-        deadline = time.monotonic() + 300
-        while True:
-            status, body = request("GET", url)
-            if status == 404:
-                break
-            require(status, body, allowed=(200, 202))
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    "Resource deletion is still pending. Keep the state file and rerun cleanup."
-                )
-            time.sleep(2)
-        item["deleted"] = True
+        delete_owned(args, state, item)
+    if "active_initiative" in state:
+        state.pop("active_initiative")
         save(args.state, state)
-        print("Deleted and verified absent: " + url.split("?")[0])
     print(
         "Cleanup complete. Built-ins, account, project, and other agents were not deleted."
     )
@@ -443,7 +487,7 @@ def main(argv=None):
     assignment = commands.add_parser("assign")
     assignment.add_argument("--confirm-account", required=True)
     assignment.add_argument(
-        "--profile", choices=["baseline", "full"], default="baseline"
+        "--initiative", choices=["baseline", "comprehensive"], default="baseline"
     )
     assignment.add_argument(
         "--effect", choices=["Audit", "Deny", "Disabled"], default="Audit"

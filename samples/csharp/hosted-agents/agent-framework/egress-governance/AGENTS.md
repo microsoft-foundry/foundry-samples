@@ -9,7 +9,7 @@ Build locally with the .NET 10 SDK. Follow `README.md` for the staged Audit, Den
 and cleanup commands. Run the helper's unit tests without Azure credentials before
 any live run.
 
-The admin helper and parameters are mirrored in the Python `26-egress-governance`
+The admin helper and parameters are mirrored in the Python `27-egress-governance`
 sample. When changing either, keep both copies byte-identical. Use a disposable
 account for live assignments and retain ownership state through verified cleanup.
 

@@ -1,6 +1,6 @@
 # Govern hosted-agent network egress with Azure Policy (C#)
 
-Assign the published built-ins, then see the difference between rejecting a
+Assign a published built-in initiative, then see the difference between rejecting a
 network guardrail save and rejecting a hosted-agent version. This is the C#
 Agent Framework sample. The host returns a fixed response without calling a model
 or an external service. Governance is enforced by Foundry and Azure Policy, not by
@@ -14,23 +14,24 @@ the host's code.
 | Data plane | The guardrail referenced by a new hosted-agent version, including missing egress settings or attachment | `403 agent_policy_denied` |
 | Runtime | Outbound requests made by a running hosted agent | Separate from this sample; see the [runtime sample](../egress-control/) |
 
-The admin helper uses the same three parameters for separate built-in assignments.
-Enter permitted destinations, denied destinations, and allowed rule actions once in
-[`parameters.json`](parameters.json), before running `init`. The state file freezes
-those values for the run, including later Audit-to-Deny changes. The helper does not create custom definitions,
-copy built-in rule bodies, or require custom data-plane definition allowlisting.
+The admin helper assigns one of the two published built-in initiatives at account
+scope. Enter permitted destinations, denied destinations, and allowed rule actions
+once in [`parameters.json`](parameters.json), before running `init`. The state file
+freezes those values for the run, including later Audit-to-Deny changes. The helper
+does not create custom definitions, copy built-in rule bodies, or require custom
+data-plane definition allowlisting.
 
-| Member | Built-in definition ID | Included |
+| Initiative | Built-in initiative ID | Included definitions |
 | --- | --- | --- |
-| Control-plane baseline and source endpoints | `0cfd954d-079f-447f-91bf-89889e9d1de0` | Baseline and Full |
-| Control-plane rewrite destinations | `64a15c51-9797-4d6b-93a5-16b19e7de23b` | Full |
-| Control-plane header/credential safety | `29be091c-88f9-419b-8ad9-82ce5dc452d3` | Full |
-| Combined hosted-agent data-plane checks | `d279dbb1-e60e-4ca0-8c2f-cc7a0f46166b` | Baseline and Full |
+| Baseline | `007862ee-7a5d-4c00-911b-8a29e9b1adc6` | Control-plane baseline and endpoints (`RaiPolicyEgressBaseline`); data-plane hosted-agent restrictions (`HostedAgentEgressRestrictions`) |
+| Comprehensive | `c780c8f1-50d5-4e92-a11e-29a658cb248c` | Baseline members plus control-plane rewrite destinations (`RaiPolicyEgressRewriteRestrictions`) and header/credential safety (`RaiPolicyEgressHeaderCredentialSafety`) |
 
-Full adds earlier rewrite and header validation at guardrail save time.
-**Both profiles use the same combined data-plane policy**, including its rewrite
-and credential checks. These profiles are sample conveniences, not published
-initiatives. Assignments reference `/providers/Microsoft.Authorization/policyDefinitions/<ID>`.
+Comprehensive adds earlier rewrite and header validation at guardrail save time.
+**Both initiatives include the same combined data-plane policy**, including its
+rewrite and credential checks. Each initiative starts its included definitions in
+`Audit`; the helper switches to `Deny` or `Disabled` using assignment `policyEffect`
+overrides scoped to each member's `policyDefinitionReferenceId`. Assignments
+reference `/providers/Microsoft.Authorization/policySetDefinitions/<ID>`.
 
 ## Prerequisites
 
@@ -118,12 +119,12 @@ export PROJECT_ENDPOINT="https://<account>.services.ai.azure.com/api/projects/<p
 export AGENT_IMAGE="<registry>.azurecr.io/egress-governance@sha256:<digest>"
 
 python governance.py init --account-id "$ACCOUNT_ID" --project-endpoint "$PROJECT_ENDPOINT"
-python governance.py assign --confirm-account "$ACCOUNT_ID" --profile baseline --effect Audit
+python governance.py assign --confirm-account "$ACCOUNT_ID" --initiative baseline --effect Audit
 ```
 
-`init` reads all four public definitions and checks account/project access.
-`assign` writes only uniquely named account-scoped assignments. The helper stores
-their ownership and the shared parameters in `.egress-governance.json`.
+`init` reads both published initiatives and checks account/project access.
+`assign` writes a single uniquely named account-scoped initiative assignment. The
+helper stores its ownership and the shared parameters in `.egress-governance.json`.
 
 The example permits `httpbin.org/get` and `httpbin.org/headers`, excludes
 `unapproved.example.com`, and permits all four rule actions. A rule action named
@@ -148,7 +149,7 @@ zero-resource summary is not proof of successful Audit evaluation.
 ## 3. Administrator: switch to Deny, then test both boundaries
 
 ```bash
-python governance.py assign --confirm-account "$ACCOUNT_ID" --profile baseline --effect Deny
+python governance.py assign --confirm-account "$ACCOUNT_ID" --initiative baseline --effect Deny
 ```
 
 Allow **30-60 minutes** for data-plane assignment changes to propagate. Control-plane
@@ -187,10 +188,12 @@ python governance.py guardrail --fixture bad-headers --expect allowed
 python governance.py agent --fixture bad-rewrite --image "$AGENT_IMAGE" --expect denied
 python governance.py agent --fixture bad-headers --image "$AGENT_IMAGE" --expect denied
 
-python governance.py assign --confirm-account "$ACCOUNT_ID" --profile full --effect Deny
+python governance.py assign --confirm-account "$ACCOUNT_ID" --initiative comprehensive --effect Deny
 ```
 
-After the new control-plane assignments propagate:
+Switching initiatives removes the previous Baseline assignment before creating the
+Comprehensive assignment so the account has no overlapping assignments. After the
+new assignment propagates:
 
 ```bash
 python governance.py guardrail --fixture bad-rewrite --expect denied --member rewrite
@@ -241,4 +244,4 @@ through its original deployment environment, after checking ownership.
 
 - [Runtime egress controls](../egress-control/)
 - [Govern hosted-agent egress with Azure Policy](https://learn.microsoft.com/azure/foundry/agents/how-to/govern-hosted-agent-egress-azure-policy)
-- [Python counterpart](../../../../python/hosted-agents/agent-framework/responses/26-egress-governance/)
+- [Python counterpart](../../../../python/hosted-agents/agent-framework/responses/27-egress-governance/)

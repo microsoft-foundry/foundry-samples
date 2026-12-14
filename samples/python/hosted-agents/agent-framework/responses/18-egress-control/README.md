@@ -4,11 +4,12 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent for tes
 
 ## Azure Policy governance has moved
 
-The [egress governance sample](../26-egress-governance/) covers the published
-control-plane and data-plane built-ins, shared assignment parameters, guardrail
-save checks, and hosted-agent admission checks. This sample covers runtime egress
-behavior only. Use separate disposable accounts: governance assignments can
-intentionally reject configurations used by the runtime scenarios below.
+The [egress governance sample](../27-egress-governance/) covers the published
+built-in initiatives (control-plane and data-plane checks), shared assignment
+parameters, guardrail save checks, and hosted-agent admission checks. This sample
+covers runtime egress behavior only. Use separate disposable accounts: governance
+assignments can intentionally reject configurations used by the runtime scenarios
+below.
 
 ## How it works
 

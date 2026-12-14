@@ -42,9 +42,9 @@ This directory contains samples that demonstrate how to use the [Agent Framework
 
 ### Governance walkthrough
 
-[Egress governance](egress-governance/) assigns the published network guardrail
-built-ins and demonstrates guardrail-save versus hosted-agent admission checks
-with a model-free Agent Framework host.
+[Egress governance](egress-governance/) assigns the published built-in network
+guardrail initiatives and demonstrates guardrail-save versus hosted-agent admission
+checks with a model-free Agent Framework host.
 
 ### Invocations API
 

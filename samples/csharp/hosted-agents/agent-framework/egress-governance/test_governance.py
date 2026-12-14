@@ -19,6 +19,7 @@ class GovernanceTests(unittest.TestCase):
             "account": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/test/providers/Microsoft.CognitiveServices/accounts/sample",
             "endpoint": "https://sample.services.ai.azure.com/api/projects/test",
             "run": "egov-123456789abc",
+            "active_initiative": "baseline",
             "owned": [],
             "parameters": {
                 "permittedDestinations": {"value": ["httpbin.org/get"]},
@@ -46,24 +47,32 @@ class GovernanceTests(unittest.TestCase):
             )
         self.assertEqual(create.call_args.args[0].fixture, "bad-source")
 
-    def test_denial_requires_intended_assignment_definition_and_error(self):
+    def test_denial_requires_intended_assignment_initiative_definition_and_reference(self):
         assignment = (
             self.state["account"]
             + "/providers/Microsoft.Authorization/policyAssignments/"
             + self.state["run"]
-            + "-agent"
+            + "-baseline"
         )
         body = {
             "error": {
                 "code": "agent_policy_denied",
                 "additionalInfo": {
                     "policy_assignment_id": assignment,
-                    "policy_definition_id": g.PREFIX + g.DEFINITIONS["agent"],
+                    "policy_set_definition_id": g.INITIATIVE_PREFIX
+                    + g.INITIATIVES["baseline"]["id"],
+                    "policy_definition_id": g.DEFINITION_PREFIX + g.DEFINITIONS["agent"],
+                    "policy_definition_reference_id": g.REFERENCE_IDS["agent"],
                 },
             }
         }
         g.assert_result(403, body, "denied", self.state, "agent", "agent_policy_denied")
-        for field in ("policy_assignment_id", "policy_definition_id"):
+        for field in (
+            "policy_assignment_id",
+            "policy_set_definition_id",
+            "policy_definition_id",
+            "policy_definition_reference_id",
+        ):
             wrong = copy.deepcopy(body)
             wrong["error"]["additionalInfo"][field] = "unrelated"
             with self.subTest(field=field), self.assertRaises(RuntimeError):
@@ -88,7 +97,13 @@ class GovernanceTests(unittest.TestCase):
                 "code": "agent_policy_denied",
                 "details": [
                     {"policy_assignment_id": assignment},
-                    {"policy_definition_id": g.PREFIX + g.DEFINITIONS["agent"]},
+                    {
+                        "policy_set_definition_id": g.INITIATIVE_PREFIX
+                        + g.INITIATIVES["baseline"]["id"],
+                        "policy_definition_id": g.DEFINITION_PREFIX
+                        + g.DEFINITIONS["agent"],
+                        "policy_definition_reference_id": g.REFERENCE_IDS["agent"],
+                    },
                 ],
             }
         }
@@ -97,54 +112,79 @@ class GovernanceTests(unittest.TestCase):
                 403, split, "denied", self.state, "agent", "agent_policy_denied"
             )
 
-    def test_full_assignments_share_destinations_with_member_specific_parameters(self):
+    def test_initiative_assignment_uses_shared_parameters_overrides_and_replaces_previous(
+        self,
+    ):
         self.args.confirm_account = self.state["account"]
-        self.args.profile = "full"
+        self.args.initiative = "baseline"
         self.args.effect = "Audit"
         saved = {}
 
         def fake_request(method, url, body=None):
             if method == "PUT":
-                saved[url] = body
-                return 201, body
-            return (200, saved[url]) if url in saved else (404, {})
+                saved[url] = copy.deepcopy(body)
+                return 201, copy.deepcopy(body)
+            if method == "DELETE":
+                saved.pop(url, None)
+                return 204, {}
+            return (200, copy.deepcopy(saved[url])) if url in saved else (404, {})
 
         with patch.object(g, "request", side_effect=fake_request):
             g.assign(self.args, self.state)
-        self.assertEqual(len(saved), 4)
-        for body in saved.values():
-            params = body["properties"]["parameters"]
-            if (
-                body["properties"]["policyDefinitionId"]
-                == g.PREFIX + g.DEFINITIONS["headers"]
-            ):
-                self.assertEqual(set(params), {"effect"})
-            else:
-                self.assertEqual(
-                    params["permittedDestinations"],
-                    self.state["parameters"]["permittedDestinations"],
-                )
-                self.assertEqual(
-                    params["deniedDestinations"],
-                    self.state["parameters"]["deniedDestinations"],
-                )
-                if (
-                    body["properties"]["policyDefinitionId"]
-                    == g.PREFIX + g.DEFINITIONS["rewrite"]
-                ):
-                    self.assertNotIn("allowedActionTypes", params)
-        self.args.profile = "baseline"
+        self.assertEqual(len(saved), 1)
+        baseline_props = next(iter(saved.values()))["properties"]
+        self.assertEqual(
+            baseline_props["policyDefinitionId"],
+            g.INITIATIVE_PREFIX + g.INITIATIVES["baseline"]["id"],
+        )
+        self.assertEqual(baseline_props["parameters"], self.state["parameters"])
+        self.assertEqual(baseline_props["overrides"], [])
+        self.assertEqual(self.state["active_initiative"], "baseline")
+
+        self.args.effect = "Deny"
         with patch.object(g, "request", side_effect=fake_request):
             g.assign(self.args, self.state)
-        for body in saved.values():
-            member = body["properties"]["policyDefinitionId"]
-            if member in (
-                g.PREFIX + g.DEFINITIONS["rewrite"],
-                g.PREFIX + g.DEFINITIONS["headers"],
-            ):
-                self.assertEqual(
-                    body["properties"]["parameters"]["effect"]["value"], "Disabled"
-                )
+        baseline_deny = next(iter(saved.values()))["properties"]["overrides"]
+        self.assertEqual(
+            baseline_deny,
+            [
+                {
+                    "kind": "policyEffect",
+                    "value": "Deny",
+                    "selectors": [
+                        {
+                            "kind": "policyDefinitionReferenceId",
+                            "in": [
+                                "RaiPolicyEgressBaseline",
+                                "HostedAgentEgressRestrictions",
+                            ],
+                        }
+                    ],
+                }
+            ],
+        )
+
+        self.args.initiative = "comprehensive"
+        self.args.effect = "Deny"
+        with patch.object(g, "request", side_effect=fake_request):
+            g.assign(self.args, self.state)
+        self.assertEqual(len(saved), 1)
+        comp_url, comp_body = next(iter(saved.items()))
+        self.assertIn(self.state["run"] + "-comprehensive", comp_url)
+        self.assertEqual(
+            comp_body["properties"]["policyDefinitionId"],
+            g.INITIATIVE_PREFIX + g.INITIATIVES["comprehensive"]["id"],
+        )
+        self.assertEqual(
+            comp_body["properties"]["overrides"][0]["selectors"][0]["in"],
+            [
+                "RaiPolicyEgressBaseline",
+                "RaiPolicyEgressRewriteRestrictions",
+                "RaiPolicyEgressHeaderCredentialSafety",
+                "HostedAgentEgressRestrictions",
+            ],
+        )
+        self.assertEqual(self.state["active_initiative"], "comprehensive")
 
     def test_denied_fresh_agent_cannot_have_a_stored_version(self):
         self.args.fixture = "none"
@@ -158,8 +198,11 @@ class GovernanceTests(unittest.TestCase):
                     "policy_assignment_id": self.state["account"]
                     + "/providers/Microsoft.Authorization/policyAssignments/"
                     + self.state["run"]
-                    + "-agent",
-                    "policy_definition_id": g.PREFIX + g.DEFINITIONS["agent"],
+                    + "-baseline",
+                    "policy_set_definition_id": g.INITIATIVE_PREFIX
+                    + g.INITIATIVES["baseline"]["id"],
+                    "policy_definition_id": g.DEFINITION_PREFIX + g.DEFINITIONS["agent"],
+                    "policy_definition_reference_id": g.REFERENCE_IDS["agent"],
                 },
             }
         }
@@ -215,7 +258,11 @@ class GovernanceTests(unittest.TestCase):
                     {
                         "info": {
                             "policyAssignmentId": assignment,
-                            "policyDefinitionId": g.PREFIX + g.DEFINITIONS["baseline"],
+                            "policySetDefinitionId": g.INITIATIVE_PREFIX
+                            + g.INITIATIVES["baseline"]["id"],
+                            "policyDefinitionId": g.DEFINITION_PREFIX
+                            + g.DEFINITIONS["baseline"],
+                            "policyDefinitionReferenceId": g.REFERENCE_IDS["baseline"],
                         }
                     }
                 ],
@@ -320,7 +367,7 @@ class GovernanceTests(unittest.TestCase):
                 args = argparse.Namespace(
                     state=self.args.state,
                     confirm_account=state["account"],
-                    profile="baseline",
+                    initiative="baseline",
                     effect="Audit",
                     fixture="good",
                     member="baseline",
@@ -359,8 +406,7 @@ class GovernanceTests(unittest.TestCase):
                     if kind == "assignment":
                         self.assertTrue(
                             all(
-                                body["properties"]["parameters"]["effect"]["value"]
-                                == "Deny"
+                                body["properties"]["overrides"][0]["value"] == "Deny"
                                 for body in remote.values()
                             )
                         )
