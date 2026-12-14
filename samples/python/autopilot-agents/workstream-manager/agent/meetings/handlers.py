@@ -1,0 +1,142 @@
+"""Hosted meeting lifecycle and report preparation."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from microsoft_agents.hosting.core import AgentApplication, TurnContext
+from microsoft_agents.hosting.msteams import TeamsTurnContext
+from microsoft_teams.api.activities.event.meeting_end import MeetingEndEventValue
+from microsoft_teams.api.activities.event.meeting_start import MeetingStartEventValue
+from openai import AsyncOpenAI
+
+from ..common import (
+    WorkIQAuthorizationError,
+    _load_state,
+    _save_meeting_changes,
+    _settings,
+    project_clients,
+)
+from ..reports import GeneratedReport, ReportBuilder, ReportWindow
+from ..state import ReportFocus, WorkstreamState, WorkstreamTurnState
+from .analysis import MeetingEvidenceExtractor
+from .indexer import (
+    MeetingIndexer,
+    RecordingAvailable,
+    meeting_chat_id,
+    pending_occurrences,
+)
+from .workiq import (
+    WORKIQ_ENDPOINT,
+    WORKIQ_SCOPE,
+    MeetingWorkIQ,
+    bound_response,
+)
+
+
+class MeetingHandlers:
+    def __init__(self, agent: AgentApplication[WorkstreamTurnState]) -> None:
+        self.agent = agent
+
+    @asynccontextmanager
+    async def workiq(self, context: TurnContext) -> AsyncIterator[MeetingWorkIQ]:
+        token = await self.agent.auth.exchange_token(
+            context, scopes=[WORKIQ_SCOPE], auth_handler_id="AGENTIC",
+        )
+        if not token.token or not context.activity.get_agentic_user():
+            raise WorkIQAuthorizationError(
+                "Agent-user Work IQ authorization is unavailable."
+            )
+        async with httpx.AsyncClient(
+            headers={
+                "Authorization": f"Bearer {token.token}",
+                "Accept-Encoding": "identity",
+            },
+            timeout=30,
+            follow_redirects=False,
+            event_hooks={"response": [bound_response]},
+        ) as client:
+            async with streamable_http_client(
+                WORKIQ_ENDPOINT, http_client=client,
+            ) as (read, write, _):
+                async with ClientSession(
+                    read, write, read_timeout_seconds=timedelta(seconds=30),
+                ) as session:
+                    await session.initialize()
+                    yield MeetingWorkIQ(session)
+
+    @asynccontextmanager
+    async def indexer(
+        self, context: TurnContext, turn: WorkstreamTurnState,
+    ) -> AsyncIterator[tuple[MeetingIndexer, WorkstreamState]]:
+        state = await _load_state(context, turn)
+        before = state.model_copy(deep=True)
+        async with self.workiq(context) as workiq:
+            async with project_clients() as (_, model):
+                yield MeetingIndexer(
+                    state,
+                    workiq,
+                    MeetingEvidenceExtractor(model, _settings()[1]),
+                ), state
+        await _save_meeting_changes(context, turn, before, state)
+
+    async def start(
+        self, context: TeamsTurnContext, turn: WorkstreamTurnState,
+        event: MeetingStartEventValue,
+    ) -> None:
+        async with self.indexer(context, turn) as (indexer, _):
+            await indexer.start(event, meeting_chat_id(context.activity, event))
+
+    async def end(
+        self, context: TeamsTurnContext, turn: WorkstreamTurnState,
+        event: MeetingEndEventValue,
+    ) -> None:
+        state = await _load_state(context, turn)
+        before = state.model_copy(deep=True)
+        await MeetingIndexer(state, None, None).end(
+            event,
+            meeting_chat_id(context.activity, event),
+        )
+        await _save_meeting_changes(context, turn, before, state)
+
+    async def recording(
+        self, context: TurnContext, turn: WorkstreamTurnState,
+    ) -> None:
+        signal = RecordingAvailable.from_activity(context.activity)
+        if signal is None:
+            raise ValueError("Expected a transcript-ready notification.")
+        async with self.indexer(context, turn) as (indexer, _):
+            await indexer.recording_available(signal)
+
+
+async def _prepare_report(
+    context: TurnContext,
+    state: WorkstreamState,
+    model: AsyncOpenAI,
+    *,
+    meetings: MeetingHandlers | None,
+    window: ReportWindow,
+    focus: ReportFocus = "full",
+) -> GeneratedReport:
+    pending = pending_occurrences(
+        state,
+        start=window.start,
+        end=window.end,
+    )
+    if pending:
+        if meetings is None:
+            raise RuntimeError("Meeting refresh is unavailable.")
+        async with meetings.workiq(context) as workiq:
+            await MeetingIndexer(
+                state,
+                workiq,
+                MeetingEvidenceExtractor(model, _settings()[1]),
+            ).refresh_pending(pending)
+    return await ReportBuilder(model, _settings()[1]).build(
+        state, window=window, focus=focus,
+    )
