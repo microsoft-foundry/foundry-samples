@@ -30,6 +30,10 @@ use the hosted-agent runtime.
   'westus3'
   'uksouth'
   'southindia'
+  'canadacentral'
+  'northcentralus'
+  'southeastasia'
+  'westus2'
 
   //only class B and C
   'koreacentral'

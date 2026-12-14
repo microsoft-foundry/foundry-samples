@@ -1466,7 +1466,8 @@
               "type": "array",
               "defaultValue": [
                 "southindia",
-                "westus"
+                "westus",
+                "canadaeast"
               ]
             },
             "sku": {
