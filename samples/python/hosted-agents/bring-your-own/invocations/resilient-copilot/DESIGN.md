@@ -268,9 +268,14 @@ so clients can poll, reconnect to or cancel the turn that received the input.
 ## Cancellation, shutdown and errors
 
 Explicit client cancellation winds down the current work without requesting
-automatic recovery. Graceful process shutdown is different: save state and
-defer through `ctx.exit_for_recovery()` before terminating the replay stream.
-`TaskDeferred` is not a normal handler failure.
+automatic recovery. On cancellation or shutdown, stop accepting controls but
+continue handling queued internal events through the parent idle boundary so
+checkpoint acknowledgements are not stranded. Graceful process shutdown saves
+state and defers through `ctx.exit_for_recovery()` before terminating the
+replay stream. If the CLI has not created its recovery databases and no snapshot
+has been promised, persist the accepted input journal and defer without
+snapshotting; once a snapshot is promised, missing recovery files remain a
+failure. `TaskDeferred` is not a normal handler failure.
 
 The cancellation/shutdown watcher and its child waiters must be cancelled and
 awaited when a turn ends. A parent Copilot `session.error` is terminal even if

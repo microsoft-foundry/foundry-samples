@@ -1062,7 +1062,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(type(result).__name__, "_ExitForRecovery")
         stream.close.assert_not_awaited()
         self.assertNotIn("turn_failed", [frame["type"] for frame in stream.frames])
-        snapshot.save.assert_awaited()
+        snapshot.save.assert_not_awaited()
         self.assertEqual(
             self.invocation_store.records["invocation"]["status"], "running"
         )
@@ -1087,6 +1087,74 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         stream.close.assert_awaited_once()
         self.assertEqual(
             self.invocation_store.records["invocation"]["status"], "cancelled"
+        )
+
+    async def test_cancel_drains_and_acknowledges_internal_checkpoint_events(self):
+        class DrainingHarness(QueueHarness):
+            def __init__(self):
+                super().__init__()
+                self.checkpoint = None
+                self.events_finished = False
+
+            async def events(self):
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                yield SimpleNamespace(
+                    type="assistant.message",
+                    to_dict=lambda: {"type": "assistant.message"},
+                )
+                self.checkpoint = TodoCheckpointRequest(
+                    None, asyncio.get_running_loop().create_future()
+                )
+                yield self.checkpoint
+                await self.checkpoint.acknowledged
+                self.events_finished = True
+                yield SimpleNamespace(
+                    type="session.idle",
+                    to_dict=lambda: {"type": "session.idle"},
+                )
+
+            async def _close(self):
+                if not self.events_finished:
+                    raise AssertionError("closed before draining to parent idle")
+                await super()._close()
+
+        context = self.context(cancel=True)
+        _, _, _, _ = await self.run_task(
+            context=context,
+            harness=DrainingHarness,
+            invocation_store=self.invocation_store,
+        )
+        harness = DrainingHarness.instances[-1]
+        self.assertFalse(harness.accepting)
+        self.assertTrue(harness.checkpoint.acknowledged.done())
+        self.assertIsNone(harness.checkpoint.acknowledged.result())
+        harness.close.assert_awaited()
+
+    async def test_shutdown_before_session_databases_exist_exits_for_recovery(self):
+        class StartingHarness(QueueHarness):
+            async def events(self):
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                yield SimpleNamespace(
+                    type="assistant.message",
+                    to_dict=lambda: {"type": "assistant.message"},
+                )
+
+        context = self.context(shutdown=True, native_input_id="initial-input")
+        result, _, state_store, snapshot = await self.run_task(
+            context=context,
+            harness=StartingHarness,
+            invocation_store=self.invocation_store,
+        )
+        self.assertEqual(result, "deferred")
+        context.exit_for_recovery.assert_awaited_once()
+        snapshot.save.assert_not_awaited()
+        self.assertEqual(
+            state_store.value["input_journal"][0]["status"], "delivered"
+        )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "running"
         )
 
     async def test_recovered_terminal_invocation_finalizes_without_replay(self):

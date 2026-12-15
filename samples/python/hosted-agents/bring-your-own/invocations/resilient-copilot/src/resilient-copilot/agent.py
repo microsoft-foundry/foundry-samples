@@ -806,9 +806,12 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 await asyncio.gather(cancel_wait, shutdown_wait, return_exceptions=True)
 
         watcher = asyncio.create_task(watch_stop())
+        controls_stopped = False
         async for event in _events_until_stop_failure(harness.events(), watcher):
             if ctx.cancel.is_set() or ctx.shutdown.is_set():
-                break
+                if not controls_stopped:
+                    harness.stop_accepting_controls()
+                    controls_stopped = True
             if isinstance(event, TodoCheckpointRequest):
                 try:
                     await save_snapshot(live=True)
@@ -854,10 +857,20 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         harness.stop_accepting_controls()
         await harness.abort()
         await harness.close()
-        await save_snapshot(live=True)
 
         if ctx.timeout_exceeded:
             raise TimeoutError("The Copilot turn exceeded its time limit.")
+        if shutting_down:
+            required_databases = (
+                config_dir / "session-store.db",
+                config_dir / "session-state" / session_id / "session.db",
+            )
+            if not state.get("has_snapshot") and not all(
+                path.is_file() for path in required_databases
+            ):
+                await persist_state()
+                return await ctx.exit_for_recovery()
+        await save_snapshot(live=True)
         if shutting_down:
             return await ctx.exit_for_recovery()
 
