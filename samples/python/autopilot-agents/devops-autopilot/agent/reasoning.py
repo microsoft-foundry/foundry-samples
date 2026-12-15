@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from azure.ai.projects.aio import AIProjectClient
-from openai import AsyncOpenAI, DefaultAsyncHttpxClient, OpenAIError
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient, OpenAIError, omit
+from openai.types.shared import ReasoningEffort
 from pydantic import ValidationError
 
 from .board_metadata import BoardDefinition
@@ -256,8 +257,10 @@ class Reasoner:
     MAX_INTENT_CHARS = 24000
 
     def __init__(self, client: AsyncOpenAI, model: str, scope: Scope | None = None,
-                 board: BoardDefinition | None = None, *, direct: bool = False) -> None:
-        self.client, self.model, self.scope, self.board, self.direct = client, model, scope, board, direct
+                 board: BoardDefinition | None = None, *, reasoning_effort: ReasoningEffort = None,
+                 direct: bool = False) -> None:
+        self.client, self.model, self.scope, self.board = client, model, scope, board
+        self.reasoning_effort, self.direct = reasoning_effort, direct
 
     async def interpret(self, message: str) -> Intent:
         if not message.strip() or len(message) > 12000:
@@ -270,9 +273,9 @@ class Reasoner:
             response = await self.client.responses.parse(
                 model=self.model, instructions=INTENT_INSTRUCTIONS,
                 input=[{"type": "message", "role": "user", "content": [{"type": "input_text", "text": data}]}],
-                text_format=ModelInterpretation, store=False, max_output_tokens=3000,
-                reasoning={"effort": "medium"}, stream=False,
-                **({"include": ["reasoning.encrypted_content"]} if self.direct else {}))
+                text_format=ModelInterpretation, store=False, max_output_tokens=3000, stream=False,
+                reasoning={"effort": self.reasoning_effort} if self.reasoning_effort is not None else omit,
+                include=["reasoning.encrypted_content"] if self.direct and self.reasoning_effort is not None else omit)
             value = response.output_parsed
             if value is None:
                 for output in reversed(response.output):
@@ -316,4 +319,5 @@ async def open_reasoner(settings: Settings) -> AsyncIterator[Reasoner]:
                 max_retries=0, default_headers=get_request_context().platform_headers(),
                 http_client=DefaultAsyncHttpxClient(follow_redirects=False)))
         yield Reasoner(model_client, settings.model, settings.scope, settings.board_definition,
+                       reasoning_effort=settings.model_reasoning_effort,
                        direct=settings.model_inference_endpoint is not None)

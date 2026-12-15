@@ -176,7 +176,18 @@ Hosting supplies `FOUNDRY_AGENT_DEFAULT_INSTANCE_CLIENT_ID` and
 | `FOUNDRY_PROJECT_ENDPOINT` | HTTPS Foundry project endpoint saved by provisioning |
 | `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Model deployment selected during provisioning |
 | `ADO_MODEL_INFERENCE_ENDPOINT` | Optional Azure OpenAI HTTPS `/openai/v1/` endpoint; blank uses the project |
+| `ADO_MODEL_REASONING_EFFORT` | Optional `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; blank omits the setting |
 | `ADO_MAX_BOARD_ITEMS` | Listing and title-search limit, 1-1000; default 250 |
+
+Reasoning effort is a [per-request setting](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort),
+not a Bicep model-deployment parameter. Leave it blank for the model's default,
+which varies by model. Set it only when your model supports the value and testing
+shows a benefit worth the extra cost or latency. Reasoning tokens share the
+3,000-token output limit.
+
+Run `azd env set ADO_MODEL_REASONING_EFFORT <effort>`, then deploy a new agent
+version. To omit it again, set it to `""` and redeploy. A value accepted by this
+app can still be unsupported by a particular model.
 
 Set optional values with `azd env set <variable> <value>` before deployment.
 
