@@ -31,7 +31,7 @@ long-running-agent capabilities** end-to-end on a genuine agent loop.
 | **Steering** | A new input redirects the in-flight turn instead of racing it. | Accepted inputs are persisted before HTTP acknowledgement and delivered through Copilot's native `send(mode="immediate")`. Interrupted delivery can replay. |
 | **Queueing** | A follow-up input runs after the current turn. | Durable acceptance and native `send(mode="enqueue")` preserve follow-ups; recovery is at-least-once, not exactly-once delivery. |
 | **Streaming with reconnect** | Clients reconnect after a drop or crash with no gap. | Every Copilot `SessionEvent` is emitted onto a **file-backed** replay stream with a monotonic `sequence_number`; reconnect via `GET … ?last_event_id=N`. |
-| **Human-in-the-loop (HITL)** | Ask for a decision and preserve the pending question across restarts. | The model emits an elicitation request and the human answers via `POST /elicit`. The question ID and action are validated and persisted; the running turn's watchdog still applies. |
+| **Human-in-the-loop (HITL)** | Ask for a decision and preserve the pending question across restarts. | The model emits an elicitation request and the human answers through the invocation endpoint. The question ID and action are validated and persisted; the running turn's watchdog still applies. |
 
 > The GitHub Copilot SDK gives you a durable, steerable **brain**. The resilient
 > task gives you a self-healing, single-writer, survivable, reconnectable
@@ -68,10 +68,10 @@ long-running-agent capabilities** end-to-end on a genuine agent loop.
 
 | Method / path | Purpose |
 |---|---|
-| `POST /invocations` `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. |
+| `POST /invocations` with a JSON string or `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. |
 | `GET /invocations/{id}` (`Accept: text/event-stream`, optional `?last_event_id=N`) | Reconnectable SSE; the file-backed replay serves the gap after a drop/crash before live-tailing. |
 | `GET /invocations/{id}` (no SSE header) | Invocation-scoped JSON status/result; earlier IDs do not report a later turn's state. |
-| `POST /elicit?agent_session_id=<sid>` `{"session_id","elicitation_id","action","content"?}` | Answer a human-in-the-loop pause. Body session must match the resolved caller/hosted session; a mismatch is rejected. |
+| `POST /invocations` (or local `POST /elicit?agent_session_id=<sid>`) with `{"session_id","elicitation_id","action","content"?}` | Answer a human-in-the-loop pause. The body session must match the caller's resolved session. |
 | `POST /invocations/{id}/cancel` | Abort the specified active invocation, not a later turn in the same session. |
 
 ## Environment Variables
@@ -110,7 +110,8 @@ suffixes can push a long root beyond the native SQLite path limit. For example:
 $env:AGENTSERVER_STATE_ROOT = Join-Path $env:TEMP 'copilot-state'
 ```
 
-The `input_id` field is optional. Supply a stable ID when retrying a native
+Use the JSON object form to set `mode` or supply an optional `input_id`.
+Supply a stable ID when retrying a native
 follow-up so the persisted receipt can identify the same request. An ID is
 generated only when the field is absent; explicit empty or non-string values
 are rejected. Reusing an ID with a different prompt or mode is rejected even
@@ -134,7 +135,7 @@ redirect a turn that has already ended.
 # Start a background+store+stream turn and watch it live:
 curl -N -X POST http://localhost:8088/invocations \
   -H "Content-Type: application/json" -H "Accept: text/event-stream" \
-  -d '{"input": "Research the tradeoffs of async vs threads in Python, step by step."}'
+  -d '"Research the tradeoffs of async vs threads in Python, step by step."'
 ```
 
 Note the `sequence_number` on the last event you received, then reconnect and
@@ -163,8 +164,10 @@ curl -X POST "http://localhost:8088/invocations?agent_session_id=<sid>" \
 
 ### 3) Answer a human-in-the-loop pause
 
-When the model raises an elicitation, the stream carries an
-`elicitation_request` event with an `elicitation_id`. Answer it:
+Start a streaming turn with a prompt such as `Ask me whether to proceed before
+taking any action.` Keep that stream open. If the model raises an elicitation,
+copy the `elicitation_id` from the `elicitation_request` event and the
+`session_id` from the `turn_start` event. In a second terminal:
 
 ```bash
 curl -X POST "http://localhost:8088/elicit?agent_session_id=<sid>" \
@@ -172,10 +175,13 @@ curl -X POST "http://localhost:8088/elicit?agent_session_id=<sid>" \
   -d '{"session_id": "<sid>", "elicitation_id": "<eid>", "action": "accept", "content": {"approved": true}}'
 ```
 
-The request's resolved session and the body `session_id` must agree. The custom
-route uses the host's configured session when present; local callers supply
-`agent_session_id`. A body ID cannot select another session or substitute for
-missing caller context.
+Replace both `<sid>` placeholders with the same session ID and `<eid>` with the
+elicitation ID. For `accept`, use the fields requested by the event's
+`schema` rather than the example's `approved` field if they differ.
+For `decline` or `cancel`, omit `content`. Watch the original stream for the
+turn to continue. On Foundry, send the same JSON body to the deployed agent's
+invocation endpoint using the same authenticated session as the streaming
+request. `/elicit` is a local shortcut; Foundry callers use the invocation endpoint.
 
 ## Testing crash recovery
 
@@ -262,13 +268,9 @@ Existing v2 and legacy v1 archives remain readable, including their previously
 saved artifacts. The next new snapshot applies the required-only selection.
 Expired legacy data cannot be recovered by changing the newer store's TTL.
 
-The serialized snapshot value is bounded at 5 MiB, including base64 and JSON
-overhead. The task attachment API's 10 MiB limit is a different limit.
-Values above 1 MiB require the service's managed value offload; that path stores
-the value through Dataset-backed blob storage and hydrates it on reads. With
-offload disabled, the service can reject values above 1 MiB. No additional
-Blob Storage resource is created by this sample, and oversized or rejected
-snapshots fail explicitly.
+Hosted snapshots use the documented [1 MB State Store item limit](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-state-store),
+including base64 and JSON overhead. No additional Blob Storage resource is
+created by this sample, and oversized or rejected snapshots fail explicitly.
 
 Run the focused tests from the sample root:
 

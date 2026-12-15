@@ -3,8 +3,9 @@
 The Copilot CLI persists each session — conversation history, planning state,
 and per-turn checkpoints — to a local ``config_dir`` (a SQLite ``session-store.db``
 plus a ``session-state/<id>/`` tree). ``resume_session`` reads that directory.
-On a hosted container **replacement** the local disk is gone, so ``resume_session``
-alone is not durable: the conversation would be lost.
+``resume_session`` can reuse those files when the same filesystem is available.
+This sample does not rely on a replacement replica having access to that
+filesystem; it restores a snapshot when the local session files are missing.
 
 This store makes the Copilot session **container-durable** by snapshotting the
 per-session ``config_dir`` into the **Foundry StateStore**
@@ -42,19 +43,17 @@ import sqlite3
 import tarfile
 import tempfile
 import time
-import zlib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Version the store name because get_or_create cannot update the immutable TTL
-# of the previously published one-hour store. Restore still checks the legacy
-# store so existing snapshots are not abandoned.
+# The TTL is set when the store is created. Write to a new 30-day store
+# without changing the existing one-hour store, which remains a read fallback.
 _STORE_NAME = "copilot-session-snapshots-v2"
 _LEGACY_STORE_NAME = "copilot-session-snapshots"
 _ITEM_TTL_SECONDS = 30 * 24 * 60 * 60
-_MAX_STATE_VALUE_BYTES = 5 * 1024 * 1024
+_MAX_STATE_VALUE_BYTES = 1_000_000
 _STATE_VALUE_JSON_OVERHEAD = len(
     json.dumps({"tar_gz_b64": ""}, separators=(",", ":")).encode("utf-8")
 )
@@ -74,7 +73,7 @@ class SnapshotTooLargeError(ValueError):
 
 def _snapshot_too_large_error() -> SnapshotTooLargeError:
     return SnapshotTooLargeError(
-        "Copilot session snapshot exceeds Foundry StateStore's 5 MiB serialized "
+        "Copilot session snapshot exceeds Foundry StateStore's 1 MB serialized "
         "JSON value limit. Reduce the selected required data before retrying."
     )
 
@@ -85,44 +84,11 @@ class _SizeLimitedBytesIO(io.BytesIO):
     def __init__(self, max_bytes: int) -> None:
         super().__init__()
         self._max_bytes = max_bytes
-        self._size = 0
 
     def write(self, data: bytes) -> int:
-        projected_size = max(self._size, self.tell() + len(data))
-        if projected_size > self._max_bytes:
+        if self.tell() + len(data) > self._max_bytes:
             raise _snapshot_too_large_error()
-        written = super().write(data)
-        self._size = projected_size
-        return written
-
-
-class _GzipBuffer:
-    """Streaming gzip writer backed by an optionally size-limited buffer."""
-
-    def __init__(self, max_bytes: int | None) -> None:
-        self._buffer = (
-            _SizeLimitedBytesIO(max_bytes) if max_bytes is not None else io.BytesIO()
-        )
-        self._compressor = zlib.compressobj(level=9, wbits=31)
-        self._position = 0
-
-    def write(self, data: bytes) -> int:
-        compressed = self._compressor.compress(data)
-        if compressed:
-            self._buffer.write(compressed)
-        self._position += len(data)
-        return len(data)
-
-    def tell(self) -> int:
-        return self._position
-
-    def finish(self) -> None:
-        compressed = self._compressor.flush()
-        if compressed:
-            self._buffer.write(compressed)
-
-    def getvalue(self) -> bytes:
-        return self._buffer.getvalue()
+        return super().write(data)
 
 
 def validate_session_id(session_id: str) -> str:
@@ -276,6 +242,7 @@ def _sqlite_backup(src: Path, dst: Path) -> None:
         sqlite3.connect(src.as_uri() + "?mode=ro", uri=True, timeout=5)
     ) as source, closing(sqlite3.connect(dst)) as target:
         source.backup(target, pages=128, progress=progress, sleep=0.01)
+    shutil.copymode(src, dst)
 
 
 def _complete_jsonl_prefix_size(path: Path) -> int:
@@ -302,10 +269,14 @@ def _pack_dir(
     explicit_allowlist: bool = False,
 ) -> bytes:
     """Return a gzip'd tar of *src*'s contents (excluding stale lock files)."""
-    output = _GzipBuffer(max_archive_bytes)
+    output = (
+        io.BytesIO()
+        if max_archive_bytes is None
+        else _SizeLimitedBytesIO(max_archive_bytes)
+    )
     with tempfile.TemporaryDirectory(prefix="copilot-snapshot-") as staging:
         stage = Path(staging)
-        with tarfile.open(fileobj=output, mode="w|") as tar:
+        with tarfile.open(fileobj=output, mode="w|gz", compresslevel=9) as tar:
             for item in sorted(src.rglob("*")):
                 if (
                     item.is_symlink()
@@ -328,7 +299,6 @@ def _pack_dir(
                         tar.addfile(info, source)
                 else:
                     tar.add(item, arcname=relative.as_posix())
-    output.finish()
     return output.getvalue()
 
 
@@ -541,8 +511,8 @@ class SessionSnapshotStore:
 
         workspace = config_dir / "session-state" / session_id
         declaration_path = workspace / _PIN_FILENAME
-        if declaration_path.exists() and (
-            declaration_path.is_symlink() or not declaration_path.is_file()
+        if declaration_path.is_symlink() or (
+            declaration_path.exists() and not declaration_path.is_file()
         ):
             raise RuntimeError(f"{_PIN_FILENAME} changed to an invalid file")
         current_declaration = (

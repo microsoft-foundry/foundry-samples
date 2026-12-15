@@ -1,7 +1,6 @@
 """Track SDK background work before a durable Copilot turn completes.
 
-Ported from the Microsoft 365 Autopilot hosted-agent sample. Parent
-``session.idle`` alone does not mean the work is done: background subagents
+Parent ``session.idle`` alone does not mean the work is done: background subagents
 and detached shell commands keep running after the parent turn idles, and the
 model normally takes a follow-up turn when they finish. The turn therefore
 stays alive until the parent is idle *and* the SDK-tracked inventory

@@ -5,7 +5,7 @@ import importlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sqlite3
 import subprocess
 import sys
@@ -185,7 +185,7 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await snapshots.restore("legacy", destination))
         self.assertEqual((destination / "session-store.db").read_bytes(), b"db")
 
-    async def test_state_store_allows_two_mib_and_rejects_over_five_mib(self):
+    async def test_state_store_limits_serialized_value_including_base64(self):
         config = self.root / "config"
         config.mkdir()
         snapshots = SessionSnapshotStore(self.root / "snapshots")
@@ -197,7 +197,7 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
             "_snapshot_selection",
             return_value=([], set(), set(), None, {}),
         ), patch.object(
-            snapshot_module, "_pack_selected", return_value=b"x" * (2 * 1024 * 1024)
+            snapshot_module, "_pack_selected", return_value=b"x" * 749_985
         ):
             await snapshots.save("test", config)
         cloud.set_item.assert_awaited_once()
@@ -208,9 +208,9 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
             "_snapshot_selection",
             return_value=([], set(), set(), None, {}),
         ), patch.object(
-            snapshot_module, "_pack_selected", return_value=b"x" * (4 * 1024 * 1024)
+            snapshot_module, "_pack_selected", return_value=b"x" * 749_986
         ), self.assertRaisesRegex(
-            SnapshotTooLargeError, "5 MiB serialized JSON"
+            SnapshotTooLargeError, "1 MB serialized JSON"
         ):
             await snapshots.save("test", config)
         cloud.set_item.assert_not_awaited()
@@ -243,6 +243,7 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
 
         config = self.root / "config"
         config.mkdir()
+        (config / "large.bin").write_bytes(os.urandom(800_000))
         cloud = SimpleNamespace(
             set_item=AsyncMock(),
             get_item=AsyncMock(return_value=SimpleNamespace(value=old_value)),
@@ -253,11 +254,9 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             SessionSnapshotStore,
             "_snapshot_selection",
-            return_value=([], set(), set(), None, {}),
-        ), patch.object(
-            snapshot_module, "_pack_selected", return_value=b"x" * (4 * 1024 * 1024)
+            return_value=([PurePosixPath("large.bin")], set(), set(), None, {}),
         ), self.assertRaisesRegex(
-            SnapshotTooLargeError, "5 MiB serialized JSON"
+            SnapshotTooLargeError, "1 MB serialized JSON"
         ):
             await snapshots.save("test", config)
         cloud.set_item.assert_not_awaited()
@@ -827,6 +826,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         cancel=False,
         shutdown=False,
         cancel_requested=False,
+        timeout_exceeded=False,
         invocation_id="invocation",
         framework_input_id="framework-input",
         native_input_id=None,
@@ -856,6 +856,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             cancel=cancel_event,
             shutdown=shutdown_event,
             cancel_requested=cancel_requested,
+            timeout_exceeded=timeout_exceeded,
             exit_for_recovery=AsyncMock(return_value="deferred"),
         )
 
@@ -1139,6 +1140,43 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(state_store.value["input_journal"], expected)
                 self.assertEqual(stream.frames[-1]["type"], frame)
                 stream.close.assert_awaited()
+
+    async def test_watchdog_timeout_fails_instead_of_cancelling(self):
+        context = self.context(cancel=True, timeout_exceeded=True)
+        stream = FakeStream()
+        with self.assertRaisesRegex(TimeoutError, "exceeded its time limit"):
+            await self.run_task(
+                context=context, stream=stream, invocation_store=self.invocation_store
+            )
+        self.assertEqual(self.invocation_store.records["invocation"]["status"], "failed")
+        self.assertEqual(stream.frames[-1]["type"], "turn_failed")
+        self.assertEqual(stream.frames[-1]["error"]["type"], "TimeoutError")
+        stream.close.assert_awaited_once()
+
+    async def test_recovered_failed_invocation_preserves_error_without_replay(self):
+        error = {"type": "OSError", "message": "snapshot failed"}
+        await self.invocation_store.put(
+            "invocation",
+            task_id="copilot-session",
+            framework_input_id="framework-input",
+            status="failed",
+            task_status="failed",
+            payload={"error": error},
+        )
+        prior = await self.invocation_store.get("invocation")
+        stream = FakeStream()
+        with self.assertRaisesRegex(RuntimeError, "snapshot failed"):
+            await self.run_task(
+                context=self.context(entry_mode="recovered", native_input_id="initial"),
+                stream=stream,
+                invocation_store=self.invocation_store,
+            )
+        QueueHarness.instances[-1].start.assert_not_awaited()
+        self.assertEqual(await self.invocation_store.get("invocation"), prior)
+        self.assertEqual(
+            stream.frames, [{"sequence_number": 1, "type": "turn_failed", "error": error}]
+        )
+        stream.close.assert_awaited_once()
 
     async def test_native_input_waits_for_ready_and_is_durable_before_202(self):
         log = []
@@ -2274,32 +2312,30 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(json.loads(response.body)["error"], "invalid_request")
 
-    async def test_non_string_prompt_aliases_are_rejected_before_submission(self):
+    async def test_invalid_prompts_are_rejected_before_submission(self):
         with patch.object(
             main, "submit_native_input", AsyncMock()
         ) as submit, patch.object(main.copilot_agent, "start", AsyncMock()) as start:
-            for field in ("input", "prompt", "message", "query"):
-                for value in (None, 0, False, [], {}):
-                    with self.subTest(field=field, value=value):
-                        response = await main.handle_invoke(
-                            self.request({field: value}, session_id="session")
-                        )
-                        self.assertEqual(response.status_code, 400)
+            for body in (None, 0, False, [], {}, "  ", {"input": []}, {"input": " "}):
+                with self.subTest(body=body):
+                    response = await main.handle_invoke(self.request(body))
+                    self.assertEqual(response.status_code, 400)
             submit.assert_not_awaited()
             start.assert_not_awaited()
 
-    async def test_legitimate_string_prompt_aliases_are_preserved(self):
-        for field in ("input", "prompt", "message", "query"):
-            with self.subTest(field=field), patch.object(
+    async def test_accepts_json_string_and_input_object(self):
+        for body, mode in (
+            ("  hello  ", "enqueue"),
+            ({"input": "  hello  ", "mode": "immediate"}, "immediate"),
+        ):
+            with self.subTest(body=body), patch.object(
                 main,
                 "submit_native_input",
                 AsyncMock(return_value={"status": "delivered"}),
             ) as submit:
-                response = await main.handle_invoke(
-                    self.request({field: "  hello  "}, session_id="session")
-                )
+                response = await main.handle_invoke(self.request(body))
                 self.assertEqual(response.status_code, 202)
-                self.assertEqual(submit.call_args.args[2], "hello")
+                self.assertEqual(submit.call_args.args[2:], ("hello", mode))
 
     async def test_explicit_invalid_input_ids_are_rejected_not_regenerated(self):
         with patch.object(main.copilot_agent, "start", AsyncMock()) as start:
@@ -2361,6 +2397,24 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             start.call_args.kwargs["input"]["input_id"],
             str(generated),
         )
+
+    async def test_invocations_routes_elicitation_to_the_same_session(self):
+        body = {
+            "session_id": "session",
+            "elicitation_id": "question",
+            "action": "accept",
+            "content": {"approved": True},
+        }
+        with patch.object(
+            main, "submit_elicitation_decision", AsyncMock(return_value={"status": "ok"})
+        ) as submit, patch.object(main.copilot_agent, "start", AsyncMock()) as start:
+            forbidden = await main.handle_invoke(self.request(body, session_id="other"))
+            self.assertEqual(forbidden.status_code, 403)
+            submit.assert_not_awaited()
+            response = await main.handle_invoke(self.request(body))
+        self.assertEqual(response.status_code, 200)
+        submit.assert_awaited_once_with("session", "question", "accept", {"approved": True})
+        start.assert_not_awaited()
 
     async def test_elicitation_rejects_non_string_session_ids_without_routing(self):
         with patch.object(main, "submit_elicitation_decision", AsyncMock()) as submit:

@@ -75,6 +75,7 @@ def session_state_store_name(session_id: str) -> str:
 
 
 def _legacy_session_state_store_name(session_id: str) -> str:
+    """Find pre-hash control records stored under the raw session ID."""
     return f"copilot-state-{validate_session_id(session_id)}"
 
 
@@ -345,8 +346,19 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     state_store = None
     watcher: asyncio.Task[None] | None = None
     seq = 0
+    prior_failed = False
+    prior_error = None
 
     try:
+        prior = await _INVOCATION_STORE.get(inv_id)
+        terminal_status = (prior or {}).get("status")
+        if prior is not None and terminal_status == "failed":
+            prior_failed = True
+            prior_error = (prior.get("payload") or {}).get("error")
+            raise RuntimeError(
+                (prior_error or {}).get("message") or "This Copilot turn already failed."
+            )
+
         if not (config_dir / "session-store.db").exists():
             await asyncio.to_thread(_migrate_legacy_config_dir, session_id, config_dir)
         state_store = await FoundryStateStore.get_or_create(
@@ -372,8 +384,6 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         # A crash after the terminal record but before the framework commits
         # the handler return re-enters this invocation. Finish it again
         # instead of journaling and replaying an already-finished prompt.
-        prior = await _INVOCATION_STORE.get(inv_id)
-        terminal_status = (prior or {}).get("status")
         if terminal_status in _TERMINAL_FRAMES:
             _finalize_controls(state, terminal_status)
             await state_store.set_item("state", state)
@@ -832,6 +842,8 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         await harness.close()
         await save_snapshot(live=True)
 
+        if ctx.timeout_exceeded:
+            raise TimeoutError("The Copilot turn exceeded its time limit.")
         if shutting_down:
             return await ctx.exit_for_recovery()
 
@@ -851,16 +863,22 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         await stream.close()
     except Exception as exc:  # pylint: disable=broad-except
         logger.exception("copilot_agent turn failed; emitting terminal frame")
-        try:
-            await _INVOCATION_STORE.put(
-                inv_id,
-                task_id=task_id,
-                framework_input_id=framework_input_id,
-                status="failed",
-                task_status="failed",
-            )
-        except Exception:  # pylint: disable=broad-except
-            logger.exception("failed to persist invocation failure status")
+        error = prior_error or {
+            "type": type(exc).__name__,
+            "message": str(exc)[:2000],
+        }
+        if not prior_failed:
+            try:
+                await _INVOCATION_STORE.put(
+                    inv_id,
+                    task_id=task_id,
+                    framework_input_id=framework_input_id,
+                    status="failed",
+                    task_status="failed",
+                    payload={"error": error},
+                )
+            except Exception:  # pylint: disable=broad-except
+                logger.exception("failed to persist invocation failure status")
         if not slot.ready.done():
             slot.ready.set_exception(exc)
             slot.ready.exception()
@@ -880,12 +898,11 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     {
                         "sequence_number": seq,
                         "type": "turn_failed",
-                        "error": {
-                            "type": type(exc).__name__,
-                            "message": str(exc)[:2000],
-                        },
+                        "error": error,
                     }
                 )
+            except (EventStreamClosedError, EventStreamNotFoundError):
+                pass
             except Exception:  # pylint: disable=broad-except
                 logger.exception("failed to emit terminal turn_failed frame")
             try:

@@ -495,6 +495,49 @@ class RequiredOnlySnapshotTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises((ValueError, FileNotFoundError)):
                     await store.save("test", config, live=True)
 
+    @unittest.skipIf(os.name == "nt", "requires POSIX file modes")
+    async def test_live_snapshot_preserves_restrictive_sqlite_mode(self):
+        config, _ = create_core_layout(self.root, plan=False)
+        (config / "session-store.db").chmod(0o600)
+        store = SessionSnapshotStore(self.root / "snapshots")
+        store._use_state_store = False
+        await store.save("test", config, live=True)
+        restored = self.root / "restored"
+        self.assertTrue(await store.restore("test", restored))
+        self.assertEqual(
+            stat.S_IMODE((restored / "session-store.db").stat().st_mode), 0o600
+        )
+
+    async def test_broken_declaration_created_during_packing_keeps_previous_snapshot(self):
+        config, workspace = create_core_layout(self.root, plan=False)
+        declaration = workspace / "continuation-files.json"
+        store = SessionSnapshotStore(self.root / "snapshots")
+        store._use_state_store = False
+        await store.save("test", config, live=True)
+        previous = store._path("test").read_bytes()
+        packed = False
+        original_is_symlink = Path.is_symlink
+        original_pack = snapshot_module._pack_selected
+
+        def pack_then_link(*args, **kwargs):
+            nonlocal packed
+            blob = original_pack(*args, **kwargs)
+            packed = True
+            return blob
+
+        with patch.object(
+            snapshot_module, "_pack_selected", side_effect=pack_then_link
+        ), patch.object(
+            Path,
+            "is_symlink",
+            autospec=True,
+            side_effect=lambda path: (
+                (packed and path == declaration) or original_is_symlink(path)
+            ),
+        ), self.assertRaisesRegex(RuntimeError, "changed to an invalid file"):
+            await store.save("test", config, live=True)
+        self.assertEqual(store._path("test").read_bytes(), previous)
+
     async def test_broken_declaration_symlink_is_not_treated_as_absent(self):
         config, workspace = create_core_layout(self.root, plan=False)
         declaration = workspace / "continuation-files.json"
@@ -625,6 +668,7 @@ class TaskCheckpointTests(unittest.IsolatedAsyncioTestCase):
             recovery_count=0,
             cancel=asyncio.Event(),
             shutdown=asyncio.Event(),
+            timeout_exceeded=False,
         )
         with patch.object(self.agent, "CopilotHarness", Harness), patch.object(
             self.agent, "_SNAPSHOT_STORE", snapshot
@@ -670,7 +714,7 @@ class TaskCheckpointTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("has_snapshot", call.args[1])
 
     async def test_oversized_checkpoint_does_not_set_snapshot_marker(self):
-        failure = SnapshotTooLargeError("5 MiB serialized JSON limit")
+        failure = SnapshotTooLargeError("1 MB serialized JSON limit")
         _, stream, state_store = await self.exercise_task(checkpoint_failure=failure)
         self.assertEqual(
             [frame["type"] for frame in stream.frames], ["turn_start", "turn_failed"]

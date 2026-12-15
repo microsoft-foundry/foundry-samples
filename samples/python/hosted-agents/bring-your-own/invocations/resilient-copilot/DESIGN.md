@@ -124,18 +124,12 @@ There are no new category stores, multi-item manifests or generation pointers.
 
 ### Value size and retention
 
-State Store stores JSON values inline up to 1 MiB. When subscription-scoped
-value offload is enabled, the service transparently stores larger values as
-managed Dataset versions backed by blobs, up to a 5 MiB serialized JSON maximum.
-Reads hydrate the original JSON through the same State Store API.
-
-The archive is compressed and base64-encoded; its JSON size, including
-base64 and JSON overhead, must stay within that maximum. Task attachments
-have a separate 10 MiB limit; it does not apply to State Store values.
-The sample does not provision
-Blob Storage or call Dataset APIs directly. A deployment with offload disabled
-can reject values above 1 MiB, and values above 5 MiB require another application
-storage design. Persistence failures must not be reported as completed work.
+Hosted snapshots are capped at the documented [1 MB State Store item limit](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-state-store).
+The limit applies to the serialized JSON value, including the base64-encoded
+archive, not just to the compressed archive. The sample does not provision
+Blob Storage. Applications that need larger snapshots should store the
+archive in Blob Storage and keep a reference in the State Store. Persistence
+failures must not be reported as completed work.
 
 Snapshot retention must cover the task's recovery window, not merely a short
 local demonstration. State Store item retention is write-sliding and separate
@@ -226,9 +220,9 @@ question ID and preserve its action and optional content.
 
 `accept` with empty content, `decline` and `cancel` are valid decisions.
 Before routing, validate the body session against the request's resolved
-session. The custom `/elicit` route binds to the configured hosted session, or
-the local `agent_session_id` query parameter when no host session is configured;
-body data cannot override this binding.
+session. Hosted callers answer through the invocation endpoint, which binds to
+the caller's session. The local `/elicit` shortcut accepts `agent_session_id`
+when no host session is configured. The body cannot override either binding.
 Unknown or stale question IDs must not be injected into another question's
 conversation. A recovered decision can be delivered as a structured message
 when the original Future no longer exists; the question may be asked again.

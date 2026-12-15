@@ -2,7 +2,7 @@
 
 Endpoints
 ---------
-``POST /invocations``  body ``{"input": "...", "mode": "immediate"|"enqueue"?}``
+``POST /invocations``  JSON string, or ``{"input": "...", "mode": "immediate"|"enqueue"?}``
     * No active turn on this session → starts (or resumes) the resilient task.
     * Active turn on this session → delivers the input to the *live* Copilot
       session as steering (``mode="immediate"``, redirects the current turn) or
@@ -17,7 +17,8 @@ Endpoints
       drop or a container crash before live-tailing.
     * Otherwise → JSON snapshot of the task's status / metadata.
 
-``POST /elicit``  body ``{"session_id","elicitation_id","action","content"?}``
+``POST /invocations`` (or local ``POST /elicit``)
+    Body: ``{"session_id","elicitation_id","action","content"?}``.
     Answers a human-in-the-loop pause. If the elicitation is still parked in
     this process, the answer resolves it directly; if it was raised in a
     pre-crash lifetime (no live Future), the answer is delivered to the resumed
@@ -141,17 +142,6 @@ def _validate_elicitation_id(value: Any) -> str:
     return value
 
 
-def _request_prompt(data: dict[str, Any]) -> str:
-    for field in ("input", "prompt", "message", "query"):
-        if field not in data:
-            continue
-        value = data[field]
-        if not isinstance(value, str):
-            raise ValueError(f"{field} must be a string")
-        return value.strip()
-    return ""
-
-
 def _session_id(request: Request) -> str:
     """Resolve the caller's session; the query parameter is only a local fallback."""
     return (
@@ -189,22 +179,20 @@ async def _sse_from_stream(
 @app.invoke_handler
 async def handle_invoke(request: Request) -> Response:
     """Start / resume a turn, or steer / queue a live one."""
-    body = await request.body()
     try:
-        data = json.loads(body) if body else {}
-        if not isinstance(data, dict):
-            raise ValueError("body is not a JSON object")
-    except (json.JSONDecodeError, ValueError):
-        data = {}
-    try:
-        prompt = _request_prompt(data)
-    except ValueError as exc:
-        return _invalid_session_response(exc)
+        body = await request.json()
+    except ValueError:
+        body = None
+    data = body if isinstance(body, dict) else {}
+    if "elicitation_id" in data:
+        return await handle_elicit(request)
+    prompt = body if isinstance(body, str) else data.get("input")
+    prompt = prompt.strip() if isinstance(prompt, str) else ""
     if not prompt:
         return JSONResponse(
             {
                 "error": "invalid_request",
-                "message": 'Request body must be a JSON object with a non-empty "input" string.',
+                "message": 'Send a non-empty JSON string or an object with a non-empty "input" string.',
             },
             status_code=400,
         )
