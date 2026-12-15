@@ -1,0 +1,5 @@
+name: Calendar Assistant Autopilot
+description: Bounded calendar briefings, availability, and confirmed meeting creation for an assigned manager.
+
+build: "pip install -r requirements.txt"
+validate: "python -m compileall -q agent main.py"

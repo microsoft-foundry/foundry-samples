@@ -1,10 +1,10 @@
 ## Repository publication routing
 
-- `microsoft-foundry/foundry-samples` is the sole venue for work intended for publication. Contributions use the normal public pull request path and existing repository checks; a maintainer initiates the merge.
+- `microsoft-foundry/foundry-samples` is the sole venue for work intended for publication. Contributions use the normal public pull request path and existing repository checks. The team that owns the affected feature or area reviews the change and handles merging; a maintainer initiates the merge.
 - Do not redirect contributors to or recreate publishable work in `microsoft-foundry/foundry-samples-pr`.
 - If a contributor lacks the required access to create the appropriate public-repository branch, surface that clearly and pause for repository-maintainer guidance. Do not invent an alternate publication route.
 - Do not propose private staging as a contributor path or recreate retired destructive behavior such as reverse mirroring, replay, `force_full`, direct-public-main publication, or unverified reseeding.
-- A manual private-to-public bridge exists only for authorized maintainers handling specifically approved internal content. Do not dispatch that bridge or initiate verified seed recovery without explicit operator authorization; normal publication work still starts as a public pull request.
+- All publication work, including maintainer work, starts as a pull request in this public repository. There is no private-to-public bridge or seed-recovery path; do not propose or attempt one.
 
 ## Files owned by the AI Platform Docs team
 
