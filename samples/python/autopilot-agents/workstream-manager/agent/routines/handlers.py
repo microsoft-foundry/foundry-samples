@@ -10,6 +10,7 @@ from ..common import (
     _load_state,
     _save_meeting_changes,
     _save_schedule,
+    _scope_lock,
     _settings,
     _utc_now,
     deployed_agent_name,
@@ -75,10 +76,11 @@ async def handle_routine(
     meetings: MeetingHandlers,
 ) -> None:
     observed_at = _utc_now()
-    state = await _load_state(context, turn)
-    before = state.model_copy(deep=True)
-    schedule = state.weekly_schedule
     scope = _routine_scope(context)
+    async with _scope_lock(scope.scope_hash):
+        state = await _load_state(context, turn)
+    before = state.model_copy(deep=True)
+    schedule = state.schedules.get(scope.scope_hash)
     async with project_clients() as (project, model):
         if schedule is None:
             owned = await list_owned_routines(
@@ -151,4 +153,10 @@ async def handle_routine(
     await _save_meeting_changes(context, turn, before, state)
     await context.send_activity(report.markdown)
     if isinstance(schedule, OneTimeSchedule):
-        await _save_schedule(context, turn, None, expected=schedule)
+        await _save_schedule(
+            context,
+            turn,
+            scope.scope_hash,
+            None,
+            expected=schedule,
+        )

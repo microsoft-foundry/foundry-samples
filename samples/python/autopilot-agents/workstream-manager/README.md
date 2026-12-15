@@ -56,6 +56,13 @@ resource, project, and model deployment.
 
 ```powershell
 azd provision
+```
+
+Provisioning does not grant Azure roles. Before deployment, an administrator
+must arrange **Foundry Project Manager** access for the developer at the
+Foundry project scope.
+
+```powershell
 azd deploy
 azd ai agent show
 ```
@@ -76,7 +83,6 @@ The required permissions and responsible roles are:
 
 | Requirement | Who grants or configures it | Why it is needed |
 | --- | --- | --- |
-| Foundry project and model access | Azure subscription or Foundry project administrator | Deploy and run the hosted agent and model. |
 | Blueprint approval | AI Administrator or Global Administrator | Make the published Autopilot available in the tenant. |
 | Delegated `WorkIQAgent.Ask` permission | AI Administrator or Global Administrator | Let the agent user read supported meeting resources through Work IQ. |
 | Teams transcript API access | Teams Administrator | Allow transcript retrieval for supported meetings. |
@@ -173,10 +179,10 @@ Avoid `azd down` when an environment reuses shared resources.
   same hired instance. Saved meeting notes are instance-wide and visible
   to anyone the platform allows to chat with that instance. There is no separate
   manager-only gate.
-- One recurring or one-time report schedule is supported per hired instance, and
-  a new schedule does not silently replace a different active one. A schedule is
-  owned by the personal chat and sender that created it, so use one personal
-  chat for schedules.
+- One recurring or one-time report schedule is supported per personal chat and
+  sender. A new schedule does not silently replace a different active one.
+- Scheduling changes are serialized within a running agent instance. They are
+  not coordinated across multiple hosted replicas.
 - The agent keeps the 20 most recent meetings with their extracted notes. A
   transcript with more than eight segments or 120,000 characters, or an
   incomplete one, is skipped rather than partly used.
@@ -191,7 +197,8 @@ Avoid `azd down` when an environment reuses shared resources.
 - Last week is the previous calendar week, Monday 00:00 up to the next Monday.
   A rolling number of days ends at the request time and includes the current
   partial day. The time zone is the explicit IANA zone, then the Teams zone,
-  then the saved schedule zone, with UTC only for a rolling draft that has none.
+  then this chat's saved schedule zone, with UTC only for a rolling draft that
+  has none.
 - Scheduled updates are not guaranteed to be sent exactly once, so a repeated
   trigger can send an update again. Pausing a schedule cannot recall an update
   already in progress.

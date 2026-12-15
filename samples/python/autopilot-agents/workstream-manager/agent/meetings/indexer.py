@@ -241,19 +241,10 @@ class MeetingIndexer:
             for item in self.state.occurrences.values()
         ):
             raise ValueError("A prior meeting occurrence has no observed end.")
-        meeting_id = None
-        try:
-            meeting_id = (await self.workiq.meeting_in_chat(join_url, chat_id))["id"]
-        except WorkIQError as error:
-            logger.warning(
-                "Meeting start retained with deferred Work IQ binding: "
-                "status=%s code=%s correlation_id=%s",
-                error.status, error.code, error.correlation_id,
-            )
         source_url = f"https://teams.microsoft.com/l/chat/{quote(chat_id, safe='')}/conversations"
         self.state.occurrences[occurrence_id] = MeetingOccurrence(
             occurrence_id=occurrence_id,
-            meeting_id=meeting_id,
+            meeting_id=None,
             chat_id=chat_id,
             join_url=join_url,
             started_at=started_at,

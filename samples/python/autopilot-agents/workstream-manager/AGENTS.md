@@ -45,20 +45,24 @@ sandboxes. `_state_lock` coordinates only turns in one Python process; it is not
 a deployment-wide or distributed lock.
 
 Instance state is shared across meeting and personal chats. Do not restore
-last-writer-wins whole-document saves after provider calls. Schedule, stop, and
-status paths reload storage and update only `weekly_schedule`. Meeting lifecycle
-and refresh paths reload storage and upsert only the occurrence and evidence
-records changed by that turn, then apply the same oldest-first retention trim as
-the meeting indexer. Retention must evict an occurrence and its evidence
-together where both exist, preserve ended occurrences still waiting for a
-transcript, and keep existing evidence without an occurrence until normal
-evidence eviction. A one-time delivery or status read clears its saved schedule
-only when the reloaded value still matches the schedule that was handled; stop
-remains an unconditional clear after a confirmed pause or not-found result.
-Never repeat a Routine write or Teams send because of a storage conflict. The
-remaining cross-process read-merge-write window is a known limitation: two
-processes that reload before either writes can drop each other's different
-records.
+last-writer-wins whole-document saves after provider calls. Schedules are keyed
+by the Routine scope hash for the authenticated sender and personal chat.
+Schedule, stop, and status paths take that scope's process-local lock before
+loading state and hold it through the provider operation and local save. Status
+never writes state. Stop clears only the matching saved entry, and only a
+matching one-time delivery clears its entry after sending. Routine delivery
+takes the same scope lock only for its initial state snapshot.
+
+Meeting lifecycle and refresh paths reload storage and upsert only the
+occurrence and evidence records changed by that turn, then apply the same
+oldest-first retention trim as the meeting indexer. Retention must evict an
+occurrence and its evidence together where both exist, preserve ended
+occurrences still waiting for a transcript, and keep existing evidence without
+an occurrence until normal evidence eviction. Never repeat a Routine write or
+Teams send because of a storage conflict. Process-local scope locks do not
+coordinate multiple hosted replicas. The remaining cross-process
+read-merge-write window is a known limitation: two processes that reload before
+either writes can drop each other's different records.
 
 ## Compatibility
 

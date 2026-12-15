@@ -29,6 +29,7 @@ from .common import (
     _load_state,
     _save_meeting_changes,
     _save_schedule,
+    _scope_lock,
     _settings,
     _utc_now,
     project_clients,
@@ -313,7 +314,7 @@ def _named_time_zone(value: str | None) -> str | None:
 
 def _trusted_time_zone(
     explicit: str | None,
-    state: WorkstreamState,
+    schedule: WeeklySchedule | OneTimeSchedule | None,
     activity: object,
 ) -> str | None:
     if explicit is not None:
@@ -326,19 +327,19 @@ def _trusted_time_zone(
         current = None
     if current is not None:
         return current
-    if state.weekly_schedule is not None:
-        return state.weekly_schedule.time_zone
+    if schedule is not None:
+        return schedule.time_zone
     return None
 
 
 def _report_window(
     intent: DraftIntent,
-    state: WorkstreamState,
+    schedule: WeeklySchedule | OneTimeSchedule | None,
     activity: object,
     *,
     reference: datetime,
 ) -> ReportWindow | None:
-    time_zone = _trusted_time_zone(intent.time_zone, state, activity)
+    time_zone = _trusted_time_zone(intent.time_zone, schedule, activity)
     if time_zone is None:
         if intent.period.kind != "rolling_days":
             return None
@@ -454,6 +455,17 @@ async def _classify_request(
         )
 
 
+def _saved_schedule(
+    context: TurnContext,
+    state: WorkstreamState,
+) -> WeeklySchedule | OneTimeSchedule | None:
+    try:
+        scope_hash = _routine_scope(context).scope_hash
+    except (KeyError, ValueError):
+        return None
+    return state.schedules.get(scope_hash)
+
+
 async def handle_direct_message(
     context: TurnContext, turn: WorkstreamTurnState,
     *,
@@ -496,11 +508,11 @@ async def handle_direct_message(
         await context.send_activity(answer)
         return
 
-    state = await _load_state(context, turn)
     if isinstance(intent, DraftIntent):
+        state = await _load_state(context, turn)
         window = _report_window(
             intent,
-            state,
+            _saved_schedule(context, state),
             context.activity,
             reference=requested_at,
         )
@@ -530,176 +542,186 @@ async def handle_direct_message(
         await context.send_activity(report.markdown)
         return
 
-    if isinstance(intent, (ScheduleIntent, OneShotIntent)):
-        time_zone = _trusted_time_zone(
-            intent.time_zone, state, context.activity,
-        )
-        if time_zone is None:
-            await context.send_activity(
-                SCHEDULE_TIME_ZONE_REQUIRED_TEXT,
+    scope = _routine_scope(context)
+    async with _scope_lock(scope.scope_hash):
+        state = await _load_state(context, turn)
+        saved_schedule = state.schedules.get(scope.scope_hash)
+
+        if isinstance(intent, (ScheduleIntent, OneShotIntent)):
+            time_zone = _trusted_time_zone(
+                intent.time_zone, saved_schedule, context.activity,
             )
-            return
-        if isinstance(intent, OneShotIntent):
-            at = intent.at.replace(microsecond=0)
-            if at <= _utc_now():
+            if time_zone is None:
                 await context.send_activity(
-                    "That delivery time is no longer in the future. "
-                    "No scheduled update was changed. Send a new future request."
+                    SCHEDULE_TIME_ZONE_REQUIRED_TEXT,
                 )
                 return
-            proposed = OneTimeSchedule(
-                kind="one_shot",
-                at=at,
-                time_zone=time_zone,
-                summary=_one_time_label(at, time_zone),
-                report_period=intent.report_period,
-                focus=intent.focus,
-            )
-        else:
-            proposed = WeeklySchedule(
-                cron=intent.cron,
-                time_zone=time_zone,
-                summary=intent.summary,
-                report_period=intent.report_period,
-                focus=intent.focus,
-            )
-        scope, spec = _routine_spec(context, proposed)
-        async with project_clients() as (project, _):
-            outcome = await ensure_enabled(project.beta.routines, scope, spec)
-        if outcome in {
-            RoutineOutcome.CREATED,
-            RoutineOutcome.REENABLED,
-            RoutineOutcome.ALREADY_ENABLED,
-        }:
-            await _save_schedule(context, turn, proposed)
-            if isinstance(proposed, OneTimeSchedule):
-                action = {
-                    RoutineOutcome.CREATED: "scheduled",
-                    RoutineOutcome.REENABLED: "scheduled again",
-                    RoutineOutcome.ALREADY_ENABLED: "already scheduled",
-                }[outcome]
-                await context.send_activity(
-                    f"One-time update {action}: {proposed.summary} "
-                    f"({_schedule_labels(proposed)}). It will create a "
-                    "fresh report at delivery time."
+            if isinstance(intent, OneShotIntent):
+                at = intent.at.replace(microsecond=0)
+                if at <= _utc_now():
+                    await context.send_activity(
+                        "That delivery time is no longer in the future. "
+                        "No scheduled update was changed. Send a new future request."
+                    )
+                    return
+                proposed = OneTimeSchedule(
+                    kind="one_shot",
+                    at=at,
+                    time_zone=time_zone,
+                    summary=_one_time_label(at, time_zone),
+                    report_period=intent.report_period,
+                    focus=intent.focus,
                 )
             else:
-                action = {
-                    RoutineOutcome.CREATED: "are active",
-                    RoutineOutcome.REENABLED: "are active again",
-                    RoutineOutcome.ALREADY_ENABLED: "are already active",
-                }[outcome]
-                await context.send_activity(
-                    f"Recurring updates {action}: {proposed.summary} "
-                    f"({proposed.time_zone}, "
-                    f"{_schedule_labels(proposed)}). "
-                    "Each run will check for new meeting "
-                    "transcripts and create a fresh update."
+                proposed = WeeklySchedule(
+                    cron=intent.cron,
+                    time_zone=time_zone,
+                    summary=intent.summary,
+                    report_period=intent.report_period,
+                    focus=intent.focus,
                 )
-        elif outcome is RoutineOutcome.DIFFERENT_ACTIVE:
-            await context.send_activity(
-                "A different scheduled update is already active. Pause scheduled "
-                "updates first, then send the new complete request."
-            )
-        elif outcome is RoutineOutcome.CONFLICT:
-            await context.send_activity(
-                "I found conflicting schedule records, so I didn't change "
-                "anything. Check scheduled update status before trying again."
-            )
-        elif outcome is RoutineOutcome.FAILED:
-            await context.send_activity(
-                "I couldn't save that scheduled update. Check scheduled update "
-                "status before trying again."
-            )
-        else:
-            await context.send_activity(
-                "I can't confirm the result yet. Check scheduled update status "
-                "before trying again."
-            )
-        return
+            _, spec = _routine_spec(context, proposed)
+            async with project_clients() as (project, _):
+                outcome = await ensure_enabled(project.beta.routines, scope, spec)
+            if outcome in {
+                RoutineOutcome.CREATED,
+                RoutineOutcome.REENABLED,
+                RoutineOutcome.ALREADY_ENABLED,
+            }:
+                await _save_schedule(
+                    context,
+                    turn,
+                    scope.scope_hash,
+                    proposed,
+                )
+                if isinstance(proposed, OneTimeSchedule):
+                    action = {
+                        RoutineOutcome.CREATED: "scheduled",
+                        RoutineOutcome.REENABLED: "scheduled again",
+                        RoutineOutcome.ALREADY_ENABLED: "already scheduled",
+                    }[outcome]
+                    await context.send_activity(
+                        f"One-time update {action}: {proposed.summary} "
+                        f"({_schedule_labels(proposed)}). It will create a "
+                        "fresh report at delivery time."
+                    )
+                else:
+                    action = {
+                        RoutineOutcome.CREATED: "are active",
+                        RoutineOutcome.REENABLED: "are active again",
+                        RoutineOutcome.ALREADY_ENABLED: "are already active",
+                    }[outcome]
+                    await context.send_activity(
+                        f"Recurring updates {action}: {proposed.summary} "
+                        f"({proposed.time_zone}, "
+                        f"{_schedule_labels(proposed)}). "
+                        "Each run will check for new meeting "
+                        "transcripts and create a fresh update."
+                    )
+            elif outcome is RoutineOutcome.DIFFERENT_ACTIVE:
+                await context.send_activity(
+                    "A different scheduled update is already active. Pause scheduled "
+                    "updates first, then send the new complete request."
+                )
+            elif outcome is RoutineOutcome.CONFLICT:
+                await context.send_activity(
+                    "I found conflicting schedule records, so I didn't change "
+                    "anything. Check scheduled update status before trying again."
+                )
+            elif outcome is RoutineOutcome.FAILED:
+                await context.send_activity(
+                    "I couldn't save that scheduled update. Check scheduled update "
+                    "status before trying again."
+                )
+            else:
+                await context.send_activity(
+                    "I can't confirm the result yet. Check scheduled update status "
+                    "before trying again."
+                )
+            return
 
-    if isinstance(intent, StopIntent):
-        scope = _routine_scope(context)
+        if isinstance(intent, StopIntent):
+            spec = (
+                _routine_spec(context, saved_schedule)[1]
+                if saved_schedule else None
+            )
+            async with project_clients() as (project, _):
+                outcome = await disable(project.beta.routines, scope, spec)
+            if (
+                saved_schedule is not None
+                and outcome in {RoutineOutcome.DISABLED, RoutineOutcome.NOT_FOUND}
+            ):
+                await _save_schedule(
+                    context,
+                    turn,
+                    scope.scope_hash,
+                    None,
+                    expected=saved_schedule,
+                )
+            message = {
+                RoutineOutcome.DISABLED: (
+                    "Scheduled updates are paused. A delivery that was already "
+                    "running may still finish."
+                ),
+                RoutineOutcome.NOT_FOUND: "No active report delivery is scheduled.",
+                RoutineOutcome.DIFFERENT_ACTIVE: (
+                    "I found a different active schedule than the saved settings, "
+                    "so I didn't pause it. Nothing was changed."
+                ),
+                RoutineOutcome.CONFLICT: (
+                    "I couldn't pause scheduled updates because I found conflicting "
+                    "schedule records. Nothing was changed."
+                ),
+                RoutineOutcome.FAILED: (
+                    "I couldn't check or pause scheduled updates. "
+                    "No change was confirmed."
+                ),
+                RoutineOutcome.UNCERTAIN: (
+                    "I couldn't confirm whether scheduled updates were paused. "
+                    "Check scheduled update status before trying again."
+                ),
+            }.get(outcome, "I couldn't confirm the scheduled update state.")
+            await context.send_activity(message)
+            return
+
         spec = (
-            _routine_spec(context, state.weekly_schedule)[1]
-            if state.weekly_schedule else None
+            _routine_spec(context, saved_schedule)[1]
+            if saved_schedule else None
         )
         async with project_clients() as (project, _):
-            outcome = await disable(project.beta.routines, scope, spec)
-        if (
-            state.weekly_schedule is not None
-            and outcome in {RoutineOutcome.DISABLED, RoutineOutcome.NOT_FOUND}
-        ):
-            await _save_schedule(context, turn, None)
-        message = {
-            RoutineOutcome.DISABLED: (
-                "Scheduled updates are paused. A delivery that was already "
-                "running may still finish."
-            ),
-            RoutineOutcome.NOT_FOUND: "No active report delivery is scheduled.",
-            RoutineOutcome.DIFFERENT_ACTIVE: (
-                "I found a different active schedule than the saved settings, "
-                "so I didn't pause it. Nothing was changed."
-            ),
-            RoutineOutcome.CONFLICT: (
-                "I couldn't pause scheduled updates because I found conflicting "
-                "schedule records. Nothing was changed."
-            ),
-            RoutineOutcome.FAILED: (
-                "I couldn't check or pause scheduled updates. "
-                "No change was confirmed."
-            ),
-            RoutineOutcome.UNCERTAIN: (
-                "I couldn't confirm whether scheduled updates were paused. "
-                "Check scheduled update status before trying again."
-            ),
-        }.get(outcome, "I couldn't confirm the scheduled update state.")
-        await context.send_activity(message)
-        return
-
-    scope = _routine_scope(context)
-    spec = (
-        _routine_spec(context, state.weekly_schedule)[1]
-        if state.weekly_schedule else None
-    )
-    async with project_clients() as (project, _):
-        outcome = await status(project.beta.routines, scope, spec)
-    if outcome in {RoutineOutcome.NOT_FOUND, RoutineOutcome.DISABLED}:
-        schedule_status = "Scheduled updates: off."
-        if isinstance(state.weekly_schedule, OneTimeSchedule):
-            await _save_schedule(
-                context, turn, None, expected=state.weekly_schedule,
-            )
-    elif outcome is RoutineOutcome.ALREADY_ENABLED:
-        if isinstance(state.weekly_schedule, OneTimeSchedule):
+            outcome = await status(project.beta.routines, scope, spec)
+        if outcome in {RoutineOutcome.NOT_FOUND, RoutineOutcome.DISABLED}:
+            schedule_status = "Scheduled updates: off."
+        elif outcome is RoutineOutcome.ALREADY_ENABLED:
+            if isinstance(saved_schedule, OneTimeSchedule):
+                schedule_status = (
+                    f"One-time update is scheduled: "
+                    f"{saved_schedule.summary} "
+                    f"({_schedule_labels(saved_schedule)})."
+                )
+            else:
+                schedule_status = (
+                    f"Recurring updates are active: {saved_schedule.summary} "
+                    f"({saved_schedule.time_zone}, "
+                    f"{_schedule_labels(saved_schedule)})."
+                    if saved_schedule else "Scheduled updates are active."
+                )
+        elif outcome is RoutineOutcome.DIFFERENT_ACTIVE:
             schedule_status = (
-                f"One-time update is scheduled: "
-                f"{state.weekly_schedule.summary} "
-                f"({_schedule_labels(state.weekly_schedule)})."
+                "A scheduled update different from the saved settings is active."
+            )
+        elif outcome is RoutineOutcome.CONFLICT:
+            schedule_status = (
+                "I couldn't confirm scheduled update status because I found "
+                "conflicting schedule records."
             )
         else:
-            schedule_status = (
-                f"Recurring updates are active: {state.weekly_schedule.summary} "
-                f"({state.weekly_schedule.time_zone}, "
-                f"{_schedule_labels(state.weekly_schedule)})."
-                if state.weekly_schedule else "Scheduled updates are active."
-            )
-    elif outcome is RoutineOutcome.DIFFERENT_ACTIVE:
-        schedule_status = (
-            "A scheduled update different from the saved settings is active."
+            schedule_status = "I couldn't read scheduled update status."
+        await context.send_activity(
+            f"{schedule_status}\n\n"
+            "Send `Draft this week's update` or "
+            "`Draft the last seven days` to create a fresh update."
         )
-    elif outcome is RoutineOutcome.CONFLICT:
-        schedule_status = (
-            "I couldn't confirm scheduled update status because I found "
-            "conflicting schedule records."
-        )
-    else:
-        schedule_status = "I couldn't read scheduled update status."
-    await context.send_activity(
-        f"{schedule_status}\n\n"
-        "Send `Draft this week's update` or "
-        "`Draft the last seven days` to create a fresh update."
-    )
 
 
 async def on_error(context: TurnContext, error: Exception) -> None:

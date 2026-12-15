@@ -25,6 +25,7 @@ from .state import (
 
 DEFAULT_AGENT_NAME = "workstream-manager-autopilot"
 _state_lock = asyncio.Lock()
+_scope_locks: dict[str, asyncio.Lock] = {}
 _SCHEDULE_EXPECTATION_UNSET = object()
 
 
@@ -38,6 +39,10 @@ def deployed_agent_name() -> str:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _scope_lock(scope_hash: str) -> asyncio.Lock:
+    return _scope_locks.setdefault(scope_hash, asyncio.Lock())
 
 
 def _settings() -> tuple[str, str, str, str]:
@@ -76,6 +81,7 @@ async def _load_state(
 async def _save_schedule(
     context: TurnContext,
     turn: WorkstreamTurnState,
+    scope_hash: str,
     schedule: WeeklySchedule | OneTimeSchedule | None,
     *,
     expected: WeeklySchedule | OneTimeSchedule | None | object = (
@@ -87,10 +93,13 @@ async def _save_schedule(
         current = load_workstream_state(turn)
         if (
             expected is not _SCHEDULE_EXPECTATION_UNSET
-            and current.weekly_schedule != expected
+            and current.schedules.get(scope_hash) != expected
         ):
             return False
-        current.weekly_schedule = schedule
+        if schedule is None:
+            current.schedules.pop(scope_hash, None)
+        else:
+            current.schedules[scope_hash] = schedule
         await _write_state(context, turn, current)
     return True
 

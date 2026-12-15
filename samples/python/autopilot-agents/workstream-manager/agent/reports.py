@@ -839,10 +839,10 @@ def _section(
     return [
         "", f"## {title}",
         *(
-            f"- {_render_claim(
+            "- " + _render_claim(
                 item.text, item.source_ids, source_urls, source_dates,
                 source_numbers, zone,
-            )}"
+            )
             for item in items
         ),
     ]

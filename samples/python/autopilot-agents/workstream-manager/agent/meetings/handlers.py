@@ -89,8 +89,13 @@ class MeetingHandlers:
         self, context: TeamsTurnContext, turn: WorkstreamTurnState,
         event: MeetingStartEventValue,
     ) -> None:
-        async with self.indexer(context, turn) as (indexer, _):
-            await indexer.start(event, meeting_chat_id(context.activity, event))
+        state = await _load_state(context, turn)
+        before = state.model_copy(deep=True)
+        await MeetingIndexer(state, None, None).start(
+            event,
+            meeting_chat_id(context.activity, event),
+        )
+        await _save_meeting_changes(context, turn, before, state)
 
     async def end(
         self, context: TeamsTurnContext, turn: WorkstreamTurnState,

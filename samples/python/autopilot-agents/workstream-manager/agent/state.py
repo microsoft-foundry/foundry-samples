@@ -130,7 +130,9 @@ class OneTimeSchedule(StrictModel):
 class WorkstreamState(StrictModel):
     occurrences: dict[str, MeetingOccurrence] = Field(default_factory=dict)
     meeting_evidence: dict[str, MeetingEvidence] = Field(default_factory=dict)
-    weekly_schedule: WeeklySchedule | OneTimeSchedule | None = None
+    schedules: dict[str, WeeklySchedule | OneTimeSchedule] = Field(
+        default_factory=dict,
+    )
 
 
 class InstanceState(AgentState):
