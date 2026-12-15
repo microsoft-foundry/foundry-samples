@@ -122,17 +122,20 @@ class ChangeAssignee(Contract):
     action: Literal["assign"]
     target_id: PositiveInt | None
     assignee: IdentityText
+    expected_type: ShortText | None = None
 
 
 class ClearAssignee(Contract):
     action: Literal["unassign"]
     target_id: PositiveInt | None
+    expected_type: ShortText | None = None
 
 
 class AddComment(Contract):
     action: Literal["comment"]
     target_id: PositiveInt | None
     text: Annotated[str, Field(min_length=1, max_length=4000)]
+    expected_type: ShortText | None = None
 
 
 class ChangeRequest(Contract):

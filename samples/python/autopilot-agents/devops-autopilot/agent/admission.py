@@ -192,7 +192,8 @@ def validate_source(message: str, intent: Intent, *, query_only: bool = False) -
     request = intent.request if isinstance(intent, (ReadRequest, ChangeRequest, ConnectionRequest)) else intent
     expected_type = (intent.work_item_type if isinstance(intent, CreateRequest) else
                      request.expected_type if isinstance(request, (ReadItems, ReadHistory, ReadComments,
-                         ChangeFields, ChangeColumn, LifecycleRequest)) else None)
+                         ChangeFields, ChangeColumn, ChangeAssignee, ClearAssignee, AddComment,
+                         LifecycleRequest)) else None)
     values = _literal_values(intent)
     source_validator = LiteralSourceValidator(message, values, expected_type, unwrap=(
         not isinstance(intent, (Answer, ConnectionRequest)) and not isinstance(request, ReadInfo)

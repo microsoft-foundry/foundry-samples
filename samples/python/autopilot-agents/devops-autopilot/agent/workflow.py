@@ -542,6 +542,7 @@ class DevOpsWorkflow:
             raise IdempotencyError("Request ownership is required before adding a comment.")
         await self._connect(resources)
         source = await self.ado.activity_target(proposal.target_id)
+        require_item_type(source, proposal.expected_type)
         try:
             result = await self.ado.add_comment(source, proposal.text)
         except Conflict:
@@ -635,6 +636,8 @@ class DevOpsWorkflow:
         target = await self.ado.get_scoped(proposal.target_id)
         if isinstance(proposal, ChangeFields) and proposal.expected_type is not None and proposal.expected_type.casefold() != target.item_type.casefold():
             raise AdmissionError("The requested type differs from the actual target type.")
+        if isinstance(proposal, (ChangeAssignee, ClearAssignee)):
+            require_item_type(target, proposal.expected_type)
         if ASSIGNED_TO in fields:
             projected = await self.ado.get_item(target.id, expected_type=target.item_type, assignment=True)
             require_same_target(target, projected)
