@@ -55,7 +55,8 @@ def _quotes(message: str) -> list[tuple[int, int]]:
         backslashes = len(message[:index]) - len(message[:index].rstrip("\\"))
         if backslashes % 2:
             continue
-        if char in {"'", "\u2019"} and index and index + 1 < len(message) and message[index - 1].isalnum() and message[index + 1].isalnum():
+        if (char in {"'", "\u2019"} and index and message[index - 1].isalnum()
+                and (quote is None or message[index + 1:index + 2].isalnum())):
             continue
         if quote is None and char in pairs:
             quote, opening = pairs[char], index
@@ -149,7 +150,11 @@ class LiteralSourceValidator:
         canonical = (r"""(?:^|(?<=[\s([{<,;!?]))#?([0-9]+)"""
                      + r"""(?=$|\s|[)\]}>,:;!?"'\u201d\u2019`]|\.(?=$|\s|[)\]}>]))""")
         original = {(match.span(1), match[1]) for match in re.finditer(canonical, outside)}
+        quoted_values = [self.text[a + 1:b] for a, b in self.quotes]
         for value in sorted(self.values, key=len, reverse=True):
+            if re.fullmatch(r"#?[0-9]+", value) and value in quoted_values:
+                quoted_values.remove(value)
+                continue
             outside = (re.sub(r"(?<![\w#])" + re.escape(value) + r"(?!\w)", " " * len(value), outside)
                        if re.fullmatch(r"#?[0-9]+", value) else outside.replace(value, " " * len(value)))
         if priority is not None:
