@@ -815,10 +815,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         async for event in _events_until_stop_failure(harness.events(), watcher):
             if ctx.cancel.is_set() or ctx.shutdown.is_set():
                 stop_controls()
-            if slot.closing and isinstance(
-                event, (NativeInputRequest, ElicitationDecisionRequest)
-            ):
-                continue
+            if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
+                if slot.closing or not harness.claim_control(event):
+                    continue
             if isinstance(event, TodoCheckpointRequest):
                 try:
                     await save_snapshot(live=True)

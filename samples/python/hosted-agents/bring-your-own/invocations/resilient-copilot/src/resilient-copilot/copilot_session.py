@@ -134,6 +134,7 @@ class CopilotHarness:
         self._checkpoint_lock = asyncio.Lock()
         self._pending_checkpoints: set[asyncio.Future[None]] = set()
         self._pending_controls: set[asyncio.Future[dict[str, Any]]] = set()
+        self._claimed_controls: set[asyncio.Future[dict[str, Any]]] = set()
         self._accepting_controls = True
         self._stopping = False
         self._background = BackgroundWork()
@@ -264,14 +265,16 @@ class CopilotHarness:
 
     async def close(self) -> None:
         """Tear down the subscription and stop the CLI client."""
-        self._accepting_controls = False
+        self.stop_accepting_controls()
         for pending in self._pending_checkpoints:
             pending.cancel()
         for pending in self._pending_elicitation_requests:
             pending.cancel()
-        for pending in self._pending_controls:
+        for pending in self._claimed_controls:
             if not pending.done():
-                pending.set_exception(HarnessClosingError("Copilot harness is closing"))
+                pending.set_exception(
+                    RuntimeError("Copilot harness closed before control acknowledgement")
+                )
         for pending in self._pending_elicitations.values():
             pending.cancel()
         if self._unsubscribe is not None:
@@ -554,9 +557,21 @@ class CopilotHarness:
             return await future
         finally:
             self._pending_controls.discard(future)
+            self._claimed_controls.discard(future)
+
+    def claim_control(
+        self, request: NativeInputRequest | ElicitationDecisionRequest
+    ) -> bool:
+        """Transfer an unrejected request to the durable task consumer."""
+        future = request.acknowledged
+        if not self._accepting_controls or future.done():
+            return False
+        self._pending_controls.discard(future)
+        self._claimed_controls.add(future)
+        return True
 
     def stop_accepting_controls(self) -> None:
-        """Reject new control requests and unblock requests behind an idle."""
+        """Reject unclaimed controls without interrupting durable acknowledgements."""
         self._accepting_controls = False
         for pending in self._pending_controls:
             if not pending.done():

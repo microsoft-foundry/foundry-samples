@@ -427,6 +427,49 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HarnessClosingError):
             await pending
 
+    async def test_stop_only_rejects_unclaimed_controls(self):
+        for decision in (False, True):
+            with self.subTest(decision=decision):
+                harness = CopilotHarness()
+                if decision:
+                    accepted = asyncio.create_task(
+                        harness.queue_elicitation_decision("question", "accept", {})
+                    )
+                else:
+                    accepted = asyncio.create_task(
+                        harness.queue_input("claimed", "sent", "enqueue")
+                    )
+                await asyncio.sleep(0)
+                request = await harness._queue.get()
+                self.assertTrue(harness.claim_control(request))
+                queued = asyncio.create_task(
+                    harness.queue_input("unclaimed", "not sent", "enqueue")
+                )
+                await asyncio.sleep(0)
+
+                harness.stop_accepting_controls()
+
+                with self.assertRaises(HarnessClosingError):
+                    await queued
+                self.assertFalse(accepted.done())
+                receipt = {"status": "delivered"}
+                request.acknowledged.set_result(receipt)
+                self.assertEqual(await accepted, receipt)
+                self.assertFalse(harness._claimed_controls)
+                await harness.close()
+
+    async def test_close_does_not_make_claimed_controls_eligible_for_fallback(self):
+        harness = CopilotHarness()
+        pending = asyncio.create_task(harness.queue_input("input", "prompt", "enqueue"))
+        await asyncio.sleep(0)
+        harness.claim_control(await harness._queue.get())
+        await harness.close()
+        with self.assertRaisesRegex(
+            RuntimeError, "closed before control acknowledgement"
+        ) as error:
+            await pending
+        self.assertNotIsInstance(error.exception, HarnessClosingError)
+
     async def test_pinned_dispatcher_orders_idle_around_send_response(self):
         async def exercise(order):
             harness = CopilotHarness()
@@ -781,6 +824,12 @@ class QueueHarness:
 
     def discard_recovered_elicitation(self, elicitation_id):
         return None
+
+    def claim_control(self, request):
+        if not self.accepting or request.acknowledged.done():
+            return False
+        self.pending.discard(request.acknowledged)
+        return True
 
     def stop_accepting_controls(self):
         self.accepting = False
@@ -1273,6 +1322,83 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         stream.close.assert_awaited_once()
+
+    async def test_stop_during_native_input_snapshot_finishes_delivery_without_fallback(self):
+        for shutdown in (False, True):
+            with self.subTest(shutdown=shutdown):
+                snapshot_started = asyncio.Event()
+                snapshot_release = asyncio.Event()
+                initial_sent = asyncio.Event()
+                aborted = asyncio.Event()
+                context = self.context()
+                harness = CopilotHarness()
+                harness.start = AsyncMock()
+
+                async def send(prompt, **kwargs):
+                    initial_sent.set()
+                    return "message"
+
+                async def abort():
+                    aborted.set()
+                    harness._on_event(
+                        SimpleNamespace(type=SessionEventType.SESSION_IDLE)
+                    )
+
+                async def save(*args, **kwargs):
+                    snapshot_started.set()
+                    await snapshot_release.wait()
+
+                harness.send = AsyncMock(side_effect=send)
+                harness.session = SimpleNamespace(abort=AsyncMock(side_effect=abort))
+                config = self.root / "config" / session_storage_key("session")
+                workspace = config / "session-state" / "session"
+                workspace.mkdir(parents=True, exist_ok=True)
+                sqlite3.connect(config / "session-store.db").close()
+                sqlite3.connect(workspace / "session.db").close()
+                with patch.object(main.copilot_agent, "start", AsyncMock()) as start:
+                    task = asyncio.create_task(
+                        self.run_task(
+                            context=context,
+                            harness=lambda: harness,
+                            snapshot_side_effect=save,
+                        )
+                    )
+                    request = None
+                    try:
+                        await asyncio.wait_for(initial_sent.wait(), 2)
+                        request = asyncio.create_task(
+                            main.handle_invoke(
+                                HttpValidationTests.request(
+                                    {"input": "follow up", "input_id": "input-1"}
+                                )
+                            )
+                        )
+                        await asyncio.wait_for(snapshot_started.wait(), 2)
+                        (context.shutdown if shutdown else context.cancel).set()
+                        await asyncio.wait_for(aborted.wait(), 2)
+                        self.assertFalse(request.done())
+
+                        snapshot_release.set()
+                        response = await asyncio.wait_for(request, 2)
+                        await asyncio.wait_for(task, 2)
+
+                        self.assertEqual(response.status_code, 202)
+                        self.assertEqual(
+                            json.loads(response.body)["status"], "delivered"
+                        )
+                        self.assertEqual(
+                            [call.args[0] for call in harness.send.await_args_list],
+                            ["initial", "follow up"],
+                        )
+                        start.assert_not_awaited()
+                        self.assertFalse(harness._claimed_controls)
+                    finally:
+                        snapshot_release.set()
+                        pending = [task] + ([request] if request is not None else [])
+                        for item in pending:
+                            if not item.done():
+                                item.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
 
     async def test_native_input_waits_for_ready_and_is_durable_before_202(self):
         log = []

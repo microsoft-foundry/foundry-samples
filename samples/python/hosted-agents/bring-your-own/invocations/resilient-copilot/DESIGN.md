@@ -270,8 +270,12 @@ so clients can poll, reconnect to or cancel the turn that received the input.
 Explicit client cancellation winds down the current work without requesting
 automatic recovery. On cancellation or shutdown, stop accepting controls but
 continue handling queued internal events through the parent idle boundary so
-checkpoint acknowledgements are not stranded. Graceful process shutdown saves
-state and defers through `ctx.exit_for_recovery()` before terminating the
+checkpoint acknowledgements are not stranded.
+Consumer-owned controls finish their durable acknowledgements; only requests
+that have not been claimed may be rejected with a closing error and routed to
+another turn. This prevents shutdown during a post-send snapshot from
+redelivering an already-sent input. Graceful process shutdown saves state and
+defers through `ctx.exit_for_recovery()` before terminating the
 replay stream. If the CLI has not created its recovery databases and no snapshot
 has been promised, defer without snapshotting and keep the accepted input
 journal. Explicit cancellation also skips that unavailable snapshot, but
