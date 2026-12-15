@@ -283,9 +283,11 @@ clears the journal instead. Once a snapshot is promised, missing recovery files
 remain a failure. `TaskDeferred` is not a normal handler failure.
 
 The cancellation/shutdown watcher and its child waiters must be cancelled and
-awaited when a turn ends. A parent Copilot `session.error` is terminal even if
-no idle event follows; a subagent's error is reported to the parent and does
-not end the turn.
+awaited when a turn ends. Background inventory refreshes race against the
+harness stop signal; on abort, the event pump cancels and joins an in-flight
+refresh before draining queued events to parent idle. A parent Copilot
+`session.error` is terminal even if no idle event follows; a subagent's error
+is reported to the parent and does not end the turn.
 
 The crash-simulation hook exercises a hard process exit. It must not fire again
 on recovered entry merely because the resumed stream cursor exceeds its

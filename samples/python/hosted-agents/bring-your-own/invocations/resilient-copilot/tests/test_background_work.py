@@ -198,6 +198,63 @@ class HarnessDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received, [idle])
         self.assertFalse(tasks.listed.is_set())
 
+    async def test_abort_cancels_inflight_inventory_rpc_and_drains_parent_idle(self):
+        for operation in ("refresh", "list"):
+            with self.subTest(operation=operation):
+                harness, tasks = _harness_with_tasks()
+                started = asyncio.Event()
+                cleaned_up = asyncio.Event()
+
+                async def blocked():
+                    started.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        cleaned_up.set()
+
+                setattr(tasks, operation, blocked)
+                harness._background.refresh_required = True
+                received = []
+                draining = asyncio.create_task(_collect(harness.events(), received))
+                try:
+                    await asyncio.wait_for(started.wait(), 2)
+                    await harness.abort()
+                    idle = _event(SessionEventType.SESSION_IDLE)
+                    harness._on_event(idle)
+                    await asyncio.wait_for(draining, 2)
+
+                    self.assertTrue(cleaned_up.is_set())
+                    self.assertEqual(received, [idle])
+                    harness.session.abort.assert_awaited_once()
+                finally:
+                    draining.cancel()
+                    await asyncio.gather(draining, return_exceptions=True)
+
+    async def test_cancelled_event_consumer_cleans_up_inventory_refresh(self):
+        harness, tasks = _harness_with_tasks()
+        started = asyncio.Event()
+        cleaned_up = asyncio.Event()
+
+        async def blocked():
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleaned_up.set()
+
+        tasks.refresh = blocked
+        harness._background.refresh_required = True
+        draining = asyncio.create_task(_collect(harness.events(), []))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            draining.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await draining
+            self.assertTrue(cleaned_up.is_set())
+        finally:
+            draining.cancel()
+            await asyncio.gather(draining, return_exceptions=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -137,6 +137,7 @@ class CopilotHarness:
         self._claimed_controls: set[asyncio.Future[dict[str, Any]]] = set()
         self._accepting_controls = True
         self._stopping = False
+        self._stop_requested = asyncio.Event()
         self._background = BackgroundWork()
         self._credential: Any = None
         self._recovered_elicitations: list[dict[str, Any]] = []
@@ -376,7 +377,7 @@ class CopilotHarness:
         work = self._background
         while True:
             if not self._stopping and work.refresh_required and self._queue_empty():
-                await work.refresh(self.session)
+                await self._refresh_background()
             if self._queue_empty() and (
                 work.session_idle if self._stopping else work.completed()
             ):
@@ -395,6 +396,21 @@ class CopilotHarness:
             event = item.event if isinstance(item, IdleBoundary) else item
             work.observe(event)
             yield event
+
+    async def _refresh_background(self) -> None:
+        refresh = asyncio.create_task(self._background.refresh(self.session))
+        stopped = asyncio.create_task(self._stop_requested.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {refresh, stopped}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if refresh in done:
+                await refresh
+        finally:
+            for task in (refresh, stopped):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(refresh, stopped, return_exceptions=True)
 
     def _queue_empty(self) -> bool:
         return not self._deferred_events and self._queue.empty()
@@ -585,6 +601,7 @@ class CopilotHarness:
         """
         if not self._stopping:
             self._stopping = True
+            self._stop_requested.set()
             self._queue.put_nowait(_StopDraining())
         if self.session is not None:
             await self.session.abort()
