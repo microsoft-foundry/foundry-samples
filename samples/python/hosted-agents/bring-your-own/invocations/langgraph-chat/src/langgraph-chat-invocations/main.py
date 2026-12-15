@@ -65,7 +65,7 @@ if not os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING"):
     logger.warning(
         "APPLICATIONINSIGHTS_CONNECTION_STRING not set — traces will not be sent to "
         "Application Insights. Set it to enable local telemetry. "
-        "(This variable is auto-injected in hosted Foundry containers — do not declare it in agent.manifest.yaml.)"
+        "(This variable is auto-injected in hosted Foundry containers — do not declare it in azure.yaml.)"
     )
 
 
