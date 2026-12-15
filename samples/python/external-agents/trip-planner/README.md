@@ -16,8 +16,8 @@ Contoso Travel, its tools, and all data are fictional.
 | 4 | [04_annotate_traces.py](04_annotate_traces.py) | Annotate traces as a domain expert would | Preview |
 | 5 | [05_create_test_cases.py](05_create_test_cases.py) | Turn annotated traces into test cases with task-level rubrics | Preview |
 | 6 | [06_generate_shared_rubric.py](06_generate_shared_rubric.py) | Generate a shared rubric from the agent's job and its traces | GA |
-| 7 | [07_evaluate_continuously.py](07_evaluate_continuously.py) | Score a sample of production traces every hour, with a custom policy evaluator | GA (custom evaluator and intelligent sampling: preview) |
-| 8 | [08_run_golden_dataset.py](08_run_golden_dataset.py) | Run the golden dataset against an agent version and compare | GA (task-level rubric and custom evaluator: preview) |
+| 7 | [07_evaluate_continuously.py](07_evaluate_continuously.py) | Score a sample of production traces every hour, with a custom policy evaluator | GA (intelligent sampling: preview) |
+| 8 | [08_run_golden_dataset.py](08_run_golden_dataset.py) | Run the golden dataset against an agent version and compare | GA (task-level rubric: preview) |
 | 9 | [09_optimize_skill.py](09_optimize_skill.py) | Propose a skill from past traces with skill optimization, then review and test it | Preview |
 
 Supporting files: [travel_tools.py](travel_tools.py) (mock tools),
@@ -129,7 +129,7 @@ python 08_run_golden_dataset.py --instructions v1      # before
 python 08_run_golden_dataset.py --instructions v2      # after the fix
 ```
 
-- **Step 7** creates a custom evaluator (preview) that checks answers against
+- **Step 7** creates a custom evaluator that checks answers against
   the current policy, and an hourly evaluation rule that scores a sample of
   production traces with it and the shared rubric. Add `--smart-sampling` for
   intelligent sampling (preview). Delete it when you're done with `--delete`.
