@@ -790,6 +790,11 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 decision.get("content"),
             )
 
+        def stop_controls() -> None:
+            if not slot.closing:
+                slot.closing = True
+                harness.stop_accepting_controls()
+
         async def watch_stop() -> None:
             cancel_wait = asyncio.create_task(ctx.cancel.wait())
             shutdown_wait = asyncio.create_task(ctx.shutdown.wait())
@@ -798,6 +803,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     {cancel_wait, shutdown_wait},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
+                stop_controls()
                 await harness.abort()
             finally:
                 for child in (cancel_wait, shutdown_wait):
@@ -806,12 +812,13 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 await asyncio.gather(cancel_wait, shutdown_wait, return_exceptions=True)
 
         watcher = asyncio.create_task(watch_stop())
-        controls_stopped = False
         async for event in _events_until_stop_failure(harness.events(), watcher):
             if ctx.cancel.is_set() or ctx.shutdown.is_set():
-                if not controls_stopped:
-                    harness.stop_accepting_controls()
-                    controls_stopped = True
+                stop_controls()
+            if slot.closing and isinstance(
+                event, (NativeInputRequest, ElicitationDecisionRequest)
+            ):
+                continue
             if isinstance(event, TodoCheckpointRequest):
                 try:
                     await save_snapshot(live=True)
@@ -853,24 +860,20 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         shutting_down = ctx.shutdown.is_set() and not explicit_cancel
         cancelled = ctx.cancel.is_set() and not shutting_down
 
-        slot.closing = True
-        harness.stop_accepting_controls()
+        stop_controls()
         await harness.abort()
         await harness.close()
 
         if ctx.timeout_exceeded:
             raise TimeoutError("The Copilot turn exceeded its time limit.")
-        if shutting_down:
-            required_databases = (
-                config_dir / "session-store.db",
-                config_dir / "session-state" / session_id / "session.db",
-            )
-            if not state.get("has_snapshot") and not all(
-                path.is_file() for path in required_databases
-            ):
-                await persist_state()
-                return await ctx.exit_for_recovery()
-        await save_snapshot(live=True)
+        if (
+            not (shutting_down or cancelled)
+            or state.get("has_snapshot")
+            or snapshot_ready()
+        ):
+            await save_snapshot(live=True)
+        elif shutting_down:
+            await persist_state()
         if shutting_down:
             return await ctx.exit_for_recovery()
 

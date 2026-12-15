@@ -186,6 +186,18 @@ class HarnessDrainTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(draining, 2)
         harness.session.abort.assert_awaited_once()
 
+    async def test_abort_does_not_refresh_inventory_after_parent_idle(self):
+        harness, tasks = _harness_with_tasks()
+        await harness.abort()
+        idle = _event(SessionEventType.SESSION_IDLE)
+        harness._on_event(idle)
+
+        received = []
+        await asyncio.wait_for(_collect(harness.events(), received), 2)
+
+        self.assertEqual(received, [idle])
+        self.assertFalse(tasks.listed.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

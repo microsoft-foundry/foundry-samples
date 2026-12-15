@@ -1075,14 +1075,18 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 if False:
                     yield None
 
-        context = self.context(cancel=True, shutdown=True)
+        context = self.context(
+            cancel=True, shutdown=True, native_input_id="initial-input"
+        )
         agent.mark_client_cancel("session")
-        _, stream, _, _ = await self.run_task(
+        _, stream, state_store, snapshot = await self.run_task(
             context=context,
             harness=StopHarness,
             invocation_store=self.invocation_store,
         )
         context.exit_for_recovery.assert_not_awaited()
+        snapshot.save.assert_not_awaited()
+        self.assertEqual(state_store.value["input_journal"], [])
         self.assertIn("cancelled", [frame["type"] for frame in stream.frames])
         stream.close.assert_awaited_once()
         self.assertEqual(
@@ -1095,6 +1099,16 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 super().__init__()
                 self.checkpoint = None
                 self.events_finished = False
+                loop = asyncio.get_running_loop()
+                self.controls = (
+                    NativeInputRequest(
+                        "follow-up", "do not send", "enqueue", loop.create_future()
+                    ),
+                    ElicitationDecisionRequest(
+                        "question", "accept", {}, loop.create_future()
+                    ),
+                )
+                self.pending.update(control.acknowledged for control in self.controls)
 
             async def events(self):
                 while not self.abort.await_count:
@@ -1103,6 +1117,8 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     type="assistant.message",
                     to_dict=lambda: {"type": "assistant.message"},
                 )
+                for control in self.controls:
+                    yield control
                 self.checkpoint = TodoCheckpointRequest(
                     None, asyncio.get_running_loop().create_future()
                 )
@@ -1127,6 +1143,9 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         )
         harness = DrainingHarness.instances[-1]
         self.assertFalse(harness.accepting)
+        self.assertEqual(harness.sent, [("initial", None)])
+        for control in harness.controls:
+            self.assertIsInstance(control.acknowledged.exception(), HarnessClosingError)
         self.assertTrue(harness.checkpoint.acknowledged.done())
         self.assertIsNone(harness.checkpoint.acknowledged.result())
         harness.close.assert_awaited()

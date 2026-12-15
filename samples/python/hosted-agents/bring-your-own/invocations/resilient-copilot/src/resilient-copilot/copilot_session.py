@@ -372,14 +372,16 @@ class CopilotHarness:
         """
         work = self._background
         while True:
-            if work.refresh_required and self._queue_empty():
+            if not self._stopping and work.refresh_required and self._queue_empty():
                 await work.refresh(self.session)
             if self._queue_empty() and (
-                work.completed() or (self._stopping and work.session_idle)
+                work.session_idle if self._stopping else work.completed()
             ):
                 return
             try:
-                item = await self._next_event(work.poll_delay())
+                item = await self._next_event(
+                    None if self._stopping else work.poll_delay()
+                )
             except TimeoutError:
                 work.refresh_required = True
                 continue

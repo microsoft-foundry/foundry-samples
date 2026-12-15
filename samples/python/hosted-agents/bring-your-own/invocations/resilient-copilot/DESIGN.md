@@ -273,9 +273,10 @@ continue handling queued internal events through the parent idle boundary so
 checkpoint acknowledgements are not stranded. Graceful process shutdown saves
 state and defers through `ctx.exit_for_recovery()` before terminating the
 replay stream. If the CLI has not created its recovery databases and no snapshot
-has been promised, persist the accepted input journal and defer without
-snapshotting; once a snapshot is promised, missing recovery files remain a
-failure. `TaskDeferred` is not a normal handler failure.
+has been promised, defer without snapshotting and keep the accepted input
+journal. Explicit cancellation also skips that unavailable snapshot, but
+clears the journal instead. Once a snapshot is promised, missing recovery files
+remain a failure. `TaskDeferred` is not a normal handler failure.
 
 The cancellation/shutdown watcher and its child waiters must be cancelled and
 awaited when a turn ends. A parent Copilot `session.error` is terminal even if
