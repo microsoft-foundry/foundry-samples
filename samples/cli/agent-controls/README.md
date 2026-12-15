@@ -33,7 +33,7 @@ Additional role-assignment permission is required only when granting roles. Clas
 1. Open PowerShell in `samples\cli\agent-controls`, which contains `README.md` and the management scripts.
 1. Run `npm ci` to install the dependencies recorded in the lock file. Stop if installation fails.
 
-The samples use ARM API version `2026-11-15-preview`, Unified Moderate API version `2026-10-15-preview`, and hosted ACS manifest version `0.4.0-alpha.1`. Account creation alone doesn't enable the preview.
+The samples use ARM API version `2026-11-15-preview`, Unified Moderate API version `2026-09-01-preview`, and hosted ACS manifest version `0.4.0-alpha.1`. Account creation alone doesn't enable the preview.
 
 ## Configure live access
 
@@ -44,9 +44,54 @@ Set these environment variables before using the Node.js client for live evaluat
 | Setting | Required | Value |
 | --- | --- | --- |
 | `AGENT_CONTROL_ENDPOINT` | Yes | The serving account's HTTPS origin. |
-| `AGENT_CONTROL_ACCOUNT_ID` | Yes | The full ARM resource ID of the serving account. |
 | `AGENT_CONTROL_POLICY_ID` | Yes | The full ARM resource ID of the named policy. |
-| `AGENT_CONTROL_PRODUCER_ID` | No | Defaults to `AGENT_CONTROL_ACCOUNT_ID`. |
+
+### Request and response contract
+
+The JSON files in `requests` are Agent Hooks **host contexts**, not HTTP request bodies. The client converts them to Unified Moderate request bodies:
+
+- Send `policyId` in the JSON body. Do not URL-encode the ID inside JSON.
+- For `input` and `output`, `content` is nonempty plain text. Input uses the `user` role.
+- For `pre_tool_call`, `content` is a string containing the JSON-encoded arguments object; send `toolName` and `toolCallId` separately.
+- For `post_tool_call`, `content` is the JSON-encoded result; also send the original JSON-encoded `toolArguments`, tool identifiers, error flag, and optional duration. JSON-null results are not supported.
+- For model events, send `modelId`, optional `modelRequestId`, and a JSON-encoded object containing `messages`/optional `tools` or the model response. Lifecycle content is the JSON-encoded startup or shutdown object.
+
+For example, the client sends `requests/pre-tool.json` as follows, substituting the value of `AGENT_CONTROL_POLICY_ID`:
+
+```http
+POST {endpoint}/contentsafety/content:unifiedModerate?api-version=2026-09-01-preview
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{
+  "policyId": "<AGENT_CONTROL_POLICY_ID>",
+  "source": "pre_tool_call",
+  "content": "{\"order_id\":\"demo-001\",\"amount\":100}",
+  "toolName": "refund_order",
+  "toolCallId": "refund-1",
+  "context": {
+    "agentId": "support-agent",
+    "sessionId": "sample-tool",
+    "sequence": 2
+  }
+}
+```
+
+An illustrative allow response is:
+
+```json
+{
+  "verdict": "allowed",
+  "content": "{\"order_id\":\"demo-001\",\"amount\":100}",
+  "acsVerdict": { "decision": "allow" }
+}
+```
+
+`verdict` is `allowed` or `blocked`; `acsVerdict.decision` is `allow`, `deny`, or `transform`. For a transform, the client validates and uses the returned `content`. A deny remains blocked even when it includes approval metadata.
+
+The client does not send the original host values for fields such as `framework` and `timestamp`. The service reconstructs policy context from the request fields, so use policies compatible with that context.
+
+Model and lifecycle sources may not be enabled on every account; verify the demo on your account before rollout. The published API schema documents input, output, pre-tool, and post-tool sources. Unsupported events fail rather than being skipped. The documented full ARM policy ID was tested on one account. Hierarchy-enrolled accounts require policy names; this sample has not been qualified with that selector form. Do not silently substitute a name or policy binding for the configured selector.
 
 ## Policy templates
 
@@ -79,8 +124,6 @@ From the directory containing this README, install the client dependencies, conf
 npm ci
 if ($LASTEXITCODE -ne 0) { throw 'Sample dependency installation failed.' }
 $env:AGENT_CONTROL_ENDPOINT = $Endpoint
-$env:AGENT_CONTROL_ACCOUNT_ID = $AccountId
-$env:AGENT_CONTROL_PRODUCER_ID = $AccountId
 
 $Template = 'approved-tools'
 opa check --strict --ignore '*.json' ".\$Template"
@@ -208,7 +251,7 @@ Keep these files in the directory containing this README.
 
 | File | Purpose |
 | --- | --- |
-| [agent-control.mjs](./agent-control.mjs) | Submit an evaluation, validate its receipt, and gate an application action. |
+| [agent-control.mjs](./agent-control.mjs) | Convert a host context to a Unified Moderate request, validate the enforced result, and gate an application action. |
 | [agent-control.test.mjs](./agent-control.test.mjs) | Test the client with synthetic responses and a local test server. |
 | [demo.mjs](./demo.mjs) | Exercise all eight intervention points and demonstrate a blocked simulated refund. |
 | [evaluate.mjs](./evaluate.mjs) | Evaluate a request file without dispatching a tool or releasing output. |

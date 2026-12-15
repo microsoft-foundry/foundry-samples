@@ -1,11 +1,11 @@
 # toolbox.yaml
-# Defines the toolbox this agent consumes. Create it manually from the
-# sample root with:
-#   azd ai toolbox create my-toolbox --from-file \
-#     ./src/toolbox-langgraph/toolbox.yaml
+# Defines the toolbox this agent consumes. Upload the bundled skill first,
+# then create the toolbox from the sample root:
+#   azd ai skill create release-notes --file ./src/toolbox-langgraph/skill-src/release-notes --no-prompt
+#   azd ai toolbox create my-toolbox --from-file ./src/toolbox-langgraph/toolbox.yaml --no-prompt
 # The agent reads TOOLBOX_NAME (set to "my-toolbox") and connects to the
 # toolbox's MCP endpoint at runtime.
-description: Web search and Microsoft Learn behind one endpoint
+description: Web search, Microsoft Learn, and Agent Skills behind one endpoint
 tools:
   - type: web_search
     name: web_search
@@ -15,3 +15,5 @@ tools:
     server_label: mslearn
     server_url: https://learn.microsoft.com/api/mcp
     require_approval: never
+skills:
+  - name: release-notes
