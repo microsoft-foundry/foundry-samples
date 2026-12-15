@@ -43,6 +43,8 @@ import copilot_session as copilot_session_module
 from store import (
     SessionSnapshotStore,
     SnapshotTooLargeError,
+    InvocationIdConflictError,
+    InvocationStatusStore,
     _pack_dir,
     _unpack_dir,
     session_storage_key,
@@ -794,6 +796,15 @@ class FakeStateStore:
 class FakeInvocationStore:
     def __init__(self):
         self.records = {}
+        self.claims = {}
+
+    async def claim(self, invocation_id, owner):
+        if invocation_id in self.claims:
+            raise InvocationIdConflictError(invocation_id)
+        self.claims[invocation_id] = dict(owner)
+
+    async def release_claim(self, invocation_id):
+        self.claims.pop(invocation_id, None)
 
     async def get(self, invocation_id):
         value = self.records.get(invocation_id)
@@ -2629,6 +2640,120 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         submit.assert_not_awaited()
         start.assert_not_awaited()
 
+    async def test_concurrent_requests_cannot_share_an_invocation_id(self):
+        # Two sessions, same invocation id, neither has a status record yet.
+        submit_entered = asyncio.Event()
+        submit_release = asyncio.Event()
+
+        async def submit(*_args):
+            submit_entered.set()
+            await submit_release.wait()
+            return None
+
+        with patch.object(main, "submit_native_input", side_effect=submit), patch.object(
+            main.streams, "get_or_create", AsyncMock(return_value=SimpleNamespace())
+        ) as get_or_create, patch.object(main.copilot_agent, "start", AsyncMock()) as start:
+            first = asyncio.create_task(
+                main.handle_invoke(
+                    self.request({"input": "a"}, session_id="session-a", invocation_id="shared")
+                )
+            )
+            await asyncio.wait_for(submit_entered.wait(), 2)
+            second = await asyncio.wait_for(
+                main.handle_invoke(
+                    self.request(
+                        {"input": "b"}, session_id="session-b", invocation_id="shared"
+                    )
+                ),
+                2,
+            )
+            submit_release.set()
+            first_response = await asyncio.wait_for(first, 2)
+
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(json.loads(second.body)["error"], "invocation_id_conflict")
+        self.assertEqual(first_response.status_code, 202)
+        start.assert_awaited_once()
+        get_or_create.assert_awaited_once_with("shared")
+        self.assertEqual(self.invocation_store.claims["shared"]["session_id"], "session-a")
+
+    async def test_invocation_claim_is_kept_only_after_delivery_or_start(self):
+        async def outcome(submit=None, start=None, stream=None):
+            self.invocation_store.claims.clear()
+            agent._HARNESS_SLOTS.clear()
+            with patch.object(
+                main, "submit_native_input", submit or AsyncMock(return_value=None)
+            ), patch.object(
+                main.streams,
+                "get_or_create",
+                stream or AsyncMock(return_value=SimpleNamespace()),
+            ), patch.object(main.copilot_agent, "start", start or AsyncMock()):
+                try:
+                    response = await main.handle_invoke(self.request({"input": "x"}))
+                except Exception as exc:  # pylint: disable=broad-except
+                    response = exc
+            return response, "invocation" in self.invocation_store.claims
+
+        busy = AsyncMock(side_effect=agent.HarnessStartingError("starting"))
+        rejected = AsyncMock(side_effect=ValueError("journal is full"))
+        delivered = AsyncMock(return_value={"status": "delivered", "input_id": "x"})
+        stream_failed = AsyncMock(side_effect=OSError("stream failed"))
+        start_failed = AsyncMock(side_effect=RuntimeError("start failed"))
+
+        # Nothing was delivered or started: a retry may reuse the id.
+        for name, kwargs, status in (
+            ("busy", {"submit": busy}, 503),
+            ("rejected", {"submit": rejected}, 409),
+            ("stream failure", {"stream": stream_failed}, OSError),
+        ):
+            with self.subTest(name):
+                response, claimed = await outcome(**kwargs)
+                if isinstance(status, int):
+                    self.assertEqual(response.status_code, status)
+                else:
+                    self.assertIsInstance(response, status)
+                self.assertFalse(claimed)
+
+        # Delivered, started, or a start whose outcome is unknown: keep it.
+        for name, kwargs, status in (
+            ("delivered", {"submit": delivered}, 202),
+            ("started", {}, 202),
+            ("start failed", {"start": start_failed}, RuntimeError),
+        ):
+            with self.subTest(name):
+                response, claimed = await outcome(**kwargs)
+                if isinstance(status, int):
+                    self.assertEqual(response.status_code, status)
+                else:
+                    self.assertIsInstance(response, status)
+                self.assertTrue(claimed)
+
+    async def test_local_invocation_claims_are_atomic_and_releasable(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"FOUNDRY_PROJECT_ENDPOINT": ""}
+        ):
+            store = InvocationStatusStore(Path(tmp))
+            results = await asyncio.gather(
+                *(
+                    store.claim("shared", {"session_id": f"s{index}"})
+                    for index in range(8)
+                ),
+                return_exceptions=True,
+            )
+            self.assertEqual(
+                sum(result is None for result in results), 1, results
+            )
+            self.assertTrue(
+                all(
+                    isinstance(result, InvocationIdConflictError)
+                    for result in results
+                    if result is not None
+                )
+            )
+            await store.release_claim("shared")
+            await store.claim("shared", {"session_id": "retry"})
+            await store.release_claim("missing")
+
     @staticmethod
     def request(
         body=None,
@@ -2685,16 +2810,20 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             start.assert_not_awaited()
 
     async def test_accepts_json_string_and_input_object(self):
-        for body, mode in (
-            ("  hello  ", "enqueue"),
-            ({"input": "  hello  ", "mode": "immediate"}, "immediate"),
+        for index, (body, mode) in enumerate(
+            (
+                ("  hello  ", "enqueue"),
+                ({"input": "  hello  ", "mode": "immediate"}, "immediate"),
+            )
         ):
             with self.subTest(body=body), patch.object(
                 main,
                 "submit_native_input",
                 AsyncMock(return_value={"status": "delivered"}),
             ) as submit:
-                response = await main.handle_invoke(self.request(body))
+                response = await main.handle_invoke(
+                    self.request(body, invocation_id=f"invocation-{index}")
+                )
                 self.assertEqual(response.status_code, 202)
                 self.assertEqual(submit.call_args.args[2:], ("hello", mode))
 
@@ -3110,6 +3239,7 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(owner_error=type(owner_error).__name__):
                 agent._HARNESS_SLOTS.clear()
+                self.invocation_store.claims.clear()
                 await self._assert_follower_claims_after_owner_failure(owner_error)
 
     async def _assert_follower_claims_after_owner_failure(self, owner_error):

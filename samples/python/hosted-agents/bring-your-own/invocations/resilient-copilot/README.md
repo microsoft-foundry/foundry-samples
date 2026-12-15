@@ -68,7 +68,7 @@ long-running-agent capabilities end-to-end on a genuine agent loop.
 
 | Method / path | Purpose |
 |---|---|
-| `POST /invocations` with a JSON string or `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. Reusing an invocation id that already has a status record returns `409`. |
+| `POST /invocations` with a JSON string or `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. Reusing an invocation id returns `409`; each request claims its id atomically before creating a stream or status, so concurrent requests can't share one, even across sessions. |
 | `GET /invocations/{id}` (`Accept: text/event-stream`, optional `?last_event_id=N`) | Reconnectable SSE; the file-backed replay serves the gap after a drop/crash before live-tailing. After a restart the replay is reloaded from disk; `404` means no replay is available on this replica (for example, its 25-hour retention has elapsed), so poll for status instead. |
 | `GET /invocations/{id}` (no SSE header) | Invocation-scoped JSON status/result; earlier IDs do not report a later turn's state. |
 | `POST /invocations` (or local `POST /elicit?agent_session_id=<sid>`) with `{"session_id","elicitation_id","action","content"?}` | Answer a human-in-the-loop pause. The body session must match the caller's resolved session. |

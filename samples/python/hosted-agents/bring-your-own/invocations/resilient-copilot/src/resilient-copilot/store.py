@@ -61,6 +61,7 @@ _MAX_BASE64_CHARS = ((_MAX_STATE_VALUE_BYTES - _STATE_VALUE_JSON_OVERHEAD) // 4)
 _MAX_ARCHIVE_BYTES = (_MAX_BASE64_CHARS // 4) * 3
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 _INVOCATION_STORE_NAME = "copilot-invocations"
+_INVOCATION_CLAIM_STORE_NAME = "copilot-invocation-claims"
 _INVOCATION_TTL_SECONDS = 30 * 24 * 60 * 60
 _PIN_SCHEMA = "copilot-continuation-files/v1"
 _PIN_FILENAME = "continuation-files.json"
@@ -69,6 +70,10 @@ _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 
 class SnapshotTooLargeError(ValueError):
     """The serialized StateStore value exceeds the service's hard maximum."""
+
+
+class InvocationIdConflictError(ValueError):
+    """Another request already claimed this invocation id."""
 
 
 def _snapshot_too_large_error() -> SnapshotTooLargeError:
@@ -632,13 +637,21 @@ class SessionSnapshotStore:
 
 
 class InvocationStatusStore:
-    """Durable invocation-id -> polling status store."""
+    """Durable invocation-id -> polling status store.
+
+    Each request claims its invocation id atomically before creating a stream
+    or starting work, so concurrent requests can never share one id's replay
+    stream or status record, whichever session or replica serves them.
+    """
 
     def __init__(self, base_dir: Path) -> None:
         self._base = base_dir
         self._base.mkdir(parents=True, exist_ok=True)
+        self._claims = self._base / "claims"
+        self._claims.mkdir(exist_ok=True)
         self._use_state_store = bool(os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
         self._store: Any = None
+        self._claim_store: Any = None
 
     async def _state_store(self) -> Any:
         if self._store is None:
@@ -651,6 +664,59 @@ class InvocationStatusStore:
                 item_ttl_seconds=_INVOCATION_TTL_SECONDS,
             )
         return self._store
+
+    async def _claims_state_store(self) -> Any:
+        if self._claim_store is None:
+            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
+                FoundryStateStore,
+            )
+
+            self._claim_store = await FoundryStateStore.get_or_create(
+                _INVOCATION_CLAIM_STORE_NAME,
+                item_ttl_seconds=_INVOCATION_TTL_SECONDS,
+            )
+        return self._claim_store
+
+    async def claim(self, invocation_id: str, owner: dict[str, Any]) -> None:
+        """Reserve ``invocation_id``; raise if another request already holds it."""
+        if self._use_state_store:
+            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
+                FoundryStorageConflictError,
+            )
+
+            try:
+                await (await self._claims_state_store()).create_item(
+                    invocation_id, owner
+                )
+            except FoundryStorageConflictError as exc:
+                raise InvocationIdConflictError(invocation_id) from exc
+            return
+        try:
+            fd = os.open(
+                self._claim_path(invocation_id), os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            )
+        except FileExistsError as exc:
+            raise InvocationIdConflictError(invocation_id) from exc
+        with open(fd, "w", encoding="utf-8") as handle:
+            json.dump(owner, handle)
+
+    async def release_claim(self, invocation_id: str) -> None:
+        """Free a claim whose request neither delivered nor started anything."""
+        if self._use_state_store:
+            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
+                FoundryStorageNotFoundError,
+            )
+
+            try:
+                await (await self._claims_state_store()).delete_item(invocation_id)
+            except FoundryStorageNotFoundError:
+                pass
+            return
+        self._claim_path(invocation_id).unlink(missing_ok=True)
+
+    def _claim_path(self, invocation_id: str) -> Path:
+        key = hashlib.sha256(invocation_id.encode("utf-8")).hexdigest()
+        return self._claims / f"{key}.json"
 
     async def get(self, invocation_id: str) -> dict[str, Any] | None:
         if self._use_state_store:

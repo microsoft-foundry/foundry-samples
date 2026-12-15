@@ -65,10 +65,16 @@ There are three distinct persistence boundaries:
    process reloads the replay file on reconnect, but only for invocations with a
    status record. A finished turn's reloaded replay is closed so the reconnect
    ends; if it has no events (expired, or never on this replica) the reconnect
-   returns 404 and the client polls for status. An invocation id is bound to
-   one framework input: a request that reuses it is rejected, and terminal
-   re-entry requires the same framework input, so a reused id never replaces
-   another turn's record or stream.
+   returns 404 and the client polls for status. Each request claims its
+   invocation id with an atomic create in a separate State Store (an exclusive
+   file locally) before any stream or status exists, so concurrent requests
+   can't share an id across sessions or replicas. The claim is kept once the
+   request delivered an input or started a turn, and released otherwise so a
+   retry can reuse the id. A crash before that point, or a `task.start()` call
+   whose outcome is unknown, also leaves the id claimed (30-day retention);
+   clients should send a new invocation id for each new request. A
+   non-recovered entry that finds another framework input's record also
+   leaves that record and stream untouched.
 
 In hosted execution the State Store is platform-backed. Local execution uses
 local storage fallbacks; those do not prove survival of hosted container

@@ -63,11 +63,14 @@ from azure.ai.agentserver.invocations import InvocationAgentServerHost
 try:
     from .agent import (
         HarnessStartingError,
+        InvocationIdConflictError,
         claim_harness_start,
+        claim_invocation,
         copilot_agent,
         fail_harness_start,
         get_invocation_status,
         mark_client_cancel,
+        release_invocation_claim,
         submit_elicitation_decision,
         submit_native_input,
     )
@@ -76,11 +79,14 @@ try:
 except ImportError:  # allow `python main.py` from inside this directory
     from agent import (
         HarnessStartingError,
+        InvocationIdConflictError,
         claim_harness_start,
+        claim_invocation,
         copilot_agent,
         fail_harness_start,
         get_invocation_status,
         mark_client_cancel,
+        release_invocation_claim,
         submit_elicitation_decision,
         submit_native_input,
     )
@@ -224,86 +230,115 @@ async def handle_invoke(request: Request) -> Response:
         task_id = _task_id(session_id)
     except ValueError as exc:
         return _invalid_session_response(exc)
-    if await get_invocation_status(invocation_id) is not None:
-        # The status record and replay stream belong to the earlier request.
-        return JSONResponse(
-            {
-                "error": "invocation_id_conflict",
-                "message": "This invocation id was already used; send a new request id.",
-            },
-            status_code=409,
-        )
-
-    # The live task consumer durably journals the input before native Copilot
-    # delivery and acknowledges only after a live snapshot is saved. When no
-    # harness is usable, exactly one request claims the replacement start;
-    # concurrent requests wait for that harness and deliver natively.
-    slot = None
-    for _ in range(_START_ROUTING_ATTEMPTS):
-        try:
-            delivered = await submit_native_input(
-                session_id, input_id, prompt, mode or "enqueue"
-            )
-        except HarnessStartingError as exc:
-            return _busy_response(exc)
-        except ValueError as exc:
-            return JSONResponse(
-                {"error": "input_rejected", "message": str(exc)}, status_code=409
-            )
-        if delivered is not None:
-            return JSONResponse(
-                {
-                    **delivered,
-                    "action": "steer" if mode == "immediate" else "queue",
-                    "session_id": session_id,
-                },
-                status_code=202,
-            )
-        slot = claim_harness_start(session_id)
-        if slot is not None:
-            break
-    if slot is None:
-        return _busy_response(
-            HarnessStartingError("The Copilot session is still starting; retry shortly.")
-        )
-
-    # This request owns the replacement start: begin a framework-durable turn
-    # instead of touching a missing or closing Copilot session.
-    try:
-        stream = await streams.get_or_create(invocation_id)
-    except BaseException as exc:
-        # The start was never attempted, so a waiting request may take it over.
-        fail_harness_start(session_id, exc, slot)
-        raise
-
-    # Once requested, a start may take effect even if this request is
-    # cancelled, so it runs as its own task and only that task's own failure
-    # releases the reservation. Releasing it on a client disconnect would let
-    # another request start a second turn that cancels this one.
-    start = asyncio.ensure_future(
-        copilot_agent.start(
-            task_id=task_id,
-            input={
-                "prompt": prompt,
-                "session_id": session_id,
-                "invocation_id": invocation_id,
-                "call_id": getattr(request.state, "call_id", None),
-                "input_id": input_id,
-                "mode": mode,
-            },
-        )
+    conflict = JSONResponse(
+        {
+            "error": "invocation_id_conflict",
+            "message": "This invocation id was already used; send a new request id.",
+        },
+        status_code=409,
     )
+    # Claim the id atomically before any stream or status exists, so concurrent
+    # requests cannot share one id's replay stream or status record, even
+    # across sessions and replicas. The claim is kept once this request has
+    # delivered an input or started a turn, and released otherwise so a retry
+    # can reuse the id.
+    try:
+        await claim_invocation(
+            invocation_id, {"session_id": session_id, "input_id": input_id}
+        )
+    except InvocationIdConflictError:
+        return conflict
+    claim_consumed = False
+    try:
+        if await get_invocation_status(invocation_id) is not None:
+            # A record written before this request; the id stays claimed.
+            claim_consumed = True
+            return conflict
 
-    def _release_failed_start(task: asyncio.Future[Any]) -> None:
-        if task.cancelled():
-            fail_harness_start(
-                session_id, HarnessClosingError("Copilot task start was cancelled"), slot
+        # The live task consumer durably journals the input before native
+        # Copilot delivery and acknowledges only after a live snapshot is
+        # saved. When no harness is usable, exactly one request claims the
+        # replacement start; concurrent requests wait for that harness and
+        # deliver natively.
+        slot = None
+        for _ in range(_START_ROUTING_ATTEMPTS):
+            try:
+                delivered = await submit_native_input(
+                    session_id, input_id, prompt, mode or "enqueue"
+                )
+            except HarnessStartingError as exc:
+                return _busy_response(exc)
+            except ValueError as exc:
+                return JSONResponse(
+                    {"error": "input_rejected", "message": str(exc)}, status_code=409
+                )
+            if delivered is not None:
+                claim_consumed = True
+                return JSONResponse(
+                    {
+                        **delivered,
+                        "action": "steer" if mode == "immediate" else "queue",
+                        "session_id": session_id,
+                    },
+                    status_code=202,
+                )
+            slot = claim_harness_start(session_id)
+            if slot is not None:
+                break
+        if slot is None:
+            return _busy_response(
+                HarnessStartingError(
+                    "The Copilot session is still starting; retry shortly."
+                )
             )
-        elif task.exception() is not None:
-            fail_harness_start(session_id, task.exception(), slot)
 
-    start.add_done_callback(_release_failed_start)
-    await asyncio.shield(start)
+        # This request owns the replacement start: begin a framework-durable
+        # turn instead of touching a missing or closing Copilot session.
+        try:
+            stream = await streams.get_or_create(invocation_id)
+        except BaseException as exc:
+            # The start was never attempted, so a waiting request may take it over.
+            fail_harness_start(session_id, exc, slot)
+            raise
+
+        # Once requested, a start may take effect even if this request is
+        # cancelled, so it runs as its own task and only that task's own
+        # failure releases the reservation. Releasing it on a client disconnect
+        # would let another request start a second turn that cancels this one.
+        # For the same reason the invocation id stays claimed from here on.
+        claim_consumed = True
+        start = asyncio.ensure_future(
+            copilot_agent.start(
+                task_id=task_id,
+                input={
+                    "prompt": prompt,
+                    "session_id": session_id,
+                    "invocation_id": invocation_id,
+                    "call_id": getattr(request.state, "call_id", None),
+                    "input_id": input_id,
+                    "mode": mode,
+                },
+            )
+        )
+
+        def _release_failed_start(task: asyncio.Future[Any]) -> None:
+            if task.cancelled():
+                fail_harness_start(
+                    session_id,
+                    HarnessClosingError("Copilot task start was cancelled"),
+                    slot,
+                )
+            elif task.exception() is not None:
+                fail_harness_start(session_id, task.exception(), slot)
+
+        start.add_done_callback(_release_failed_start)
+        await asyncio.shield(start)
+    finally:
+        if not claim_consumed:
+            try:
+                await release_invocation_claim(invocation_id)
+            except Exception:  # pylint: disable=broad-except
+                logger.exception("failed to release invocation claim %s", invocation_id)
 
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(
@@ -323,7 +358,6 @@ async def handle_invoke(request: Request) -> Response:
         },
         status_code=202,
     )
-
 
 async def _replay_stream(invocation_id: str) -> EventStream | None:
     """Return the invocation's replay stream, reloading it after a restart.

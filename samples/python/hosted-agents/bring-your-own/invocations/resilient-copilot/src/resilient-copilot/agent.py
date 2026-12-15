@@ -36,6 +36,7 @@ try:
         TodoCheckpointRequest,
     )
     from .store import (
+        InvocationIdConflictError,
         InvocationStatusStore,
         SessionSnapshotStore,
         session_storage_key,
@@ -52,6 +53,7 @@ except ImportError:  # allow `python main.py` from inside this directory
         TodoCheckpointRequest,
     )
     from store import (
+        InvocationIdConflictError,
         InvocationStatusStore,
         SessionSnapshotStore,
         session_storage_key,
@@ -205,6 +207,19 @@ class HarnessStartingError(RuntimeError):
 async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
     """Return one invocation's durable polling record."""
     return await _INVOCATION_STORE.get(invocation_id)
+
+
+async def claim_invocation(invocation_id: str, owner: dict[str, Any]) -> None:
+    """Atomically reserve an invocation id for one request.
+
+    :raises InvocationIdConflictError: Another request already holds it.
+    """
+    await _INVOCATION_STORE.claim(invocation_id, owner)
+
+
+async def release_invocation_claim(invocation_id: str) -> None:
+    """Free a claim whose request neither delivered an input nor started a turn."""
+    await _INVOCATION_STORE.release_claim(invocation_id)
 
 
 def _slot_usable(slot: _HarnessSlot) -> bool:
