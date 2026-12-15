@@ -439,18 +439,30 @@ class CopilotHarness:
         # Only an idle after this input is accepted can complete the turn.
         self._background.mark_busy()
         if not causal_idle:
-            return await self.session.send(prompt, mode=mode)
-        return await self._send_after_stale_idle_barrier(prompt, mode)
+            message_id = await self.session.send(prompt, mode=mode)
+        else:
+            message_id = await self._send_after_stale_idle_barrier(prompt, mode)
+        if self._stopping:
+            # The abort may have reached the CLI before this input and left a
+            # new turn running; abort it so stopping still ends at a parent idle.
+            await self.session.abort()
+        return message_id
 
     async def _send_after_stale_idle_barrier(
         self, prompt: str, mode: str | None
     ) -> str:
-        """Discard every idle boundary preceding the reader-thread response."""
+        """Discard stale idle boundaries preceding the reader-thread response.
+
+        ``abort()`` enqueues ``_StopDraining`` before requesting the abort, so
+        any idle after that marker may be the abort's own boundary. Keep those
+        idles; dropping one would leave the stopping event pump waiting.
+        """
         client = getattr(self.session, "_client", None)
         if client is None or not hasattr(client, "request"):
             return await self._send_with_local_idle_barrier(prompt, mode)
 
         buffered: list[Any] = []
+        stop_seen = False
         loop = asyncio.get_running_loop()
         token = object()
 
@@ -495,7 +507,9 @@ class CopilotHarness:
                     if isinstance(item, ResponseBoundary) and item.token is token:
                         response = await send_task
                         return response["messageId"]
-                    if not isinstance(item, IdleBoundary):
+                    if isinstance(item, _StopDraining):
+                        stop_seen = True
+                    if stop_seen or not isinstance(item, IdleBoundary):
                         buffered.append(item)
                 else:
                     receive_task.cancel()
@@ -518,17 +532,23 @@ class CopilotHarness:
     async def _send_with_local_idle_barrier(self, prompt: str, mode: str | None) -> str:
         """Fallback for test/session doubles without the pinned RPC client."""
         buffered: list[Any] = []
-        while self._deferred_events:
-            item = self._deferred_events.popleft()
-            if not isinstance(item, IdleBoundary):
+        stop_seen = False
+
+        def keep(item: Any) -> None:
+            nonlocal stop_seen
+            if isinstance(item, _StopDraining):
+                stop_seen = True
+            if stop_seen or not isinstance(item, IdleBoundary):
                 buffered.append(item)
+
+        while self._deferred_events:
+            keep(self._deferred_events.popleft())
         while True:
             try:
                 item = self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if not isinstance(item, IdleBoundary):
-                buffered.append(item)
+            keep(item)
         try:
             return await self.session.send(prompt, mode=mode)
         finally:

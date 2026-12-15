@@ -17,8 +17,8 @@ is the agent brain — it runs its own model + tool-calling loop — and
 is the *hosting envelope* that keeps that brain alive across idle periods and
 container crashes, over the [invocations protocol](https://pypi.org/project/azure-ai-agentserver-invocations/).
 
-Unlike a getting-started Copilot sample, this one wires up the **five
-long-running-agent capabilities** end-to-end on a genuine agent loop.
+Unlike a getting-started Copilot sample, this one wires up these
+long-running-agent capabilities end-to-end on a genuine agent loop.
 
 ## Capabilities
 
@@ -30,7 +30,7 @@ long-running-agent capabilities** end-to-end on a genuine agent loop.
 | **Continuation checkpoints** | Todo, plan and declared required-file changes are saved within a turn. | A post-tool hook waits for the required-only session snapshot; the stream emits `todo_checkpoint` only after persistence succeeds. |
 | **Steering** | A new input redirects the in-flight turn instead of racing it. | Accepted inputs are persisted before HTTP acknowledgement and delivered through Copilot's native `send(mode="immediate")`. Interrupted delivery can replay. |
 | **Queueing** | A follow-up input runs after the current turn. | Durable acceptance and native `send(mode="enqueue")` preserve follow-ups; recovery is at-least-once, not exactly-once delivery. |
-| **Streaming with reconnect** | Clients reconnect after a drop or crash with no gap. | Every Copilot `SessionEvent` is emitted onto a **file-backed** replay stream with a monotonic `sequence_number`; reconnect via `GET … ?last_event_id=N`. |
+| **Streaming with reconnect** | Clients reconnect after a drop or crash without missing events. | Every Copilot `SessionEvent` is emitted onto a **file-backed** replay stream with a monotonic `sequence_number`; reconnect via `GET … ?last_event_id=N`. Events are retained for 25 hours (the 1-day turn timeout plus an hour). |
 | **Human-in-the-loop (HITL)** | Ask for a decision and preserve the pending question across restarts. | The model emits an elicitation request and the human answers through the invocation endpoint. The question ID and action are validated and persisted; the running turn's watchdog still applies. |
 
 > The GitHub Copilot SDK gives you a durable, steerable **brain**. The resilient
@@ -68,8 +68,8 @@ long-running-agent capabilities** end-to-end on a genuine agent loop.
 
 | Method / path | Purpose |
 |---|---|
-| `POST /invocations` with a JSON string or `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. |
-| `GET /invocations/{id}` (`Accept: text/event-stream`, optional `?last_event_id=N`) | Reconnectable SSE; the file-backed replay serves the gap after a drop/crash before live-tailing. |
+| `POST /invocations` with a JSON string or `{"input": "...", "mode": "immediate"\|"enqueue"?}` | Start (or resume) a turn; if a turn is already live, **steer** (`immediate`) or **queue** (`enqueue`) it. Returns `202` JSON, or a live SSE stream when `Accept: text/event-stream`. Reusing an invocation id that already has a status record returns `409`. |
+| `GET /invocations/{id}` (`Accept: text/event-stream`, optional `?last_event_id=N`) | Reconnectable SSE; the file-backed replay serves the gap after a drop/crash before live-tailing. After a restart the replay is reloaded from disk; `404` means no replay is available on this replica (for example, its 25-hour retention has elapsed), so poll for status instead. |
 | `GET /invocations/{id}` (no SSE header) | Invocation-scoped JSON status/result; earlier IDs do not report a later turn's state. |
 | `POST /invocations` (or local `POST /elicit?agent_session_id=<sid>`) with `{"session_id","elicitation_id","action","content"?}` | Answer a human-in-the-loop pause. The body session must match the caller's resolved session. |
 | `POST /invocations/{id}/cancel` | Abort the specified active invocation, not a later turn in the same session. |
@@ -127,7 +127,9 @@ a crash before that checkpoint replays the durable input, not live memory.
 While the harness is ready, `immediate` and `enqueue` use Copilot's native
 controls. During startup, follow-ups wait for readiness. A request arriving
 after the harness enters closing becomes a durable next turn; it cannot
-redirect a turn that has already ended.
+redirect a turn that has already ended. If several requests arrive while the
+harness is closing, only one starts the next turn; the others wait for it and
+are delivered natively, so retries with the same `input_id` are deduplicated.
 
 ### 1) Stream a turn (with reconnect)
 
@@ -138,14 +140,18 @@ curl -N -X POST http://localhost:8088/invocations \
   -d '"Research the tradeoffs of async vs threads in Python, step by step."'
 ```
 
-Note the `sequence_number` on the last event you received, then reconnect and
-resume with **no gap**:
+The first event, `turn_start`, carries the turn's `invocation_id`. Note it and
+the `sequence_number` of the last event you received, then reconnect and resume
+without missing events:
 
 ```bash
 curl -N "http://localhost:8088/invocations/<invocation_id>?last_event_id=<N>" \
   -H "Accept: text/event-stream"
 ```
 
+Replay covers each event for 25 hours, so a reconnect after a process restart
+also works, including for a turn that has finished. Once a finished turn's
+replay is gone, the reconnect returns `404`; poll the invocation for its status.
 The replay file is local to the replica. If the task recovers on a replica
 without that file, its events start a higher `sequence_number` range (for
 example `1000000001`). Events before the crash can't be replayed on that
@@ -321,8 +327,8 @@ elicitation), and an in-memory Future in this host.
 ```bash
 azd ext install microsoft.foundry       # one-time
 azd auth login
-azd provision   # Foundry project + Container Registry + gpt-5.4-mini deployment
-azd deploy      # remote ACR build → agent version
+azd provision   # Foundry project + gpt-5.4-mini deployment
+azd deploy      # code deployment of src/resilient-copilot (Python 3.13) → agent version
 azd ai agent invoke '{"input": "Hi, what can you do?"}'
 ```
 

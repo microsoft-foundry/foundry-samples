@@ -5,7 +5,7 @@ This project is a **Microsoft Foundry hosted agent** — a containerized AI agen
 This particular sample combines two layers:
 
 - **GitHub Copilot SDK** (`github-copilot-sdk`) — the agent brain. It spawns the bundled Copilot CLI subprocess and runs its own model + tool-calling loop, and provides native steering (`send(mode="immediate")`), queueing (`send(mode="enqueue")`), durable sessions (`resume_session`), and human-in-the-loop (`on_elicitation_request`).
-- **Resilient `@multi_turn_task`** (`azure-ai-agentserver-core`) — the durable host. It keeps the Copilot session alive with no client traffic, re-invokes the task with `entry_mode="recovered"` after a crash, and exposes a file-backed SSE stream that reconnects with no gap.
+- **Resilient `@multi_turn_task`** (`azure-ai-agentserver-core`) — the durable host. It keeps the Copilot session alive with no client traffic, re-invokes the task with `entry_mode="recovered"` after a crash, and exposes a file-backed SSE stream that clients can reconnect to without missing events.
 
 ## Key files
 

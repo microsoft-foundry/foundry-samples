@@ -190,6 +190,8 @@ async def _get_legacy_state_item(session_id: str) -> Any:
 class _HarnessSlot:
     ready: asyncio.Future[CopilotHarness]
     closing: bool = False
+    # Set by the one HTTP request that starts this slot's framework turn.
+    start_owned: bool = False
 
 
 _HARNESS_SLOTS: dict[str, _HarnessSlot] = {}
@@ -205,14 +207,37 @@ async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
     return await _INVOCATION_STORE.get(invocation_id)
 
 
+def _slot_usable(slot: _HarnessSlot) -> bool:
+    """A slot is usable until it closes or its startup has failed."""
+    if slot.closing:
+        return False
+    ready = slot.ready
+    return not ready.done() or (not ready.cancelled() and ready.exception() is None)
+
+
 def reserve_harness(session_id: str) -> _HarnessSlot:
     """Reserve startup routing before ``task.start()`` returns to the caller."""
     validate_session_id(session_id)
     current = _HARNESS_SLOTS.get(session_id)
-    if current is not None and not current.closing:
+    if current is not None and _slot_usable(current):
         return current
     slot = _HarnessSlot(asyncio.get_running_loop().create_future())
     _HARNESS_SLOTS[session_id] = slot
+    return slot
+
+
+def claim_harness_start(session_id: str) -> _HarnessSlot | None:
+    """Claim the session's next framework start, or return ``None``.
+
+    Concurrent follow-ups that find no usable harness share one replacement
+    reservation. Only its first claimant may call ``task.start()``; the others
+    must wait for that slot's readiness and deliver natively, so retries with
+    the same ``input_id`` deduplicate instead of becoming separate turns.
+    """
+    slot = reserve_harness(session_id)
+    if slot.start_owned:
+        return None
+    slot.start_owned = True
     return slot
 
 
@@ -227,6 +252,9 @@ def fail_harness_start(
         return
     slot.closing = True
     if not slot.ready.done():
+        # Waiters must not re-raise the owner's cancellation as their own.
+        if not isinstance(exc, Exception):
+            exc = HarnessClosingError("Copilot harness start was interrupted")
         slot.ready.set_exception(exc)
         slot.ready.exception()
     _HARNESS_SLOTS.pop(session_id, None)
@@ -234,22 +262,24 @@ def fail_harness_start(
 
 async def _ready_harness(session_id: str) -> CopilotHarness | None:
     slot = _HARNESS_SLOTS.get(session_id)
-    if slot is None or slot.closing:
+    if slot is None or not _slot_usable(slot):
         return None
     try:
         harness = await asyncio.wait_for(
             asyncio.shield(slot.ready), _READY_TIMEOUT_SECONDS
         )
-    except HarnessClosingError:
-        return None
     except TimeoutError:
-        if slot.closing:
+        if slot.ready.done() or slot.closing:
             return None
         # Startup or snapshot restore is still running. Starting another
         # framework input here would bypass Copilot's native controls.
         raise HarnessStartingError(
             "The Copilot session is still starting; retry shortly."
         ) from None
+    except Exception:  # pylint: disable=broad-except
+        # Startup failed or the harness closed first; the caller may claim a
+        # replacement start instead of surfacing another turn's failure.
+        return None
     if slot.closing:
         return None
     return harness
@@ -355,6 +385,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     framework_input_id = str(ctx.input_id)
     config_dir = _config_dir_for(session_id)
     slot = reserve_harness(session_id)
+    # A running handler owns this slot: requests must wait for its readiness
+    # and deliver natively, never start (and thereby cancel) this turn.
+    slot.start_owned = True
     harness = CopilotHarness()
     stream = None
     state_store = None
@@ -362,9 +395,21 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     seq = 0
     prior_failed = False
     prior_error = None
+    foreign_invocation = False
 
     try:
         prior = await _INVOCATION_STORE.get(inv_id)
+        if (
+            not recovered
+            and prior is not None
+            and prior.get("framework_input_id") != framework_input_id
+        ):
+            # Another framework input reused this invocation id: leave that
+            # invocation's record and stream untouched. Recovered entries are
+            # exempt: they replay the original input payload, but the SDK
+            # takes their input id from the task's latest queued start.
+            foreign_invocation = True
+            raise ValueError(f"invocation id {inv_id!r} is already in use")
         terminal_status = (prior or {}).get("status")
         if prior is not None and terminal_status == "failed":
             prior_failed = True
@@ -708,6 +753,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         await emit(
             {
                 "type": "turn_start",
+                "invocation_id": inv_id,
                 "session_id": session_id,
                 "entry_mode": ctx.entry_mode,
                 "recovery_count": ctx.recovery_count,
@@ -901,7 +947,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             "type": type(exc).__name__,
             "message": str(exc)[:2000],
         }
-        if not prior_failed:
+        if not (prior_failed or foreign_invocation):
             try:
                 await _INVOCATION_STORE.put(
                     inv_id,
@@ -916,7 +962,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         if not slot.ready.done():
             slot.ready.set_exception(exc)
             slot.ready.exception()
-        if stream is None:
+        if stream is None and not foreign_invocation:
             # Startup failed before the turn acquired its stream; acquire it
             # now so SSE subscribers still receive a terminal frame.
             try:

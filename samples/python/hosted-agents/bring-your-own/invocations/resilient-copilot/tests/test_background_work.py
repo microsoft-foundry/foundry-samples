@@ -144,14 +144,18 @@ class HarnessDrainTests(unittest.IsolatedAsyncioTestCase):
         followup = _event(SessionEventType.ASSISTANT_MESSAGE, content="done")
         final_idle = _event(SessionEventType.SESSION_IDLE)
         received = []
-        with patch.object(copilot_background, "IDLE_GRACE_SECONDS", 0.3):
+        # A long grace keeps the drain open deterministically after the first
+        # parent idle; a zero grace then lets the final idle finish at once.
+        with patch.object(copilot_background, "IDLE_GRACE_SECONDS", 60):
             harness._on_event(started)
             harness._on_event(first_idle)
             draining = asyncio.create_task(_collect(harness.events(), received))
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(tasks.listed.wait(), 2)
+            await asyncio.sleep(0)
             self.assertFalse(draining.done())
             for event in (completed, notice, followup, final_idle):
                 harness._on_event(event)
+        with patch.object(copilot_background, "IDLE_GRACE_SECONDS", 0):
             await asyncio.wait_for(draining, 2)
         self.assertEqual(
             [started, first_idle, completed, notice, followup, final_idle], received

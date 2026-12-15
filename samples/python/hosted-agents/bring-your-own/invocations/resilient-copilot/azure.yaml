@@ -42,7 +42,7 @@ services:
     kind: hosted
     name: resilient-copilot
     displayName: Resilient Copilot (Invocations)
-    description: A long-running, crash-resilient agent that uses the GitHub Copilot SDK as the agent brain, supervised by the resilient @multi_turn_task primitive from azure-ai-agentserver-core. The task keeps a durable Copilot session alive with no client traffic, resumes it after a container crash (resume_session on recovered re-entry), and streams every session event over a file-backed SSE stream that reconnects with no gap. Copilot's native controls drive steering (send immediate), queueing (send enqueue), and human-in-the-loop (elicitation).
+    description: A long-running, crash-resilient agent that uses the GitHub Copilot SDK as the agent brain, supervised by the resilient @multi_turn_task primitive from azure-ai-agentserver-core. The task keeps a durable Copilot session alive with no client traffic, resumes it after a container crash (resume_session on recovered re-entry), and streams every session event over a file-backed SSE stream that clients can reconnect to without missing events. Copilot's native controls drive steering (send immediate), queueing (send enqueue), and human-in-the-loop (elicitation).
     protocols:
       - protocol: invocations
         version: 2.0.0

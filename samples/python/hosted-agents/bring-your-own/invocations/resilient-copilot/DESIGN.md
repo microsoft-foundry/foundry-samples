@@ -59,7 +59,16 @@ There are three distinct persistence boundaries:
    each turn's polling status across later turns in the same session.
 3. **Replay stream.** Copilot events are written to a file-backed stream with
    increasing sequence numbers. This is separate from the State Store snapshot;
-   saving an event is not proof that the session snapshot was committed.
+   saving an event is not proof that the session snapshot was committed. Each
+   event is retained for 25 hours, longer than the default 1-day turn timeout,
+   so a late reconnect still sees the turn's elicitation requests. A restarted
+   process reloads the replay file on reconnect, but only for invocations with a
+   status record. A finished turn's reloaded replay is closed so the reconnect
+   ends; if it has no events (expired, or never on this replica) the reconnect
+   returns 404 and the client polls for status. An invocation id is bound to
+   one framework input: a request that reuses it is rejected, and terminal
+   re-entry requires the same framework input, so a reused id never replaces
+   another turn's record or stream.
 
 In hosted execution the State Store is platform-backed. Local execution uses
 local storage fallbacks; those do not prove survival of hosted container
@@ -173,12 +182,26 @@ An absent ID is generated; an explicitly invalid value is rejected.
 The unfinished-input journal is bounded
 to 32 entries and 512 KiB of JSON; it is not an unbounded message queue.
 Once a harness enters closing, further inputs use a framework-durable next
-turn instead of being sent to the closing subprocess.
+turn instead of being sent to the closing subprocess. Concurrent inputs share
+one replacement reservation: its first claimant calls `task.start()`, and the
+others wait for that harness and deliver natively. A reservation whose startup
+failed is replaced rather than reused, so a waiting input can claim the next
+start instead of inheriting another request's failure. Only a failure of the
+start itself releases the reservation: once `task.start()` is requested it runs
+shielded from the HTTP request, because a client disconnect does not undo an
+accepted start, and a second start would steer into and cancel that turn. A
+slot brought up by a running handler is likewise never claimable for another
+start.
 
 The native-send adapter uses the pinned SDK's reader-thread response callback
 to separate an old queued idle notification from completion of newly submitted
 work. This is a version-specific integration covered by ordering tests; keep
-the dependency lock and those tests together when upgrading the SDK.
+the dependency lock and those tests together when upgrading the SDK. An abort
+enqueues its stop marker before calling the CLI, so idles after that marker are
+kept: dropping the abort's idle would leave a stopping event pump waiting
+forever. If stopping began during a send, the harness aborts again after the
+send returns, because an abort that reached the CLI first would not cover the
+turn that input started.
 
 SDK reader-thread callbacks are marshalled onto the harness's owning event
 loop before touching its asyncio queue. Cancelling a send also cancels and

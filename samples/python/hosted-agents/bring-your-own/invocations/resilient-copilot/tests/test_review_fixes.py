@@ -470,6 +470,73 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             await pending
         self.assertNotIsInstance(error.exception, HarnessClosingError)
 
+    async def test_abort_during_causal_send_keeps_abort_idle_and_ends_drain(self):
+        # "during_turn": the CLI was mid-turn, so the abort itself emits idle.
+        # "before_send": the abort reached an idle CLI first; only the
+        # post-send abort can stop the turn that the late input started.
+        for case in ("during_turn", "before_send"):
+            with self.subTest(case=case):
+                release = asyncio.Event()
+                requested = asyncio.Event()
+                turn_active = case == "during_turn"
+                harness = CopilotHarness()
+                stale_idle = SimpleNamespace(
+                    type=SessionEventType.SESSION_IDLE, value="stale"
+                )
+                abort_idle = SimpleNamespace(
+                    type=SessionEventType.SESSION_IDLE, value="abort"
+                )
+
+                class Client:
+                    async def request(self, method, params, *, on_response_inline):
+                        nonlocal turn_active
+                        requested.set()
+                        await release.wait()
+                        if case == "before_send":
+                            # The aborted, idle CLI starts a turn for this input.
+                            turn_active = True
+                        on_response_inline({"messageId": "message-id"})
+                        return {"messageId": "message-id"}
+
+                async def abort():
+                    nonlocal turn_active
+                    if turn_active:
+                        turn_active = False
+                        harness._on_event(abort_idle)
+
+                harness.session = SimpleNamespace(
+                    _client=Client(),
+                    session_id="session",
+                    abort=AsyncMock(side_effect=abort),
+                )
+                harness._on_event(stale_idle)
+                sending = asyncio.create_task(
+                    harness.send("follow up", mode="enqueue", causal_idle=True)
+                )
+                try:
+                    await asyncio.wait_for(requested.wait(), 2)
+                    while not harness._queue.empty():
+                        await asyncio.sleep(0)
+                    await harness.abort()
+                    await asyncio.sleep(0)
+                    release.set()
+                    self.assertEqual(await asyncio.wait_for(sending, 2), "message-id")
+
+                    received = []
+
+                    async def drain():
+                        async for event in harness.events():
+                            received.append(event)
+
+                    await asyncio.wait_for(drain(), 2)
+                    self.assertEqual(received, [abort_idle])
+                    self.assertEqual(harness.session.abort.await_count, 2)
+                finally:
+                    release.set()
+                    if not sending.done():
+                        sending.cancel()
+                    await asyncio.gather(sending, return_exceptions=True)
+
     async def test_pinned_dispatcher_orders_idle_around_send_response(self):
         async def exercise(order):
             harness = CopilotHarness()
@@ -1226,8 +1293,18 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_recovered_terminal_invocation_finalizes_without_replay(self):
-        for status, frame in (("completed", "turn_complete"), ("cancelled", "cancelled")):
-            with self.subTest(status=status):
+        # A start queued behind this turn advances the task's last_input_id,
+        # so recovery can re-enter with that id rather than this turn's.
+        cases = [
+            (status, frame, entry_input)
+            for status, frame in (
+                ("completed", "turn_complete"),
+                ("cancelled", "cancelled"),
+            )
+            for entry_input in ("framework-input", "queued-start-input")
+        ]
+        for status, frame, entry_input in cases:
+            with self.subTest(status=status, entry_input=entry_input):
                 QueueHarness.instances.clear()
                 invocation_store = FakeInvocationStore()
                 await invocation_store.put(
@@ -1256,7 +1333,9 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 _, stream, state_store, _ = await asyncio.wait_for(
                     self.run_task(
                         context=self.context(
-                            entry_mode="recovered", native_input_id="initial-input"
+                            entry_mode="recovered",
+                            native_input_id="initial-input",
+                            framework_input_id=entry_input,
                         ),
                         state=state,
                         harness=QueueHarness,
@@ -1288,6 +1367,32 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.frames[-1]["type"], "turn_failed")
         self.assertEqual(stream.frames[-1]["error"]["type"], "TimeoutError")
         stream.close.assert_awaited_once()
+
+    async def test_reused_invocation_id_never_touches_the_earlier_invocation(self):
+        for status in ("completed", "cancelled", "failed", "running"):
+            with self.subTest(status=status):
+                QueueHarness.instances.clear()
+                invocation_store = FakeInvocationStore()
+                await invocation_store.put(
+                    "invocation",
+                    task_id="copilot-session",
+                    framework_input_id="earlier-input",
+                    status=status,
+                    task_status="suspended",
+                    payload={"error": {"type": "OSError", "message": "old"}},
+                )
+                earlier = await invocation_store.get("invocation")
+                stream = FakeStream()
+                with self.assertRaisesRegex(ValueError, "already in use"):
+                    await self.run_task(
+                        context=self.context(framework_input_id="new-input"),
+                        stream=stream,
+                        invocation_store=invocation_store,
+                    )
+                self.assertEqual(await invocation_store.get("invocation"), earlier)
+                self.assertEqual(stream.frames, [])
+                stream.close.assert_not_awaited()
+                QueueHarness.instances[-1].start.assert_not_awaited()
 
     async def test_recovered_failed_invocation_preserves_error_without_replay(self):
         error = {"type": "OSError", "message": "snapshot failed"}
@@ -1369,7 +1474,8 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                         request = asyncio.create_task(
                             main.handle_invoke(
                                 HttpValidationTests.request(
-                                    {"input": "follow up", "input_id": "input-1"}
+                                    {"input": "follow up", "input_id": "input-1"},
+                                    invocation_id="follow-up-request",
                                 )
                             )
                         )
@@ -1510,6 +1616,10 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(agent.copilot_agent._fn(context))
             while "input_journal" not in (state_store.value or {}):
                 await asyncio.sleep(0)
+            # A slot brought up by a running handler can't be claimed for a
+            # second framework start that would cancel this turn.
+            self.assertTrue(agent._HARNESS_SLOTS["session"].start_owned)
+            self.assertIsNone(agent.claim_harness_start("session"))
             record = state_store.value["input_journal"][0]
             self.assertEqual(
                 record,
@@ -2495,6 +2605,29 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         agent._HARNESS_SLOTS.clear()
         self.addCleanup(agent._HARNESS_SLOTS.clear)
+        self.invocation_store = FakeInvocationStore()
+        store_patch = patch.object(agent, "_INVOCATION_STORE", self.invocation_store)
+        store_patch.start()
+        self.addCleanup(store_patch.stop)
+
+    async def test_reused_invocation_id_is_rejected_before_routing(self):
+        await self.invocation_store.put(
+            "invocation",
+            task_id="copilot-session",
+            framework_input_id="earlier-input",
+            status="completed",
+            task_status="suspended",
+        )
+        with patch.object(
+            main, "submit_native_input", AsyncMock()
+        ) as submit, patch.object(main.copilot_agent, "start", AsyncMock()) as start:
+            response = await main.handle_invoke(self.request({"input": "hello"}))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            json.loads(response.body)["error"], "invocation_id_conflict"
+        )
+        submit.assert_not_awaited()
+        start.assert_not_awaited()
 
     @staticmethod
     def request(
@@ -2615,7 +2748,7 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             main.copilot_agent, "start", AsyncMock()
         ) as start, patch.object(
-            main, "reserve_harness"
+            main, "claim_harness_start"
         ):
             response = await main.handle_invoke(
                 self.request({"input": "hello"}, session_id="session")
@@ -2784,7 +2917,7 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             main.copilot_agent, "start", AsyncMock()
         ) as start, patch.object(
-            main, "reserve_harness"
+            main, "claim_harness_start"
         ):
             response = await main.handle_invoke(request)
         self.assertEqual(response.status_code, 202)
@@ -2849,13 +2982,145 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         get_or_create.assert_awaited_once_with("first")
         harness.queue_input.assert_awaited_once_with("same-id", "hello", "enqueue")
 
-    async def test_stream_start_failure_wakes_followers_and_allows_fresh_reservation(
-        self,
-    ):
+    async def _closing_slot_handoff(self, start_task):
+        """Park two same-id follow-ups on a harness, then close it under them."""
+        loop = asyncio.get_running_loop()
+        rejected = loop.create_future()
+        both_waiting = asyncio.Event()
+        waiting = 0
+
+        async def old_queue_input(*_args):
+            nonlocal waiting
+            waiting += 1
+            if waiting == 2:
+                both_waiting.set()
+            await rejected
+
+        old_slot = agent.reserve_harness("session")
+        old_slot.ready.set_result(SimpleNamespace(queue_input=old_queue_input))
+        with patch.object(
+            main.streams, "get_or_create", AsyncMock(return_value=SimpleNamespace())
+        ), patch.object(main.copilot_agent, "start", side_effect=start_task) as start:
+            requests = [
+                asyncio.create_task(
+                    main.handle_invoke(
+                        self.request(
+                            {"input": "hello", "input_id": "same-id"},
+                            invocation_id=name,
+                        )
+                    )
+                )
+                for name in ("first", "second")
+            ]
+            await asyncio.wait_for(both_waiting.wait(), 2)
+            old_slot.closing = True
+            rejected.set_exception(HarnessClosingError())
+            results = await asyncio.wait_for(
+                asyncio.gather(*requests, return_exceptions=True), 5
+            )
+        return results, start
+
+    async def test_closing_slot_handoff_starts_one_replacement_turn(self):
+        replacement = SimpleNamespace(
+            queue_input=AsyncMock(
+                return_value={
+                    "status": "delivered",
+                    "input_id": "same-id",
+                    "deduplicated": True,
+                }
+            )
+        )
+
+        async def start_task(**_kwargs):
+            # Yield so the non-owner reaches the shared reservation first.
+            await asyncio.sleep(0.05)
+            agent._HARNESS_SLOTS["session"].ready.set_result(replacement)
+
+        results, start = await self._closing_slot_handoff(start_task)
+
+        start.assert_awaited_once()
+        self.assertEqual(
+            sorted(json.loads(result.body)["action"] for result in results),
+            ["queue", "start"],
+        )
+        replacement.queue_input.assert_awaited_once_with(
+            "same-id", "hello", "enqueue"
+        )
+
+    async def test_owner_disconnect_during_start_keeps_reservation_single_flight(self):
+        start_entered = asyncio.Event()
+        start_release = asyncio.Event()
+        replacement = SimpleNamespace(
+            queue_input=AsyncMock(
+                return_value={"status": "delivered", "input_id": "follow-id"}
+            )
+        )
+        owners = []
+
+        async def start_task(**kwargs):
+            owners.append(kwargs["input"]["invocation_id"])
+            start_entered.set()
+            await start_release.wait()
+            # The framework accepted the start; its handler readies the harness.
+            agent._HARNESS_SLOTS["session"].ready.set_result(replacement)
+
+        with patch.object(
+            main.streams, "get_or_create", AsyncMock(return_value=SimpleNamespace())
+        ), patch.object(main.copilot_agent, "start", side_effect=start_task) as start:
+            owner = asyncio.create_task(
+                main.handle_invoke(
+                    self.request(
+                        {"input": "first", "input_id": "first-id"},
+                        invocation_id="owner",
+                    )
+                )
+            )
+            await asyncio.wait_for(start_entered.wait(), 2)
+            follower = asyncio.create_task(
+                main.handle_invoke(
+                    self.request(
+                        {"input": "follow", "input_id": "follow-id"},
+                        invocation_id="follower",
+                    )
+                )
+            )
+            await asyncio.sleep(0)
+            owner.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await owner
+            # The disconnect must not release the reservation mid-start.
+            self.assertIn("session", agent._HARNESS_SLOTS)
+            self.assertFalse(follower.done())
+
+            start_release.set()
+            response = await asyncio.wait_for(follower, 2)
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(json.loads(response.body)["action"], "queue")
+        start.assert_awaited_once()
+        self.assertEqual(owners, ["owner"])
+        replacement.queue_input.assert_awaited_once_with(
+            "follow-id", "follow", "enqueue"
+        )
+
+    async def test_stream_start_failure_lets_follower_claim_a_fresh_start(self):
+        for owner_error in (
+            OSError("stream creation failed"),
+            asyncio.CancelledError(),
+        ):
+            with self.subTest(owner_error=type(owner_error).__name__):
+                agent._HARNESS_SLOTS.clear()
+                await self._assert_follower_claims_after_owner_failure(owner_error)
+
+    async def _assert_follower_claims_after_owner_failure(self, owner_error):
         stream_entered = asyncio.Event()
         stream_release = asyncio.Event()
         calls = 0
-        replacement_harness = SimpleNamespace(queue_input=AsyncMock())
+        replacement_harness = SimpleNamespace(
+            queue_input=AsyncMock(
+                return_value={"status": "delivered", "input_id": "retry-id"}
+            )
+        )
 
         async def get_stream(_invocation_id):
             nonlocal calls
@@ -2863,7 +3128,7 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             if calls == 1:
                 stream_entered.set()
                 await stream_release.wait()
-                raise OSError("stream creation failed")
+                raise owner_error
             return SimpleNamespace()
 
         async def start_task(**_kwargs):
@@ -2894,18 +3159,18 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             stream_release.set()
-            outcomes = await asyncio.wait_for(
+            first_outcome, follower_outcome = await asyncio.wait_for(
                 asyncio.gather(first, follower, return_exceptions=True),
                 2,
             )
-            self.assertTrue(
-                all(
-                    isinstance(outcome, OSError)
-                    and str(outcome) == "stream creation failed"
-                    for outcome in outcomes
-                )
+            # The owner's failure is its own; the follower was never attempted,
+            # so it claims a fresh start rather than inheriting that error.
+            self.assertIsInstance(first_outcome, type(owner_error))
+            self.assertEqual(follower_outcome.status_code, 202)
+            self.assertEqual(json.loads(follower_outcome.body)["action"], "start")
+            self.assertEqual(
+                start.call_args.kwargs["input"]["invocation_id"], "follower"
             )
-            self.assertNotIn("session", agent._HARNESS_SLOTS)
 
             retry = await main.handle_invoke(
                 self.request(
@@ -2916,8 +3181,11 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(retry.status_code, 202)
-        self.assertEqual(json.loads(retry.body)["action"], "start")
+        self.assertEqual(json.loads(retry.body)["action"], "queue")
         start.assert_awaited_once()
+        replacement_harness.queue_input.assert_awaited_once_with(
+            "retry-id", "retry", "enqueue"
+        )
 
     async def test_polling_old_invocation_stays_terminal_during_new_turn(self):
         statuses = {
@@ -3117,6 +3385,171 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             )
             body = b"".join([chunk async for chunk in response.body_iterator])
         self.assertIn(b'"invocation_id": "old"', body)
+
+    async def test_sse_ignores_non_ascii_digit_cursor(self):
+        class Stream:
+            after = "unset"
+
+            async def subscribe(self, after=None):
+                Stream.after = after
+                if False:
+                    yield None
+
+        with patch.object(main.streams, "get", AsyncMock(return_value=Stream())):
+            # "²" is str.isdigit() but not int()-parseable: percent-encoded in
+            # the query, and as its latin-1 byte in the header.
+            for source in ("query", "header"):
+                with self.subTest(source=source):
+                    Stream.after = "unset"
+                    request = self.request(
+                        method="GET", invocation_id="inv", accept="text/event-stream"
+                    )
+                    if source == "query":
+                        request.scope["query_string"] = b"last_event_id=%C2%B2"
+                        self.assertEqual(
+                            request.query_params["last_event_id"], "\u00b2"
+                        )
+                    else:
+                        request.scope["headers"].append((b"last-event-id", b"\xb2"))
+                        self.assertEqual(request.headers["last-event-id"], "\u00b2")
+                    response = await main.handle_get(request)
+                    self.assertEqual(response.status_code, 200)
+                    [chunk async for chunk in response.body_iterator]
+                    self.assertIsNone(Stream.after)
+
+    def _restart_registries(self, ttl_seconds=None):
+        """Two registries over one replay directory: before and after a restart."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self._replay_dir = Path(tmp.name)
+        registries = []
+        for _ in range(2):
+            registry = type(main.streams)()
+            registry.use_file_backed_replay(
+                storage_dir=Path(tmp.name),
+                cursor_fn=lambda ev: ev["sequence_number"],
+                ttl_seconds=ttl_seconds or main._REPLAY_TTL_SECONDS,
+            )
+            registries.append(registry)
+        # Runs before the directory cleanup: Windows can't delete open files.
+        self.addCleanup(self._release_registry, registries[1])
+        return registries
+
+    @classmethod
+    def _release_registry(cls, registry):
+        for stream in list(registry._slots.values()):
+            if hasattr(stream, "_file") and not stream._file.closed:
+                cls._crash(stream)
+
+    @staticmethod
+    def _crash(stream):
+        """Release a stream's file and lock the way a process exit would."""
+        stream._cleanup_locks()
+        stream._file.close()
+
+    @staticmethod
+    async def _sse_events(response, *, until=None):
+        events = []
+        async for chunk in response.body_iterator:
+            text = chunk.decode() if isinstance(chunk, bytes) else chunk
+            data = [line[6:] for line in text.splitlines() if line.startswith("data: ")]
+            events.extend(json.loads(item) for item in data)
+            if until is not None and until(events):
+                break
+        return events
+
+    def _status(self, status):
+        return AsyncMock(
+            return_value={"invocation_id": "inv", "status": status, "task_id": "t"}
+        )
+
+    async def test_sse_reconnect_after_restart_replays_finished_turn(self):
+        before, after = self._restart_registries()
+        stream = await before.get_or_create("inv")
+        for seq in (1, 2):
+            await stream.emit({"sequence_number": seq, "type": "event"})
+        self._crash(stream)
+
+        with patch.object(main, "streams", after), patch.object(
+            main, "get_invocation_status", self._status("completed")
+        ):
+            request = self.request(
+                method="GET", invocation_id="inv", accept="text/event-stream"
+            )
+            request.scope["query_string"] = b"last_event_id=1"
+            response = await main.handle_get(request)
+            events = await asyncio.wait_for(self._sse_events(response), 2)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            events,
+            [{"sequence_number": 2, "type": "event"}, {"type": "done", "invocation_id": "inv"}],
+        )
+
+    async def test_sse_reconnect_after_restart_tails_running_turn(self):
+        before, after = self._restart_registries()
+        stream = await before.get_or_create("inv")
+        await stream.emit({"sequence_number": 1, "type": "event"})
+        self._crash(stream)
+
+        with patch.object(main, "streams", after), patch.object(
+            main, "get_invocation_status", self._status("running")
+        ):
+            response = await main.handle_get(
+                self.request(method="GET", invocation_id="inv", accept="text/event-stream")
+            )
+            reading = asyncio.create_task(self._sse_events(response))
+            # The recovered task appends to the same reloaded instance.
+            recovered = await after.get_or_create("inv")
+            await recovered.emit({"sequence_number": 2, "type": "event"})
+            await recovered.close()
+            events = await asyncio.wait_for(reading, 2)
+
+        self.assertEqual(
+            [event.get("sequence_number") for event in events], [1, 2, None]
+        )
+        self.assertEqual(events[-1]["type"], "done")
+
+    async def test_sse_reconnect_without_replay_returns_404(self):
+        def replay_files():
+            return sorted(path.name for path in self._replay_dir.glob("*.jsonl"))
+
+        async def reconnect(registry, status):
+            with patch.object(main, "streams", registry), patch.object(
+                main, "get_invocation_status", status
+            ):
+                return await main.handle_get(
+                    self.request(
+                        method="GET", invocation_id="inv", accept="text/event-stream"
+                    )
+                )
+
+        # Unknown invocation: no record, so no stream or file is created.
+        _, after = self._restart_registries()
+        response = await reconnect(after, AsyncMock(return_value=None))
+        self.assertEqual(response.status_code, 404)
+        with self.assertRaises(main.EventStreamNotFoundError):
+            await after.get("inv")
+        self.assertEqual(replay_files(), [])
+
+        # Finished turn whose replay was never on this replica.
+        _, after = self._restart_registries()
+        for _ in range(2):
+            response = await reconnect(after, self._status("completed"))
+            self.assertEqual(response.status_code, 404)
+        self.assertEqual(replay_files(), [])
+
+        # Finished turn whose retention elapsed: the reload after a restart and
+        # every later reconnect return 404 without re-creating the replay.
+        before, after = self._restart_registries(ttl_seconds=0.01)
+        stream = await before.get_or_create("inv")
+        await stream.emit({"sequence_number": 1, "type": "event"}, close=True)
+        self._crash(stream)
+        await asyncio.sleep(0.05)
+        for _ in range(3):
+            response = await reconnect(after, self._status("completed"))
+            self.assertEqual(response.status_code, 404)
+        self.assertEqual(replay_files(), [])
 
 
 if __name__ == "__main__":

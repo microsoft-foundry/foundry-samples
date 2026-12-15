@@ -35,6 +35,7 @@ reconnects skip exactly what the client already received.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -62,28 +63,28 @@ from azure.ai.agentserver.invocations import InvocationAgentServerHost
 try:
     from .agent import (
         HarnessStartingError,
+        claim_harness_start,
         copilot_agent,
         fail_harness_start,
         get_invocation_status,
         mark_client_cancel,
-        reserve_harness,
         submit_elicitation_decision,
         submit_native_input,
     )
-    from .copilot_session import CopilotHarness
+    from .copilot_session import CopilotHarness, HarnessClosingError
     from .store import validate_session_id
 except ImportError:  # allow `python main.py` from inside this directory
     from agent import (
         HarnessStartingError,
+        claim_harness_start,
         copilot_agent,
         fail_harness_start,
         get_invocation_status,
         mark_client_cancel,
-        reserve_harness,
         submit_elicitation_decision,
         submit_native_input,
     )
-    from copilot_session import CopilotHarness
+    from copilot_session import CopilotHarness, HarnessClosingError
     from store import validate_session_id
 
 logging.basicConfig(level=logging.INFO)
@@ -91,8 +92,13 @@ logger = logging.getLogger(__name__)
 
 # Per-turn streams persist to disk so they survive a container crash + restart.
 # cursor_fn reads the agent's sequence_number so ?last_event_id=N reconnects
-# skip already-delivered events.
-streams.use_file_backed_replay(cursor_fn=lambda ev: ev["sequence_number"])
+# skip already-delivered events. Each event is kept for the default 1-day turn
+# timeout plus an hour, so a late reconnect (for example, a human returning to
+# answer an elicitation) still replays the whole turn.
+_REPLAY_TTL_SECONDS = 25 * 60 * 60
+streams.use_file_backed_replay(
+    cursor_fn=lambda ev: ev["sequence_number"], ttl_seconds=_REPLAY_TTL_SECONDS
+)
 
 app = InvocationAgentServerHost()
 
@@ -108,6 +114,9 @@ def _task_id(session_id: str) -> str:
 _INPUT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ELICITATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _MISSING = object()
+# Each pass delivers natively, claims the replacement start, or waits on the
+# request that claimed it. Repeated handoffs past this bound return busy.
+_START_ROUTING_ATTEMPTS = 3
 
 
 def _validate_input_id(value: Any = _MISSING) -> str:
@@ -215,35 +224,64 @@ async def handle_invoke(request: Request) -> Response:
         task_id = _task_id(session_id)
     except ValueError as exc:
         return _invalid_session_response(exc)
-
-    # The live task consumer durably journals the input before native Copilot
-    # delivery and acknowledges only after a live snapshot is saved.
-    try:
-        delivered = await submit_native_input(
-            session_id, input_id, prompt, mode or "enqueue"
-        )
-    except HarnessStartingError as exc:
-        return _busy_response(exc)
-    except ValueError as exc:
-        return JSONResponse(
-            {"error": "input_rejected", "message": str(exc)}, status_code=409
-        )
-    if delivered is not None:
+    if await get_invocation_status(invocation_id) is not None:
+        # The status record and replay stream belong to the earlier request.
         return JSONResponse(
             {
-                **delivered,
-                "action": "steer" if mode == "immediate" else "queue",
-                "session_id": session_id,
+                "error": "invocation_id_conflict",
+                "message": "This invocation id was already used; send a new request id.",
             },
-            status_code=202,
+            status_code=409,
         )
 
-    # No readied live harness (including closing/idle races): start or queue a
-    # framework-durable turn instead of touching a missing Copilot session.
-    slot = reserve_harness(session_id)
+    # The live task consumer durably journals the input before native Copilot
+    # delivery and acknowledges only after a live snapshot is saved. When no
+    # harness is usable, exactly one request claims the replacement start;
+    # concurrent requests wait for that harness and deliver natively.
+    slot = None
+    for _ in range(_START_ROUTING_ATTEMPTS):
+        try:
+            delivered = await submit_native_input(
+                session_id, input_id, prompt, mode or "enqueue"
+            )
+        except HarnessStartingError as exc:
+            return _busy_response(exc)
+        except ValueError as exc:
+            return JSONResponse(
+                {"error": "input_rejected", "message": str(exc)}, status_code=409
+            )
+        if delivered is not None:
+            return JSONResponse(
+                {
+                    **delivered,
+                    "action": "steer" if mode == "immediate" else "queue",
+                    "session_id": session_id,
+                },
+                status_code=202,
+            )
+        slot = claim_harness_start(session_id)
+        if slot is not None:
+            break
+    if slot is None:
+        return _busy_response(
+            HarnessStartingError("The Copilot session is still starting; retry shortly.")
+        )
+
+    # This request owns the replacement start: begin a framework-durable turn
+    # instead of touching a missing or closing Copilot session.
     try:
         stream = await streams.get_or_create(invocation_id)
-        await copilot_agent.start(
+    except BaseException as exc:
+        # The start was never attempted, so a waiting request may take it over.
+        fail_harness_start(session_id, exc, slot)
+        raise
+
+    # Once requested, a start may take effect even if this request is
+    # cancelled, so it runs as its own task and only that task's own failure
+    # releases the reservation. Releasing it on a client disconnect would let
+    # another request start a second turn that cancels this one.
+    start = asyncio.ensure_future(
+        copilot_agent.start(
             task_id=task_id,
             input={
                 "prompt": prompt,
@@ -254,9 +292,18 @@ async def handle_invoke(request: Request) -> Response:
                 "mode": mode,
             },
         )
-    except BaseException as exc:
-        fail_harness_start(session_id, exc, slot)
-        raise
+    )
+
+    def _release_failed_start(task: asyncio.Future[Any]) -> None:
+        if task.cancelled():
+            fail_harness_start(
+                session_id, HarnessClosingError("Copilot task start was cancelled"), slot
+            )
+        elif task.exception() is not None:
+            fail_harness_start(session_id, task.exception(), slot)
+
+    start.add_done_callback(_release_failed_start)
+    await asyncio.shield(start)
 
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(
@@ -278,6 +325,43 @@ async def handle_invoke(request: Request) -> Response:
     )
 
 
+async def _replay_stream(invocation_id: str) -> EventStream | None:
+    """Return the invocation's replay stream, reloading it after a restart.
+
+    The registry only knows streams this process created, but the replay file
+    outlives a restart. Reload it only for invocations this agent recorded. A
+    running turn's recovered task appends to the same instance; a finished turn
+    never emits again, so its replay is closed to end the reconnect.
+    """
+    try:
+        return await streams.get(invocation_id)
+    except EventStreamNotFoundError:
+        pass
+    status = await get_invocation_status(invocation_id)
+    if status is None:
+        return None
+    try:
+        stream = await streams.get_or_create(invocation_id)
+        finished = status.get("status") != "running"
+        if finished:
+            await stream.close()
+        # Raises once a reloaded replay's retention window has elapsed.
+        cursor = await stream.last_cursor()
+        if finished and cursor is None:
+            # Every finished turn emitted at least one event, so an empty
+            # replay expired or never existed here. Drop the placeholder this
+            # lookup created instead of serving a misleading empty stream.
+            await streams.delete(invocation_id)
+            return None
+    except EventStreamNotFoundError:
+        return None
+    except RuntimeError:
+        # The replay file is locked by another writer or is unreadable.
+        logger.warning("replay unavailable for invocation %s", invocation_id, exc_info=True)
+        return None
+    return stream
+
+
 @app.get_invocation_handler
 async def handle_get(request: Request) -> Response:
     """Stream (reconnectable) OR poll the per-invocation state."""
@@ -287,14 +371,18 @@ async def handle_get(request: Request) -> Response:
         raw = request.query_params.get("last_event_id", "") or request.headers.get(
             "last-event-id", ""
         )
-        skip_after: int | None = int(raw) if raw.isdigit() else None
-        try:
-            stream = await streams.get(invocation_id)
-        except EventStreamNotFoundError:
+        skip_after: int | None = (
+            int(raw) if raw.isascii() and raw.isdigit() else None
+        )
+        stream = await _replay_stream(invocation_id)
+        if stream is None:
             return JSONResponse(
                 {
                     "status": "not_found",
-                    "message": "No live stream for this invocation id.",
+                    "message": (
+                        "No replay is available for this invocation id; poll it "
+                        "without Accept: text/event-stream for its status."
+                    ),
                 },
                 status_code=404,
             )
