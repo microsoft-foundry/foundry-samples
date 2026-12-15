@@ -22,3 +22,15 @@ tests:
             type: regex
             value: '"status"\s*:\s*"(started|running|completed)"'
             min_matches: 1
+    assertions:
+      # The ack above returns before Copilot runs. These sample-owned log
+      # events prove the turn actually finished and saved its final durable
+      # checkpoint, and that no turn failed along the way.
+      - source: console_log
+        type: contains
+        value: "resilient-copilot: turn completed and checkpointed"
+      - source: console_log
+        type: contains
+        value: "resilient-copilot: turn failed"
+        min_matches: 0
+        max_matches: 0

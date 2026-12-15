@@ -67,6 +67,20 @@ _SIMULATE_CRASH_AFTER_EVENTS = int(os.environ.get("SIMULATE_CRASH_AFTER_EVENTS",
 _MAX_INPUT_JOURNAL_ENTRIES = 32
 _MAX_INPUT_JOURNAL_BYTES = 512 * 1024
 _READY_TIMEOUT_SECONDS = 15
+# A recovered lifetime numbers its events from recovery_count * stride, so a
+# replacement replica that lost the local replay file never reuses a cursor a
+# client already saw before the crash.
+_STREAM_GENERATION_STRIDE = 1_000_000_000
+
+
+async def _stream_cursor(stream: Any, ctx: TaskContext[dict]) -> int:
+    """Return the last emitted cursor, or the start of this lifetime's range."""
+    cursor = await stream.last_cursor()
+    if cursor:
+        return cursor
+    if ctx.entry_mode == "recovered":
+        return ctx.recovery_count * _STREAM_GENERATION_STRIDE
+    return 0
 
 
 def session_state_store_name(session_id: str) -> str:
@@ -388,7 +402,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             _finalize_controls(state, terminal_status)
             await state_store.set_item("state", state)
             stream = await streams.get_or_create(inv_id)
-            seq = (await stream.last_cursor() or 0) + 1
+            seq = await _stream_cursor(stream, ctx) + 1
             try:
                 await stream.emit(
                     {"sequence_number": seq, "type": _TERMINAL_FRAMES[terminal_status]}
@@ -453,7 +467,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         )
 
         stream = await streams.get_or_create(inv_id)
-        seq = await stream.last_cursor() or 0
+        seq = await _stream_cursor(stream, ctx)
 
         async def emit(payload: dict[str, Any]) -> None:
             nonlocal seq
@@ -563,7 +577,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                             if entry.get("status") != "covered"
                         ]
                         if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
-                            error = RuntimeError(
+                            error = ValueError(
                                 "Durable native-input journal is full; wait for the "
                                 "current Copilot turn to reach idle before retrying."
                             )
@@ -859,10 +873,15 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         )
         _finalize_controls(state, terminal_status)
         await persist_state()
+        if terminal_status == "completed":
+            logger.info(
+                "resilient-copilot: turn completed and checkpointed (invocation=%s)",
+                inv_id,
+            )
         await emit({"type": _TERMINAL_FRAMES[terminal_status]})
         await stream.close()
     except Exception as exc:  # pylint: disable=broad-except
-        logger.exception("copilot_agent turn failed; emitting terminal frame")
+        logger.exception("resilient-copilot: turn failed (invocation=%s)", inv_id)
         error = prior_error or {
             "type": type(exc).__name__,
             "message": str(exc)[:2000],
@@ -887,7 +906,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             # now so SSE subscribers still receive a terminal frame.
             try:
                 stream = await streams.get_or_create(inv_id)
-                seq = await stream.last_cursor() or 0
+                seq = await _stream_cursor(stream, ctx)
             except Exception:  # pylint: disable=broad-except
                 logger.exception("failed to open invocation stream for failure frame")
                 stream = None

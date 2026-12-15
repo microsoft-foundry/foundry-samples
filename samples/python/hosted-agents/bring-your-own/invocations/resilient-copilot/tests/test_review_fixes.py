@@ -1173,8 +1173,17 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             )
         QueueHarness.instances[-1].start.assert_not_awaited()
         self.assertEqual(await self.invocation_store.get("invocation"), prior)
+        # The local replay is empty, so the recovered lifetime starts a new
+        # cursor range above anything a client saw before the crash.
         self.assertEqual(
-            stream.frames, [{"sequence_number": 1, "type": "turn_failed", "error": error}]
+            stream.frames,
+            [
+                {
+                    "sequence_number": agent._STREAM_GENERATION_STRIDE + 1,
+                    "type": "turn_failed",
+                    "error": error,
+                }
+            ],
         )
         stream.close.assert_awaited_once()
 
@@ -1240,6 +1249,12 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "exceed 512 KiB"):
                 await agent.submit_native_input(
                     "session", "too-large", "x" * (513 * 1024), "enqueue"
+                )
+            with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 0), self.assertRaisesRegex(
+                ValueError, "journal is full"
+            ):
+                await agent.submit_native_input(
+                    "session", "over-capacity", "later", "enqueue"
                 )
             self.assertFalse(task.done())
             await harness.queue.put(None)
