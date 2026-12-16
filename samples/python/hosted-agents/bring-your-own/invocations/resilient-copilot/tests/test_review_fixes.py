@@ -34,6 +34,7 @@ from copilot_session import (
     ElicitationDecisionRequest,
     ElicitationRequest,
     HarnessClosingError,
+    SendInterruptedError,
     IdleBoundary,
     NativeInputRequest,
     TodoCheckpointRequest,
@@ -519,19 +520,29 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(requested.wait(), 2)
                     while not harness._queue.empty():
                         await asyncio.sleep(0)
-                    await harness.abort()
-                    await asyncio.sleep(0)
-                    release.set()
-                    self.assertEqual(await asyncio.wait_for(sending, 2), "message-id")
+                    with patch.object(
+                        copilot_session_module, "ABORT_SETTLE_SECONDS", 0.05
+                    ):
+                        await harness.abort()
+                        # The stop interrupts the unanswered send instead of
+                        # leaving the turn waiting on it.
+                        with self.assertRaises(SendInterruptedError):
+                            await asyncio.wait_for(sending, 2)
 
-                    received = []
+                        received = []
 
-                    async def drain():
-                        async for event in harness.events():
-                            received.append(event)
+                        async def drain():
+                            async for event in harness.events():
+                                received.append(event)
 
-                    await asyncio.wait_for(drain(), 2)
-                    self.assertEqual(received, [abort_idle])
+                        await asyncio.wait_for(drain(), 2)
+                    # The barrier keeps the abort's idle and drops only the
+                    # stale one; with no active turn the settle deadline ends
+                    # the drain instead.
+                    self.assertEqual(
+                        received, [abort_idle] if case == "during_turn" else []
+                    )
+                    # One abort for the stop and one after the interrupted send.
                     self.assertEqual(harness.session.abort.await_count, 2)
                 finally:
                     release.set()
@@ -656,8 +667,12 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
 
         async def cancel_after_receiver_finishes(tasks, **kwargs):
             receive = next(
-                task for task in tasks if "_next_event" in repr(task.get_coro())
+                (task for task in tasks if "_next_event" in repr(task.get_coro())),
+                None,
             )
+            if receive is None:
+                # send()'s own stop race; only the barrier's receiver is probed.
+                return await original_wait(tasks, **kwargs)
             await original_wait({receive}, return_when=asyncio.ALL_COMPLETED)
             asyncio.current_task().cancel()
             await asyncio.sleep(0)
@@ -829,6 +844,13 @@ class FakeInvocationStore:
             "payload": payload,
         }
 
+    async def put_if_status(self, invocation_id, expected_status, **fields):
+        current = self.records.get(invocation_id)
+        if current is None or current.get("status") != expected_status:
+            return False
+        await self.put(invocation_id, **fields)
+        return True
+
 
 class QueueHarness:
     instances = []
@@ -954,6 +976,8 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         shutdown=False,
         cancel_requested=False,
         timeout_exceeded=False,
+        is_steered_turn=False,
+        pending_input_count=0,
         invocation_id="invocation",
         framework_input_id="framework-input",
         native_input_id=None,
@@ -984,6 +1008,8 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             shutdown=shutdown_event,
             cancel_requested=cancel_requested,
             timeout_exceeded=timeout_exceeded,
+            is_steered_turn=is_steered_turn,
+            pending_input_count=pending_input_count,
             exit_for_recovery=AsyncMock(return_value="deferred"),
         )
 
@@ -1257,20 +1283,27 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     to_dict=lambda: {"type": "session.idle"},
                 )
 
+            async def _start(self, *args, **kwargs):
+                await super()._start(*args, **kwargs)
+                context.cancel.set()
+
             async def _close(self):
                 if not self.events_finished:
                     raise AssertionError("closed before draining to parent idle")
                 await super()._close()
 
-        context = self.context(cancel=True)
-        _, _, _, _ = await self.run_task(
-            context=context,
-            harness=DrainingHarness,
-            invocation_store=self.invocation_store,
+        context = self.context(cancel_requested=True)
+        await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=DrainingHarness,
+                invocation_store=self.invocation_store,
+            ),
+            2,
         )
         harness = DrainingHarness.instances[-1]
         self.assertFalse(harness.accepting)
-        self.assertEqual(harness.sent, [("initial", None)])
+        self.assertEqual(harness.sent, [("initial", "enqueue")])
         for control in harness.controls:
             self.assertIsInstance(control.acknowledged.exception(), HarnessClosingError)
         self.assertTrue(harness.checkpoint.acknowledged.done())
@@ -1279,6 +1312,10 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shutdown_before_session_databases_exist_exits_for_recovery(self):
         class StartingHarness(QueueHarness):
+            async def _start(self, *args, **kwargs):
+                await super()._start(*args, **kwargs)
+                context.shutdown.set()
+
             async def events(self):
                 while not self.abort.await_count:
                     await asyncio.sleep(0)
@@ -1287,11 +1324,14 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     to_dict=lambda: {"type": "assistant.message"},
                 )
 
-        context = self.context(shutdown=True, native_input_id="initial-input")
-        result, _, state_store, snapshot = await self.run_task(
-            context=context,
-            harness=StartingHarness,
-            invocation_store=self.invocation_store,
+        context = self.context(native_input_id="initial-input")
+        result, _, state_store, snapshot = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=StartingHarness,
+                invocation_store=self.invocation_store,
+            ),
+            2,
         )
         self.assertEqual(result, "deferred")
         context.exit_for_recovery.assert_awaited_once()
@@ -1311,6 +1351,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             for status, frame in (
                 ("completed", "turn_complete"),
                 ("cancelled", "cancelled"),
+                ("superseded", "superseded"),
             )
             for entry_input in ("framework-input", "queued-start-input")
         ]
@@ -1323,7 +1364,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     task_id="copilot-session",
                     framework_input_id="framework-input",
                     status=status,
-                    task_status="suspended" if status == "completed" else "cancelled",
+                    task_status="cancelled" if status == "cancelled" else "suspended",
                 )
                 state = {
                     "input_journal": [
@@ -1358,11 +1399,13 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 harness.start.assert_not_awaited()
                 self.assertEqual(harness.sent, [])
                 self.assertEqual(invocation_store.records["invocation"]["status"], status)
-                expected = (
-                    []
-                    if status == "cancelled"
-                    else [state["input_journal"][1]]
-                )
+                # Re-entry cannot tell whether a superseded turn delivered
+                # anything, so it keeps the whole journal (at-least-once).
+                expected = {
+                    "completed": [state["input_journal"][1]],
+                    "cancelled": [],
+                    "superseded": list(state["input_journal"]),
+                }[status]
                 self.assertEqual(state_store.value["input_journal"], expected)
                 self.assertEqual(stream.frames[-1]["type"], frame)
                 stream.close.assert_awaited()
@@ -1461,6 +1504,10 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     )
 
                 async def save(*args, **kwargs):
+                    if "follow up" not in [
+                        call.args[0] for call in harness.send.await_args_list
+                    ]:
+                        return
                     snapshot_started.set()
                     await snapshot_release.wait()
 
@@ -1517,6 +1564,582 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                                 item.cancel()
                         await asyncio.gather(*pending, return_exceptions=True)
 
+    def _hanging_harness(
+        self, *, hang_on=("initial",), idle_on_abort=True, abort_hangs=False
+    ):
+        """A real CopilotHarness whose CLI never answers selected sends.
+
+        ``harness.test_session`` keeps the fake session after close() clears it.
+        """
+        harness = CopilotHarness()
+        harness.start = AsyncMock()
+        sent = []
+        entered = asyncio.Event()
+
+        async def session_send(prompt, mode=None):
+            sent.append(prompt)
+            if prompt in hang_on:
+                entered.set()
+                await asyncio.Future()
+            return f"message-{len(sent)}"
+
+        async def session_abort():
+            if idle_on_abort:
+                harness._on_event(SimpleNamespace(type=SessionEventType.SESSION_IDLE))
+            if abort_hangs:
+                await asyncio.Future()
+
+        harness.session = SimpleNamespace(
+            send=AsyncMock(side_effect=session_send),
+            abort=AsyncMock(side_effect=session_abort),
+        )
+        harness.test_session = harness.session
+        return harness, sent, entered
+
+    async def test_stop_interrupts_unanswered_startup_send(self):
+        # Neither an abort idle nor a send answer arrives: the settle deadline
+        # must still let the turn reach its stopping boundary.
+        for shutdown, idle_on_abort in (
+            (False, True),
+            (True, True),
+            (False, False),
+            (True, False),
+        ):
+            with self.subTest(shutdown=shutdown, idle_on_abort=idle_on_abort):
+                QueueHarness.instances.clear()
+                harness, sent, entered = self._hanging_harness(
+                    idle_on_abort=idle_on_abort
+                )
+                context = self.context(
+                    native_input_id="initial-input", cancel_requested=not shutdown
+                )
+                invocation_store = FakeInvocationStore()
+                with patch.object(copilot_session_module, "ABORT_SETTLE_SECONDS", 0.05):
+                    task = asyncio.create_task(
+                        self.run_task(
+                            context=context,
+                            harness=lambda: harness,
+                            invocation_store=invocation_store,
+                        )
+                    )
+                    try:
+                        await asyncio.wait_for(entered.wait(), 2)
+                        (context.shutdown if shutdown else context.cancel).set()
+                        result, stream, state_store, _ = await asyncio.wait_for(task, 2)
+                    finally:
+                        if not task.done():
+                            task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                self.assertEqual(sent, ["initial"])
+                harness.test_session.abort.assert_awaited()
+                if shutdown:
+                    self.assertEqual(result, "deferred")
+                    context.exit_for_recovery.assert_awaited_once()
+                    # Recovery re-drives the input whose delivery is unknown.
+                    self.assertEqual(
+                        state_store.value["input_journal"][0]["status"], "accepted"
+                    )
+                    self.assertEqual(
+                        invocation_store.records["invocation"]["status"], "running"
+                    )
+                else:
+                    context.exit_for_recovery.assert_not_awaited()
+                    self.assertEqual(state_store.value["input_journal"], [])
+                    self.assertEqual(
+                        invocation_store.records["invocation"]["status"], "cancelled"
+                    )
+                    self.assertEqual(stream.frames[-1]["type"], "cancelled")
+
+    async def test_stop_interrupts_unanswered_cli_start(self):
+        for shutdown in (False, True):
+            with self.subTest(shutdown=shutdown):
+                harness, sent, _ = self._hanging_harness()
+                start_entered = asyncio.Event()
+                start_cancelled = asyncio.Event()
+
+                async def hanging_start(*_args, **_kwargs):
+                    start_entered.set()
+                    try:
+                        await asyncio.Future()
+                    except asyncio.CancelledError:
+                        start_cancelled.set()
+                        raise
+
+                harness.start = AsyncMock(side_effect=hanging_start)
+                harness.close = AsyncMock()
+                context = self.context(
+                    native_input_id="initial-input", cancel_requested=not shutdown
+                )
+                invocation_store = FakeInvocationStore()
+                task = asyncio.create_task(
+                    self.run_task(
+                        context=context,
+                        harness=lambda: harness,
+                        invocation_store=invocation_store,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(start_entered.wait(), 2)
+                    (context.shutdown if shutdown else context.cancel).set()
+                    result, _, state_store, snapshot = await asyncio.wait_for(task, 2)
+                finally:
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                self.assertTrue(start_cancelled.is_set())
+                self.assertEqual(sent, [])
+                harness.close.assert_awaited()
+                snapshot.save.assert_not_awaited()
+                if shutdown:
+                    self.assertEqual(result, "deferred")
+                    self.assertEqual(
+                        state_store.value["input_journal"][0]["status"], "accepted"
+                    )
+                else:
+                    self.assertEqual(
+                        invocation_store.records["invocation"]["status"], "cancelled"
+                    )
+
+    async def test_stop_interrupts_unanswered_follow_up_send(self):
+        harness, sent, entered = self._hanging_harness(hang_on=("follow up",))
+        context = self.context()
+        invocation_store = FakeInvocationStore()
+        with patch.object(copilot_session_module, "ABORT_SETTLE_SECONDS", 0.05):
+            task = asyncio.create_task(
+                self.run_task(
+                    context=context,
+                    harness=lambda: harness,
+                    invocation_store=invocation_store,
+                )
+            )
+            request = None
+            try:
+                async def initial_sent():
+                    while not harness.test_session.send.await_count:
+                        await asyncio.sleep(0)
+
+                await asyncio.wait_for(initial_sent(), 2)
+                request = asyncio.create_task(
+                    main.handle_invoke(
+                        HttpValidationTests.request(
+                            {"input": "follow up", "input_id": "follow-up"},
+                            invocation_id="follow-up-request",
+                        )
+                    )
+                )
+                await asyncio.wait_for(entered.wait(), 2)
+                context.shutdown.set()
+                response = await asyncio.wait_for(request, 2)
+                result, _, state_store, _ = await asyncio.wait_for(task, 2)
+            finally:
+                pending = [task] + ([request] if request is not None else [])
+                for item in pending:
+                    if not item.done():
+                        item.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        # Delivery is unknown: no fallback turn, and the id stays claimed. The
+        # receipt names the kept input so a retry with the same input_id is
+        # deduplicated; nothing invites a blind retry.
+        self.assertEqual(response.status_code, 503)
+        body = json.loads(response.body)
+        self.assertEqual(body["error"], "interrupted")
+        self.assertEqual(body["input_id"], "follow-up")
+        self.assertEqual(body["invocation_id"], "invocation")
+        self.assertEqual(body["task_id"], "copilot-session")
+        self.assertNotIn("retry-after", response.headers)
+        self.assertIn("follow-up-request", invocation_store.claims)
+        self.assertEqual(sent, ["initial", "follow up"])
+        self.assertEqual(result, "deferred")
+        follow_up = next(
+            record
+            for record in state_store.value["input_journal"]
+            if record["input_id"] == "follow-up"
+        )
+        self.assertEqual(follow_up["status"], "accepted")
+
+    async def test_steering_short_circuit_supersedes_turn_and_keeps_its_input(self):
+        # The SDK pre-sets ctx.cancel (without cancel_requested) on a steered
+        # turn when newer starts are queued behind it. The turn must not start
+        # or retire anything: the next turn delivers its input first.
+        context = self.context(
+            cancel=True, is_steered_turn=True, native_input_id="initial-input"
+        )
+        _, stream, state_store, snapshot = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=QueueHarness,
+                invocation_store=self.invocation_store,
+            ),
+            2,
+        )
+        first = QueueHarness.instances[-1]
+        first.start.assert_not_awaited()
+        self.assertEqual(first.sent, [])
+        snapshot.save.assert_not_awaited()
+        context.exit_for_recovery.assert_not_awaited()
+        record = self.invocation_store.records["invocation"]
+        self.assertEqual(record["status"], "superseded")
+        self.assertEqual(record["task_status"], "suspended")
+        self.assertEqual(stream.frames[-1]["type"], "superseded")
+        stream.close.assert_awaited_once()
+        self.assertEqual(
+            [
+                (entry["input_id"], entry["status"])
+                for entry in state_store.value["input_journal"]
+            ],
+            [("initial-input", "accepted")],
+        )
+
+        QueueHarness.instances.clear()
+        next_context = self.context(
+            invocation_id="next-invocation",
+            framework_input_id="next-framework-input",
+            native_input_id="next-input",
+            prompt="next",
+        )
+        task = asyncio.create_task(
+            self.run_task(
+                context=next_context,
+                state=state_store.value,
+                harness=QueueHarness,
+                invocation_store=self.invocation_store,
+            )
+        )
+        try:
+            async def both_sent():
+                while (
+                    not QueueHarness.instances
+                    or len(QueueHarness.instances[-1].sent) < 2
+                ):
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(both_sent(), 2)
+            await QueueHarness.instances[-1].queue.put(None)
+            _, _, next_state, _ = await asyncio.wait_for(task, 2)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(
+            QueueHarness.instances[-1].sent,
+            [("initial", "enqueue"), ("next", "enqueue")],
+        )
+        self.assertEqual(
+            self.invocation_store.records["next-invocation"]["status"], "completed"
+        )
+        self.assertEqual(next_state.value["input_journal"], [])
+
+    async def test_recovered_entry_with_preset_cancel_is_superseded(self):
+        # A follow-up queued while the turn was stopping leaves the SDK's
+        # steering cancel_requested set, so the recovered entry starts with
+        # ctx.cancel pre-set but is_steered_turn False and no pending count.
+        context = self.context(
+            entry_mode="recovered", cancel=True, native_input_id="initial-input"
+        )
+        _, stream, state_store, _ = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                state={
+                    "input_journal": [
+                        {
+                            "input_id": "initial-input",
+                            "prompt": "initial",
+                            "mode": "enqueue",
+                            "status": "accepted",
+                            "invocation_id": "invocation",
+                        }
+                    ]
+                },
+                harness=QueueHarness,
+                invocation_store=self.invocation_store,
+            ),
+            2,
+        )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "superseded"
+        )
+        self.assertEqual(stream.frames[-1]["type"], "superseded")
+        stream.close.assert_awaited_once()
+        self.assertEqual(
+            state_store.value["input_journal"][0]["status"], "accepted"
+        )
+
+    async def test_steering_cancel_mid_turn_retires_only_delivered_inputs(self):
+        # The steering poll records pending_input_count and then sets
+        # ctx.cancel on a running turn. What the turn delivered is consumed,
+        # not replayed; what it never delivered goes to the next turn.
+        class SteeredHarness(QueueHarness):
+            async def events(self):
+                context.pending_input_count = 1
+                context.cancel.set()
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                if False:
+                    yield None
+
+        context = self.context(native_input_id="initial-input")
+        undelivered = {
+            "input_id": "other",
+            "prompt": "other",
+            "mode": "enqueue",
+            "status": "accepted",
+            "invocation_id": "other-invocation",
+        }
+        _, stream, state_store, _ = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                state={"input_journal": [dict(undelivered)]},
+                harness=SteeredHarness,
+                invocation_store=self.invocation_store,
+            ),
+            2,
+        )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "superseded"
+        )
+        self.assertEqual(stream.frames[-1]["type"], "superseded")
+        self.assertEqual(
+            [entry["input_id"] for entry in state_store.value["input_journal"]],
+            [],
+        )
+        self.assertEqual(
+            SteeredHarness.instances[-1].sent,
+            [("other", "enqueue"), ("initial", "enqueue")],
+        )
+
+    async def test_cancel_without_cause_keeps_durable_state_for_the_lease_owner(self):
+        # Lease loss, renewal failure and eviction set ctx.cancel with no cause
+        # flag. Another execution may own the task: write no state or snapshot,
+        # leave the stream open, and keep every journaled control.
+        class LeaseLostHarness(QueueHarness):
+            async def events(self):
+                context.cancel.set()
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                if False:
+                    yield None
+
+        context = self.context(native_input_id="initial-input")
+        log = []
+        result, stream, state_store, snapshot = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=LeaseLostHarness,
+                invocation_store=self.invocation_store,
+                log=log,
+            ),
+            2,
+        )
+        self.assertIsNone(result)
+        context.exit_for_recovery.assert_not_awaited()
+        record = self.invocation_store.records["invocation"]
+        self.assertEqual(record["status"], "interrupted")
+        self.assertEqual(record["task_status"], "in_progress")
+        self.assertEqual(stream.frames[-1]["type"], "interrupted")
+        stream.close.assert_not_awaited()
+        writes_after_delivery = log[log.index("state:delivered") + 1 :]
+        self.assertFalse(
+            [entry for entry in writes_after_delivery if entry.startswith("state:")]
+        )
+        self.assertEqual(
+            state_store.value["input_journal"][0]["input_id"], "initial-input"
+        )
+
+    async def test_lease_loss_never_overwrites_a_new_owners_finished_status(self):
+        invocation_store = self.invocation_store
+
+        class TakenOverHarness(QueueHarness):
+            async def events(self):
+                context.cancel.set()
+                # The new owner finishes the turn before this one settles.
+                invocation_store.records["invocation"]["status"] = "completed"
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                if False:
+                    yield None
+
+        context = self.context(native_input_id="initial-input")
+        await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=TakenOverHarness,
+                invocation_store=invocation_store,
+            ),
+            2,
+        )
+        self.assertEqual(invocation_store.records["invocation"]["status"], "completed")
+
+    async def test_lease_loss_failures_never_record_a_non_owner_failure(self):
+        # Lease loss often comes with storage trouble. Neither a failing
+        # status write nor a failing abort may record "failed" or close the
+        # stream for an invocation another execution may own.
+        for failure in ("status_write", "watcher_abort", "abort"):
+            with self.subTest(failure=failure):
+                QueueHarness.instances.clear()
+                invocation_store = FakeInvocationStore()
+
+                class LeaseLostHarness(QueueHarness):
+                    async def events(self):
+                        context.cancel.set()
+                        while not self.abort.await_count:
+                            await asyncio.sleep(0)
+                        if False:
+                            yield None
+
+                    async def _abort(self):
+                        # The watcher aborts first; classification aborts again.
+                        if (failure == "watcher_abort") or (
+                            failure == "abort" and self.abort.await_count > 1
+                        ):
+                            raise RuntimeError("abort failed")
+
+                if failure == "status_write":
+                    invocation_store.put_if_status = AsyncMock(
+                        side_effect=OSError("storage unavailable")
+                    )
+                context = self.context(native_input_id="initial-input")
+                stream = FakeStream()
+                run = self.run_task(
+                    context=context,
+                    harness=LeaseLostHarness,
+                    invocation_store=invocation_store,
+                    stream=stream,
+                )
+                if failure != "status_write":
+                    with self.assertRaisesRegex(RuntimeError, "abort failed"):
+                        await asyncio.wait_for(run, 2)
+                else:
+                    await asyncio.wait_for(run, 2)
+                self.assertEqual(
+                    invocation_store.records["invocation"]["status"], "running"
+                )
+                self.assertNotIn(
+                    "turn_failed", [frame["type"] for frame in stream.frames]
+                )
+                stream.close.assert_not_awaited()
+
+    async def test_explicit_cancel_keeps_controls_promised_by_other_invocations(self):
+        # A superseded or interrupted invocation's undelivered controls are
+        # promised to the next turn; cancelling that turn before it delivers
+        # them must not discard them.
+        QueueHarness.start_gate = asyncio.Event()
+        context = self.context(native_input_id="own-input", cancel_requested=True)
+        inherited_input = {
+            "input_id": "inherited",
+            "prompt": "inherited",
+            "mode": "enqueue",
+            "status": "accepted",
+            "invocation_id": "superseded-invocation",
+        }
+        state = {
+            "input_journal": [dict(inherited_input)],
+            "elicitations": {
+                "inherited-question": {
+                    "elicitation_id": "inherited-question",
+                    "decision": {"action": "accept", "content": {}},
+                    "delivery": "accepted",
+                    "decision_invocation_id": "superseded-invocation",
+                },
+                "own-question": {
+                    "elicitation_id": "own-question",
+                    "decision": {"action": "accept", "content": {}},
+                    "delivery": "accepted",
+                    "decision_invocation_id": "invocation",
+                },
+            },
+        }
+        task = asyncio.create_task(
+            self.run_task(
+                context=context,
+                state=state,
+                harness=QueueHarness,
+                invocation_store=self.invocation_store,
+            )
+        )
+        try:
+            async def start_entered():
+                while not (
+                    QueueHarness.instances
+                    and QueueHarness.instances[-1].start.await_count
+                ):
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(start_entered(), 2)
+            context.cancel.set()
+            _, stream, state_store, _ = await asyncio.wait_for(task, 2)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "cancelled"
+        )
+        self.assertEqual(state_store.value["input_journal"], [inherited_input])
+        self.assertEqual(
+            list(state_store.value["elicitations"]), ["inherited-question"]
+        )
+
+    async def test_stop_completes_when_cli_never_answers_abort(self):
+        # session.abort is an RPC with no timeout; a CLI that never answers it
+        # must not keep the turn from its stopping boundary.
+        for shutdown in (False, True):
+            with self.subTest(shutdown=shutdown):
+                QueueHarness.instances.clear()
+                harness, sent, entered = self._hanging_harness(
+                    idle_on_abort=False, abort_hangs=True
+                )
+                context = self.context(
+                    native_input_id="initial-input", cancel_requested=not shutdown
+                )
+                invocation_store = FakeInvocationStore()
+                with patch.object(copilot_session_module, "ABORT_SETTLE_SECONDS", 0.05):
+                    task = asyncio.create_task(
+                        self.run_task(
+                            context=context,
+                            harness=lambda: harness,
+                            invocation_store=invocation_store,
+                        )
+                    )
+                    try:
+                        await asyncio.wait_for(entered.wait(), 2)
+                        (context.shutdown if shutdown else context.cancel).set()
+                        result, _, state_store, _ = await asyncio.wait_for(task, 2)
+                    finally:
+                        if not task.done():
+                            task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                self.assertEqual(sent, ["initial"])
+                harness.test_session.abort.assert_awaited()
+                if shutdown:
+                    self.assertEqual(result, "deferred")
+                    self.assertEqual(
+                        state_store.value["input_journal"][0]["status"], "accepted"
+                    )
+                else:
+                    self.assertEqual(
+                        invocation_store.records["invocation"]["status"], "cancelled"
+                    )
+
+    async def test_close_bounds_client_stop_and_retires_the_session(self):
+        harness = CopilotHarness()
+
+        async def hanging_stop():
+            await asyncio.Future()
+
+        client = SimpleNamespace(
+            stop=AsyncMock(side_effect=hanging_stop), force_stop=AsyncMock()
+        )
+        session = SimpleNamespace(abort=AsyncMock())
+        harness._client = client
+        harness.session = session
+        with patch.object(copilot_session_module, "CLIENT_STOP_SECONDS", 0.05):
+            await asyncio.wait_for(harness.close(), 2)
+        client.force_stop.assert_awaited_once()
+        self.assertIsNone(harness.session)
+        # A stop after close must not reach the stopped CLI.
+        await asyncio.wait_for(harness.abort(), 2)
+        session.abort.assert_not_awaited()
+
     async def test_native_input_waits_for_ready_and_is_durable_before_202(self):
         log = []
         QueueHarness.start_gate = asyncio.Event()
@@ -1561,7 +2184,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["task_id"], "copilot-session")
             harness = QueueHarness.instances[-1]
             self.assertLess(log.index("state:accepted"), log.index("send:follow up"))
-            self.assertLess(log.index("send:follow up"), log.index("snapshot"))
+            self.assertIn("snapshot", log[log.index("send:follow up"):])
             duplicate = await agent.submit_native_input(
                 "session", "input-1", "follow up", "immediate"
             )
@@ -1641,6 +2264,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     "prompt": "initial prompt",
                     "mode": "immediate",
                     "status": "accepted",
+                    "invocation_id": "invocation",
                 },
             )
             retry_before_ready = asyncio.create_task(
@@ -1794,7 +2418,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         snapshots._use_state_store = False
 
         _, _, _, snapshot = await self.run_task(snapshot_side_effect=snapshots.save)
-        snapshot.save.assert_awaited_once_with("session", config, live=True)
+        snapshot.save.assert_awaited_with("session", config, live=True)
         restored = self.root / "restored-final"
         self.assertTrue(await snapshots.restore("session", restored))
         restored_db = sqlite3.connect(
@@ -2072,7 +2696,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "abort failed"):
             await asyncio.wait_for(
                 self.run_task(
-                    context=self.context(cancel=True),
+                    context=self.context(cancel=True, cancel_requested=True),
                     harness=FailingAbortHarness,
                     invocation_store=self.invocation_store,
                 ),
@@ -2790,6 +3414,54 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             await store.release_claim("shared")
             await store.claim("shared", {"session_id": "retry"})
             await store.release_claim("missing")
+
+    async def test_conditional_status_write_never_overwrites_a_changed_record(self):
+        fields = {
+            "task_id": "t",
+            "framework_input_id": "f",
+            "status": "interrupted",
+            "task_status": "in_progress",
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"FOUNDRY_PROJECT_ENDPOINT": ""}
+        ):
+            store = InvocationStatusStore(Path(tmp))
+            self.assertFalse(await store.put_if_status("missing", "running", **fields))
+            await store.put(
+                "inv", task_id="t", framework_input_id="f",
+                status="completed", task_status="suspended",
+            )
+            self.assertFalse(await store.put_if_status("inv", "running", **fields))
+            self.assertEqual((await store.get("inv"))["status"], "completed")
+            await store.put(
+                "inv", task_id="t", framework_input_id="f",
+                status="running", task_status="in_progress",
+            )
+            self.assertTrue(await store.put_if_status("inv", "running", **fields))
+            self.assertEqual((await store.get("inv"))["status"], "interrupted")
+
+            # Hosted storage: the write is conditioned on the item's ETag, so
+            # a writer that lands between the read and the write wins.
+            from azure.ai.agentserver.core.storage import (
+                FoundryStoragePreconditionError,
+            )
+
+            hosted = SimpleNamespace(
+                get_item=AsyncMock(
+                    return_value=SimpleNamespace(
+                        value={"status": "running"}, etag="etag-1"
+                    )
+                ),
+                set_item=AsyncMock(
+                    side_effect=FoundryStoragePreconditionError("changed")
+                ),
+            )
+            store._use_state_store = True
+            store._store = hosted
+            self.assertFalse(await store.put_if_status("inv", "running", **fields))
+            self.assertEqual(hosted.set_item.await_args.kwargs["if_match"], "etag-1")
+            hosted.set_item.side_effect = None
+            self.assertTrue(await store.put_if_status("inv", "running", **fields))
 
     @staticmethod
     def request(
@@ -3654,28 +4326,31 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_sse_reconnect_after_restart_tails_running_turn(self):
-        before, after = self._restart_registries()
-        stream = await before.get_or_create("inv")
-        await stream.emit({"sequence_number": 1, "type": "event"})
-        self._crash(stream)
+        # An interrupted turn lost its lease and may still be recovered.
+        for status in ("running", "interrupted"):
+            with self.subTest(status=status):
+                before, after = self._restart_registries()
+                stream = await before.get_or_create("inv")
+                await stream.emit({"sequence_number": 1, "type": "event"})
+                self._crash(stream)
 
-        with patch.object(main, "streams", after), patch.object(
-            main, "get_invocation_status", self._status("running")
-        ):
-            response = await main.handle_get(
-                self.request(method="GET", invocation_id="inv", accept="text/event-stream")
-            )
-            reading = asyncio.create_task(self._sse_events(response))
-            # The recovered task appends to the same reloaded instance.
-            recovered = await after.get_or_create("inv")
-            await recovered.emit({"sequence_number": 2, "type": "event"})
-            await recovered.close()
-            events = await asyncio.wait_for(reading, 2)
+                with patch.object(main, "streams", after), patch.object(
+                    main, "get_invocation_status", self._status(status)
+                ):
+                    response = await main.handle_get(
+                        self.request(method="GET", invocation_id="inv", accept="text/event-stream")
+                    )
+                    reading = asyncio.create_task(self._sse_events(response))
+                    # The recovered task appends to the same reloaded instance.
+                    recovered = await after.get_or_create("inv")
+                    await recovered.emit({"sequence_number": 2, "type": "event"})
+                    await recovered.close()
+                    events = await asyncio.wait_for(reading, 2)
 
-        self.assertEqual(
-            [event.get("sequence_number") for event in events], [1, 2, None]
-        )
-        self.assertEqual(events[-1]["type"], "done")
+                self.assertEqual(
+                    [event.get("sequence_number") for event in events], [1, 2, None]
+                )
+                self.assertEqual(events[-1]["type"], "done")
 
     async def test_sse_reconnect_without_replay_returns_404(self):
         def replay_files():

@@ -54,6 +54,14 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# After an abort the turn normally reaches a parent idle promptly. If none
+# arrives (the CLI never started the input, or it hangs), stop draining after
+# this long so cancellation and shutdown always reach their final checkpoint.
+# The same deadline bounds the abort RPCs themselves.
+ABORT_SETTLE_SECONDS = 15.0
+# client.stop() destroys sessions over RPCs without timeouts; force-stop after.
+CLIENT_STOP_SECONDS = 15.0
+
 
 class CopilotSessionError(RuntimeError):
     """The Copilot event stream reported a terminal session error."""
@@ -61,6 +69,14 @@ class CopilotSessionError(RuntimeError):
 
 class HarnessClosingError(RuntimeError):
     """The harness cannot accept another control request."""
+
+
+class SendInterruptedError(RuntimeError):
+    """Cancellation or shutdown interrupted a send before Copilot answered.
+
+    The CLI may or may not have accepted the input, so callers must treat its
+    delivery as unknown rather than as a rejection.
+    """
 
 
 @dataclass
@@ -138,6 +154,7 @@ class CopilotHarness:
         self._accepting_controls = True
         self._stopping = False
         self._stop_requested = asyncio.Event()
+        self._stop_deadline: float | None = None
         self._background = BackgroundWork()
         self._credential: Any = None
         self._recovered_elicitations: list[dict[str, Any]] = []
@@ -285,11 +302,25 @@ class CopilotHarness:
                 logger.exception("failed to unsubscribe Copilot session events")
             self._unsubscribe = None
         if self._client is not None:
+            client = self._client
+            self._client = None
             try:
-                await self._client.stop()
+                # stop() destroys sessions over RPCs that have no timeout.
+                async with asyncio.timeout(CLIENT_STOP_SECONDS):
+                    await client.stop()
+            except TimeoutError:
+                logger.warning(
+                    "Copilot client did not stop within %.0fs; forcing it",
+                    CLIENT_STOP_SECONDS,
+                )
+                try:
+                    await client.force_stop()
+                except Exception:  # pylint: disable=broad-except
+                    logger.exception("failed to force-stop Copilot client")
             except Exception:  # pylint: disable=broad-except
                 logger.exception("failed to stop Copilot client")
-            self._client = None
+        # The connection is gone, so no later abort may use this session.
+        self.session = None
         credential = self._credential
         self._credential = None
         if credential is not None:
@@ -384,9 +415,16 @@ class CopilotHarness:
                 return
             try:
                 item = await self._next_event(
-                    None if self._stopping else work.poll_delay()
+                    self._stop_remaining() if self._stopping else work.poll_delay()
                 )
             except TimeoutError:
+                if self._stopping:
+                    logger.warning(
+                        "Copilot turn did not reach a parent idle within %.0fs of "
+                        "abort; closing it anyway",
+                        ABORT_SETTLE_SECONDS,
+                    )
+                    return
                 work.refresh_required = True
                 continue
             if isinstance(item, _StopDraining):
@@ -433,19 +471,44 @@ class CopilotHarness:
         mode: str | None = None,
         causal_idle: bool = False,
     ) -> str:
-        """Send a message. ``mode`` is ``"immediate"`` (steer) or ``"enqueue"``."""
+        """Send a message. ``mode`` is ``"immediate"`` (steer) or ``"enqueue"``.
+
+        A stop (:meth:`abort`) interrupts the wait for Copilot's answer, so a
+        send that never answers cannot keep cancellation or shutdown from
+        reaching the turn's stopping boundary.
+
+        :raises SendInterruptedError: The turn stopped before the CLI answered.
+        """
         if self.session is None:
             raise HarnessClosingError("Copilot session is not ready")
+        if self._stopping:
+            raise SendInterruptedError("Copilot turn is stopping; input was not sent")
         # Only an idle after this input is accepted can complete the turn.
         self._background.mark_busy()
-        if not causal_idle:
-            message_id = await self.session.send(prompt, mode=mode)
-        else:
-            message_id = await self._send_after_stale_idle_barrier(prompt, mode)
+        sending = asyncio.ensure_future(
+            self._send_after_stale_idle_barrier(prompt, mode)
+            if causal_idle
+            else self.session.send(prompt, mode=mode)
+        )
+        stopped = asyncio.ensure_future(self._stop_requested.wait())
+        try:
+            await asyncio.wait({sending, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            interrupted = not sending.done()
+            if not interrupted:
+                message_id = sending.result()
+        finally:
+            for task in (sending, stopped):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(sending, stopped, return_exceptions=True)
         if self._stopping:
             # The abort may have reached the CLI before this input and left a
             # new turn running; abort it so stopping still ends at a parent idle.
-            await self.session.abort()
+            await self._abort_session()
+        if interrupted:
+            raise SendInterruptedError(
+                "Copilot turn stopped before the input was acknowledged"
+            )
         return message_id
 
     async def _send_after_stale_idle_barrier(
@@ -621,10 +684,40 @@ class CopilotHarness:
         """
         if not self._stopping:
             self._stopping = True
+            self._stop_deadline = (
+                asyncio.get_running_loop().time() + ABORT_SETTLE_SECONDS
+            )
             self._stop_requested.set()
             self._queue.put_nowait(_StopDraining())
-        if self.session is not None:
-            await self.session.abort()
+        await self._abort_session()
+
+    async def _abort_session(self) -> None:
+        """Ask the CLI to abort, within the stop's settle deadline.
+
+        ``session.abort`` is an RPC with no timeout; a CLI that never answers
+        must not keep the turn from reaching its stopping boundary.
+        """
+        session = self.session
+        if session is None:
+            return
+        remaining = self._stop_remaining()
+        if remaining <= 0:
+            logger.debug("skipping Copilot abort after the settle deadline")
+            return
+        try:
+            async with asyncio.timeout(remaining):
+                await session.abort()
+        except TimeoutError:
+            logger.warning(
+                "Copilot abort did not answer within the %.0fs settle deadline",
+                ABORT_SETTLE_SECONDS,
+            )
+
+    def _stop_remaining(self) -> float:
+        """Seconds left for a stopping turn to reach its parent idle."""
+        if self._stop_deadline is None:
+            return ABORT_SETTLE_SECONDS
+        return max(0.0, self._stop_deadline - asyncio.get_running_loop().time())
 
     # -- elicitation (HITL) bridge ------------------------------------------
 

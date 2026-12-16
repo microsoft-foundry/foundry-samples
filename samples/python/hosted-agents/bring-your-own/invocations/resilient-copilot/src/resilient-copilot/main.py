@@ -75,7 +75,11 @@ try:
         submit_elicitation_decision,
         submit_native_input,
     )
-    from .copilot_session import CopilotHarness, HarnessClosingError
+    from .copilot_session import (
+        CopilotHarness,
+        HarnessClosingError,
+        SendInterruptedError,
+    )
     from .store import validate_session_id
 except ImportError:  # allow `python main.py` from inside this directory
     from agent import (
@@ -92,7 +96,11 @@ except ImportError:  # allow `python main.py` from inside this directory
         submit_elicitation_decision,
         submit_native_input,
     )
-    from copilot_session import CopilotHarness, HarnessClosingError
+    from copilot_session import (
+        CopilotHarness,
+        HarnessClosingError,
+        SendInterruptedError,
+    )
     from store import validate_session_id
 
 logging.basicConfig(level=logging.INFO)
@@ -122,6 +130,9 @@ def _task_id(session_id: str) -> str:
 _INPUT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ELICITATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _MISSING = object()
+# Invocation statuses whose turn may still run (an interrupted turn lost its
+# lease and may be continued by a recovered owner).
+_ACTIVE_STATUSES = frozenset({"running", "interrupted"})
 # Each pass delivers natively, claims the replacement start, or waits on the
 # request that claimed it. Repeated handoffs past this bound return busy.
 _START_ROUTING_ATTEMPTS = 3
@@ -148,6 +159,27 @@ def _busy_response(exc: HarnessStartingError) -> JSONResponse:
         {"error": "busy", "message": str(exc)},
         status_code=503,
         headers={"Retry-After": "5"},
+    )
+
+
+def _interrupted_response(exc: SendInterruptedError) -> JSONResponse:
+    # The turn stopped before Copilot acknowledged this control, so its
+    # delivery is unknown and the invocation id stays claimed. The control is
+    # kept for the session's next turn unless this turn was explicitly
+    # cancelled. A resend could deliver it twice, so the client is pointed at
+    # the owning invocation instead of being invited to retry.
+    return JSONResponse(
+        {
+            "error": "interrupted",
+            "message": (
+                "The Copilot turn stopped before acknowledging this request. "
+                "Unless that turn ends cancelled, the session's next turn "
+                "delivers it, so do not resend it; poll invocation_id for the "
+                "turn's status."
+            ),
+            **getattr(exc, "receipt", {}),
+        },
+        status_code=503,
     )
 
 
@@ -276,6 +308,8 @@ async def handle_invoke(request: Request) -> Response:
             except HarnessStartingError as exc:
                 release_claim = True
                 return _busy_response(exc)
+            except SendInterruptedError as exc:
+                return _interrupted_response(exc)
             except InputRejectedError as exc:
                 release_claim = True
                 return JSONResponse(
@@ -386,7 +420,8 @@ async def _replay_stream(invocation_id: str) -> EventStream | None:
         return None
     try:
         stream = await streams.get_or_create(invocation_id)
-        finished = status.get("status") != "running"
+        # "interrupted" is not terminal: a recovered owner may still append.
+        finished = status.get("status") not in _ACTIVE_STATUSES
         if finished:
             await stream.close()
         # Raises once a reloaded replay's retention window has elapsed.
@@ -467,7 +502,7 @@ async def handle_cancel(request: Request) -> Response:
         return _invalid_session_response(exc)
     invocation_id: str = request.state.invocation_id
     invocation = await get_invocation_status(invocation_id)
-    if invocation is None or invocation.get("status") != "running":
+    if invocation is None or invocation.get("status") not in _ACTIVE_STATUSES:
         return JSONResponse(
             {
                 "status": "not_found",
@@ -572,6 +607,8 @@ async def handle_elicit(request: Request) -> Response:
         )
     except HarnessStartingError as exc:
         return _busy_response(exc)
+    except SendInterruptedError as exc:
+        return _interrupted_response(exc)
     except ValueError as exc:
         return JSONResponse(
             {"error": "invalid_request", "message": str(exc)}, status_code=409

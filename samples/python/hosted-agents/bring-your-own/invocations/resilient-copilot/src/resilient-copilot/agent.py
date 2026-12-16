@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
 import json
 import logging
@@ -32,6 +32,7 @@ try:
         ElicitationRequest,
         HarnessClosingError,
         NativeInputRequest,
+        SendInterruptedError,
         TodoCheckpointDetectionFailure,
         TodoCheckpointRequest,
     )
@@ -49,6 +50,7 @@ except ImportError:  # allow `python main.py` from inside this directory
         ElicitationRequest,
         HarnessClosingError,
         NativeInputRequest,
+        SendInterruptedError,
         TodoCheckpointDetectionFailure,
         TodoCheckpointRequest,
     )
@@ -157,16 +159,48 @@ def _confirm_submitted_elicitations(state: dict[str, Any]) -> None:
 
 
 # Invocation status -> terminal stream frame for an already-finished turn.
-_TERMINAL_FRAMES = {"completed": "turn_complete", "cancelled": "cancelled"}
+_TERMINAL_FRAMES = {
+    "completed": "turn_complete",
+    "cancelled": "cancelled",
+    "superseded": "superseded",
+}
 
 
-def _finalize_controls(state: dict[str, Any], status: str) -> None:
+def _finalize_controls(
+    state: dict[str, Any],
+    status: str,
+    *,
+    invocation_id: str,
+    started: bool = False,
+) -> None:
     """Idempotently retire the controls a terminal turn has consumed."""
-    if status == "cancelled":
-        state["input_journal"] = []
-        state["elicitations"] = {}
-        state["pending_elicitation"] = None
+    if status == "superseded" and not started:
+        # A steering short-circuit skipped this turn before it delivered
+        # anything; the next turn re-drives every unfinished control.
         return
+    if status == "cancelled":
+        # Retire what this invocation accepted and anything already delivered.
+        # Undelivered controls another invocation accepted stay promised to
+        # the session's next turn.
+        def inherited(owner: Any, delivery: Any) -> bool:
+            return delivery == "accepted" and owner not in (None, invocation_id)
+
+        state["input_journal"] = [
+            record
+            for record in _input_journal(state)
+            if inherited(record.get("invocation_id"), record.get("status"))
+        ]
+        markers = _elicitations(state)
+        for elicitation_id in [
+            key
+            for key, marker in markers.items()
+            if not inherited(marker.get("decision_invocation_id"), marker.get("delivery"))
+        ]:
+            del markers[elicitation_id]
+        _sync_pending_elicitation(state)
+        return
+    # Completed, or superseded after it started: what it delivered is consumed
+    # (an aborted delivery is not replayed); undelivered controls stay.
     journal = _input_journal(state)
     for record in journal:
         if record.get("status") == "delivered":
@@ -206,6 +240,18 @@ class HarnessStartingError(RuntimeError):
 
 class InputRejectedError(ValueError):
     """The task consumer refused a native input before sending it to Copilot."""
+
+
+class ControlInterruptedError(SendInterruptedError):
+    """A stop interrupted delivery of a claimed input or decision.
+
+    ``receipt`` identifies the control and its owning turn, whose status tells
+    the client whether the kept control will still be delivered.
+    """
+
+    def __init__(self, message: str, receipt: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.receipt = receipt
 
 
 async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
@@ -400,6 +446,11 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     inv_id: str = ctx.input["invocation_id"]
     prompt: str = ctx.input["prompt"]
     recovered = ctx.entry_mode == "recovered"
+    # A cancel already set on entry is the framework's steering short-circuit:
+    # it pre-sets ctx.cancel when newer starts are queued behind this one,
+    # including on a recovered entry. A lease loss can only cancel a running
+    # handler, and a watchdog timeout is reported by its own flag.
+    short_circuited = ctx.cancel.is_set() and not ctx.timeout_exceeded
     task_id = f"copilot-{session_id}"
     framework_input_id = str(ctx.input_id)
     config_dir = _config_dir_for(session_id)
@@ -415,6 +466,24 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     prior_failed = False
     prior_error = None
     foreign_invocation = False
+    client_cancelled = False
+
+    def lease_lost() -> bool:
+        """Whether ctx.cancel has no cause: the task's lease was lost.
+
+        Side-effect free, so the failure path can ask too: after a lease loss
+        another execution may own the invocation's status and stream.
+        """
+        return (
+            ctx.cancel.is_set()
+            and not ctx.timeout_exceeded
+            and not ctx.shutdown.is_set()
+            and not getattr(ctx, "cancel_requested", False)
+            and not client_cancelled
+            and session_id not in _CLIENT_CANCEL_REQUESTED
+            and not short_circuited
+            and getattr(ctx, "pending_input_count", 0) <= 0
+        )
 
     try:
         prior = await _INVOCATION_STORE.get(inv_id)
@@ -463,7 +532,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         # the handler return re-enters this invocation. Finish it again
         # instead of journaling and replaying an already-finished prompt.
         if terminal_status in _TERMINAL_FRAMES:
-            _finalize_controls(state, terminal_status)
+            # A superseded turn's re-entry keeps everything it delivered: a
+            # repeat is the documented at-least-once crash window.
+            _finalize_controls(state, terminal_status, invocation_id=inv_id)
             await state_store.set_item("state", state)
             stream = await streams.get_or_create(inv_id)
             seq = await _stream_cursor(stream, ctx) + 1
@@ -476,52 +547,56 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             await stream.close()
             return
 
-        incoming_input_id = ctx.input.get("input_id")
+        # Journal every initial prompt so a turn that stops before delivering it
+        # (shutdown, or a steering short-circuit) hands it to the next turn in
+        # arrival order. HTTP starts always carry an input_id; a direct start
+        # without one gets an internal id that no client id can match.
+        incoming_input_id = ctx.input.get("input_id") or f"invocation:{inv_id}"
         incoming_mode = ctx.input.get("mode") or "enqueue"
-        if incoming_input_id is not None:
-            journal = _input_journal(state)
-            incoming_record = next(
-                (
-                    record
-                    for record in journal
-                    if record.get("input_id") == incoming_input_id
-                ),
-                None,
+        journal = _input_journal(state)
+        incoming_record = next(
+            (
+                record
+                for record in journal
+                if record.get("input_id") == incoming_input_id
+            ),
+            None,
+        )
+        if incoming_record is not None and (
+            incoming_record.get("prompt") != prompt
+            or incoming_record.get("mode") != incoming_mode
+        ):
+            raise ValueError(
+                "input_id is already bound to a different prompt or mode"
             )
-            if incoming_record is not None and (
-                incoming_record.get("prompt") != prompt
-                or incoming_record.get("mode") != incoming_mode
-            ):
+        if incoming_record is None:
+            unfinished = [
+                record for record in journal if record.get("status") != "covered"
+            ]
+            if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
+                raise RuntimeError(
+                    "Durable native-input journal is full; wait for the "
+                    "current Copilot turn to reach idle before retrying."
+                )
+            incoming_record = {
+                "input_id": incoming_input_id,
+                "prompt": prompt,
+                "mode": incoming_mode,
+                "status": "accepted",
+                "invocation_id": inv_id,
+            }
+            journal.append(incoming_record)
+            journal_size = len(
+                json.dumps(journal, separators=(",", ":")).encode("utf-8")
+            )
+            if journal_size > _MAX_INPUT_JOURNAL_BYTES:
+                journal.pop()
                 raise ValueError(
-                    "input_id is already bound to a different prompt or mode"
+                    "Durable native-input journal would exceed 512 KiB; "
+                    "send a smaller input or wait for the current turn to "
+                    "reach idle."
                 )
-            if incoming_record is None:
-                unfinished = [
-                    record for record in journal if record.get("status") != "covered"
-                ]
-                if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
-                    raise RuntimeError(
-                        "Durable native-input journal is full; wait for the "
-                        "current Copilot turn to reach idle before retrying."
-                    )
-                incoming_record = {
-                    "input_id": incoming_input_id,
-                    "prompt": prompt,
-                    "mode": incoming_mode,
-                    "status": "accepted",
-                }
-                journal.append(incoming_record)
-                journal_size = len(
-                    json.dumps(journal, separators=(",", ":")).encode("utf-8")
-                )
-                if journal_size > _MAX_INPUT_JOURNAL_BYTES:
-                    journal.pop()
-                    raise ValueError(
-                        "Durable native-input journal would exceed 512 KiB; "
-                        "send a smaller input or wait for the current turn to "
-                        "reach idle."
-                    )
-                await state_store.set_item("state", state)
+            await state_store.set_item("state", state)
         await _INVOCATION_STORE.put(
             inv_id,
             task_id=task_id,
@@ -580,6 +655,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     "schema": request.schema,
                     "decision": existing.get("decision"),
                     "delivery": existing.get("delivery"),
+                    "decision_invocation_id": existing.get("decision_invocation_id"),
                 }
                 _sync_pending_elicitation(state)
                 await persist_state()
@@ -653,6 +729,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                             "prompt": request.prompt,
                             "mode": request.mode,
                             "status": "accepted",
+                            "invocation_id": inv_id,
                         }
                         journal.append(record)
                         journal_size = len(
@@ -681,6 +758,22 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     }
                 if not request.acknowledged.done():
                     request.acknowledged.set_result(result)
+            except SendInterruptedError as exc:
+                # The turn is stopping; the input stays journaled as accepted.
+                # Its delivery is unknown, so the caller must not fall back to
+                # another turn, and the stopping drain continues.
+                if not request.acknowledged.done():
+                    request.acknowledged.set_exception(
+                        ControlInterruptedError(
+                            str(exc),
+                            {
+                                "status": "interrupted",
+                                "input_id": request.input_id,
+                                "invocation_id": inv_id,
+                                "task_id": task_id,
+                            },
+                        )
+                    )
             except BaseException as exc:
                 if not request.acknowledged.done():
                     request.acknowledged.set_exception(exc)
@@ -751,6 +844,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                         return
                 marker["decision"] = requested_decision
                 marker["delivery"] = "accepted"
+                marker["decision_invocation_id"] = inv_id
                 _sync_pending_elicitation(state)
                 await persist_state()
                 delivery = await deliver_elicitation_decision(
@@ -764,6 +858,21 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 await persist_state()
                 if not request.acknowledged.done():
                     request.acknowledged.set_result(dict(receipt))
+            except SendInterruptedError as exc:
+                # The decision stays recorded as accepted; the turn's outcome
+                # decides whether the next turn delivers or retires it.
+                if not request.acknowledged.done():
+                    request.acknowledged.set_exception(
+                        ControlInterruptedError(
+                            str(exc),
+                            {
+                                "status": "interrupted",
+                                "elicitation_id": request.elicitation_id,
+                                "invocation_id": inv_id,
+                                "task_id": task_id,
+                            },
+                        )
+                    )
             except BaseException as exc:
                 if not request.acknowledged.done():
                     request.acknowledged.set_exception(exc)
@@ -796,172 +905,240 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         elicitation_markers = list(_elicitations(state).values())
         harness.bind_recovered_elicitations(elicitation_markers)
 
-        await harness.start(
-            session_id,
-            recover=have_session,
-            config_directory=str(config_dir),
-        )
-        if not slot.ready.done():
-            slot.ready.set_result(harness)
-
-        if recovered:
-            await emit({"type": "recovered", "recovery_count": ctx.recovery_count})
-            for marker in elicitation_markers:
-                if marker.get("decision"):
-                    continue
-                await emit(
-                    {
-                        "type": "elicitation_request",
-                        "recovered": True,
-                        **marker,
-                    }
-                )
-
-        incoming_record = next(
-            (
-                record
-                for record in _input_journal(state)
-                if record.get("input_id") == incoming_input_id
-            ),
-            None,
-        )
-        if incoming_record is not None and (
-            incoming_record.get("prompt") != prompt
-            or incoming_record.get("mode") != incoming_mode
-        ):
-            raise ValueError("input_id is already bound to a different prompt or mode")
-        if incoming_record is None:
-            await harness.send(prompt, causal_idle=True)
-
-        # Re-drive controls that were durably accepted but not covered by a
-        # completed Copilot idle boundary. A crash after send and before the
-        # receipt update can therefore deliver at least twice.
-        for record in list(_input_journal(state)):
-            if record.get("status") in {"accepted", "delivered"}:
-                await harness.send(
-                    record["prompt"],
-                    mode=record["mode"],
-                    causal_idle=True,
-                )
-                await persist_input_delivery(record)
-
-        for marker in list(_elicitations(state).values()):
-            decision = marker.get("decision")
-            if not decision:
-                continue
-            await deliver_elicitation_decision(
-                marker["elicitation_id"],
-                decision["action"],
-                decision.get("content"),
-            )
-
         def stop_controls() -> None:
             if not slot.closing:
                 slot.closing = True
                 harness.stop_accepting_controls()
 
-        async def watch_stop() -> None:
-            cancel_wait = asyncio.create_task(ctx.cancel.wait())
-            shutdown_wait = asyncio.create_task(ctx.shutdown.wait())
-            try:
-                await asyncio.wait(
-                    {cancel_wait, shutdown_wait},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                stop_controls()
-                await harness.abort()
-            finally:
-                for child in (cancel_wait, shutdown_wait):
-                    if not child.done():
-                        child.cancel()
-                await asyncio.gather(cancel_wait, shutdown_wait, return_exceptions=True)
+        # True once a cancel/shutdown/timeout signal stopped this turn's work,
+        # as opposed to the turn draining on its own.
+        stop_seen = False
 
-        watcher = asyncio.create_task(watch_stop())
-        async for event in _events_until_stop_failure(harness.events(), watcher):
-            if ctx.cancel.is_set() or ctx.shutdown.is_set():
-                stop_controls()
-            if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
-                if slot.closing or not harness.claim_control(event):
-                    continue
-            if isinstance(event, TodoCheckpointRequest):
-                try:
-                    await save_snapshot(live=True)
-                    state["todo_fingerprint"] = event.fingerprint
-                    await persist_state()
+        async def watch_stop() -> None:
+            nonlocal stop_seen
+            await _wait_for_stop(ctx)
+            stop_seen = True
+            stop_controls()
+            await harness.abort()
+
+        async def deliver_startup_controls() -> None:
+            if recovered:
+                await emit({"type": "recovered", "recovery_count": ctx.recovery_count})
+                for marker in elicitation_markers:
+                    if marker.get("decision"):
+                        continue
                     await emit(
                         {
-                            "type": "todo_checkpoint",
-                            "fingerprint": event.fingerprint,
+                            "type": "elicitation_request",
+                            "recovered": True,
+                            **marker,
                         }
                     )
-                except BaseException as exc:
-                    if not event.acknowledged.done():
-                        event.acknowledged.set_exception(exc)
-                    raise
-                else:
-                    if not event.acknowledged.done():
-                        event.acknowledged.set_result(None)
-                continue
-            if isinstance(event, TodoCheckpointDetectionFailure):
-                if not event.acknowledged.done():
-                    event.acknowledged.set_exception(event.error)
-                raise event.error
-            if isinstance(event, ElicitationRequest):
-                await process_elicitation_request(event)
-                continue
-            if isinstance(event, NativeInputRequest):
-                await process_native_input(event)
-                continue
-            if isinstance(event, ElicitationDecisionRequest):
-                await process_elicitation(event)
-                continue
-            await emit(_event_payload(event))
-            _maybe_crash(seq, enabled=not recovered)
 
-        explicit_cancel = _consume_client_cancel(session_id) or bool(
+            # Re-drive, in arrival order, every control that was durably
+            # accepted but not covered by a completed Copilot idle boundary;
+            # this includes the turn's own initial prompt. A crash after send
+            # and before the receipt update can therefore deliver at least twice.
+            for record in list(_input_journal(state)):
+                if record.get("status") in {"accepted", "delivered"}:
+                    await harness.send(
+                        record["prompt"],
+                        mode=record["mode"],
+                        causal_idle=True,
+                    )
+                    await persist_input_delivery(record)
+
+            for marker in list(_elicitations(state).values()):
+                decision = marker.get("decision")
+                if not decision:
+                    continue
+                await deliver_elicitation_decision(
+                    marker["elicitation_id"],
+                    decision["action"],
+                    decision.get("content"),
+                )
+
+        # Cancellation and shutdown interrupt every startup wait, not just the
+        # event drain: a CLI start or send that never answers must not keep
+        # the turn from reaching its stopping boundary and final checkpoint.
+        # The watcher runs before any send, so an abort interrupts them.
+        started = False
+        try:
+            await _unless_stopped(
+                ctx,
+                harness.start(
+                    session_id,
+                    recover=have_session,
+                    config_directory=str(config_dir),
+                ),
+            )
+            started = True
+        except _TurnStopped:
+            stop_seen = True
+        if started:
+            if not slot.ready.done():
+                slot.ready.set_result(harness)
+            watcher = asyncio.create_task(watch_stop())
+            try:
+                await deliver_startup_controls()
+            except SendInterruptedError:
+                # A stop interrupted a send. Its input stays journaled as
+                # accepted, and the turn's outcome decides what happens to it.
+                # Drain the stopping turn below.
+                pass
+
+            async for event in _events_until_stop_failure(harness.events(), watcher):
+                if ctx.cancel.is_set() or ctx.shutdown.is_set():
+                    stop_seen = True
+                    stop_controls()
+                if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
+                    if slot.closing or not harness.claim_control(event):
+                        continue
+                if isinstance(event, TodoCheckpointRequest):
+                    try:
+                        await save_snapshot(live=True)
+                        state["todo_fingerprint"] = event.fingerprint
+                        await persist_state()
+                        await emit(
+                            {
+                                "type": "todo_checkpoint",
+                                "fingerprint": event.fingerprint,
+                            }
+                        )
+                    except BaseException as exc:
+                        if not event.acknowledged.done():
+                            event.acknowledged.set_exception(exc)
+                        raise
+                    else:
+                        if not event.acknowledged.done():
+                            event.acknowledged.set_result(None)
+                    continue
+                if isinstance(event, TodoCheckpointDetectionFailure):
+                    if not event.acknowledged.done():
+                        event.acknowledged.set_exception(event.error)
+                    raise event.error
+                if isinstance(event, ElicitationRequest):
+                    await process_elicitation_request(event)
+                    continue
+                if isinstance(event, NativeInputRequest):
+                    await process_native_input(event)
+                    continue
+                if isinstance(event, ElicitationDecisionRequest):
+                    await process_elicitation(event)
+                    continue
+                await emit(_event_payload(event))
+                _maybe_crash(seq, enabled=not recovered)
+
+        # Classify how the turn ended. A signal already raised when the drain
+        # ended stopped this turn even if the watcher had not run yet; nothing
+        # awaits between the drain's end and this check. A drain that finished
+        # with no signal is a completed turn, whatever arrives afterwards.
+        # Otherwise the SDK's cancel-cause surface disambiguates ctx.cancel:
+        # an explicit cancel retires this turn's controls; a steering cancel
+        # (newer starts queued behind this one) supersedes it and hands the
+        # undelivered controls to the next turn; a cancel with no cause means
+        # the framework lost or could not renew this task's lease.
+        if ctx.cancel.is_set() or ctx.shutdown.is_set() or ctx.timeout_exceeded:
+            stop_seen = True
+        drained_naturally = started and not stop_seen
+        client_cancelled = _consume_client_cancel(session_id)
+        explicit_cancel = client_cancelled or bool(
             getattr(ctx, "cancel_requested", False)
         )
-        shutting_down = ctx.shutdown.is_set() and not explicit_cancel
-        cancelled = ctx.cancel.is_set() and not shutting_down
+        if drained_naturally:
+            outcome = "completed"
+        elif ctx.timeout_exceeded:
+            outcome = "timeout"
+        elif ctx.shutdown.is_set() and not explicit_cancel:
+            outcome = "shutdown"
+        elif explicit_cancel:
+            outcome = "cancelled"
+        elif lease_lost():
+            outcome = "ownership_lost"
+        else:
+            outcome = "superseded"
 
         stop_controls()
         await harness.abort()
         await harness.close()
 
-        if ctx.timeout_exceeded:
+        if outcome == "timeout":
             raise TimeoutError("The Copilot turn exceeded its time limit.")
-        if (
-            not (shutting_down or cancelled)
+        if outcome == "ownership_lost":
+            # Another execution may own the task and its durable state now, so
+            # write neither state nor a snapshot. Recovery, or the session's
+            # next turn, continues from the last checkpoint and re-drives the
+            # journaled controls. The stream stays open for a recovered entry.
+            logger.warning(
+                "resilient-copilot: turn lost its task lease (invocation=%s)",
+                inv_id,
+            )
+            # Mark the invocation non-terminally, but only while it still says
+            # running (compare-and-swap), so a new owner's finished status is
+            # never overwritten; an owner's own later writes replace it. Both
+            # writes are best-effort: lease loss often means storage trouble,
+            # and the failure path would record a non-owner "failed" status.
+            try:
+                await _INVOCATION_STORE.put_if_status(
+                    inv_id,
+                    "running",
+                    task_id=task_id,
+                    framework_input_id=framework_input_id,
+                    status="interrupted",
+                    task_status="in_progress",
+                )
+                await emit({"type": "interrupted"})
+            except Exception:  # pylint: disable=broad-except
+                logger.warning(
+                    "resilient-copilot: could not record the lease loss "
+                    "(invocation=%s)",
+                    inv_id,
+                    exc_info=True,
+                )
+            return
+        # A turn that never started the CLI changed nothing to snapshot.
+        if started and (
+            outcome == "completed"
             or state.get("has_snapshot")
             or snapshot_ready()
         ):
             await save_snapshot(live=True)
-        elif shutting_down:
+        else:
             await persist_state()
-        if shutting_down:
+        if outcome == "shutdown":
             return await ctx.exit_for_recovery()
 
         # Record the terminal status before retiring controls: re-entry after a
         # crash in between repeats the idempotent finalization, not the prompt.
-        terminal_status = "cancelled" if cancelled else "completed"
+        terminal_status = outcome
         await _INVOCATION_STORE.put(
             inv_id,
             task_id=task_id,
             framework_input_id=framework_input_id,
             status=terminal_status,
-            task_status="cancelled" if cancelled else "suspended",
+            task_status="cancelled" if terminal_status == "cancelled" else "suspended",
         )
-        _finalize_controls(state, terminal_status)
+        _finalize_controls(
+            state, terminal_status, invocation_id=inv_id, started=started
+        )
         await persist_state()
         if terminal_status == "completed":
             logger.info(
                 "resilient-copilot: turn completed and checkpointed (invocation=%s)",
                 inv_id,
             )
+        elif terminal_status == "superseded":
+            logger.info(
+                "resilient-copilot: turn superseded by a queued input (invocation=%s)",
+                inv_id,
+            )
         await emit({"type": _TERMINAL_FRAMES[terminal_status]})
         await stream.close()
     except Exception as exc:  # pylint: disable=broad-except
         logger.exception("resilient-copilot: turn failed (invocation=%s)", inv_id)
+        if lease_lost():
+            # Another execution may own the invocation's status and stream.
+            raise
         error = prior_error or {
             "type": type(exc).__name__,
             "message": str(exc)[:2000],
@@ -1029,6 +1206,49 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         if _HARNESS_SLOTS.get(session_id) is slot:
             _HARNESS_SLOTS.pop(session_id, None)
         _CLIENT_CANCEL_REQUESTED.discard(session_id)
+
+
+class _TurnStopped(Exception):
+    """Cancellation or shutdown interrupted a startup wait."""
+
+
+async def _wait_for_stop(ctx: TaskContext[dict]) -> None:
+    """Return once the turn is cancelled or the process starts shutting down."""
+    cancel_wait = asyncio.ensure_future(ctx.cancel.wait())
+    shutdown_wait = asyncio.ensure_future(ctx.shutdown.wait())
+    try:
+        await asyncio.wait(
+            {cancel_wait, shutdown_wait}, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        for child in (cancel_wait, shutdown_wait):
+            if not child.done():
+                child.cancel()
+        await asyncio.gather(cancel_wait, shutdown_wait, return_exceptions=True)
+
+
+async def _unless_stopped(ctx: TaskContext[dict], awaitable: Awaitable[Any]) -> Any:
+    """Await ``awaitable``, abandoning it if the turn is stopped first.
+
+    :raises _TurnStopped: Cancellation or shutdown arrived before it finished.
+    """
+    if ctx.cancel.is_set() or ctx.shutdown.is_set():
+        # Already stopped (for example a steering short-circuit): never start.
+        if asyncio.iscoroutine(awaitable):
+            awaitable.close()
+        raise _TurnStopped
+    work = asyncio.ensure_future(awaitable)
+    stop = asyncio.ensure_future(_wait_for_stop(ctx))
+    try:
+        await asyncio.wait({work, stop}, return_when=asyncio.FIRST_COMPLETED)
+        if work.done():
+            return work.result()
+        raise _TurnStopped
+    finally:
+        for task in (work, stop):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(work, stop, return_exceptions=True)
 
 
 async def _events_until_stop_failure(

@@ -12,6 +12,7 @@ sys.path.insert(0, str(SRC))
 from copilot.session_events import SessionEvent, SessionEventType
 
 import copilot_background
+import copilot_session
 from copilot_session import CopilotHarness, CopilotSessionError
 
 
@@ -200,6 +201,18 @@ class HarnessDrainTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(_collect(harness.events(), received), 2)
 
         self.assertEqual(received, [idle])
+        self.assertFalse(tasks.listed.is_set())
+
+    async def test_stopping_drain_ends_at_settle_deadline_without_idle(self):
+        harness, tasks = _harness_with_tasks()
+        notice = _event(SessionEventType.ASSISTANT_MESSAGE, content="partial")
+        harness._on_event(notice)
+        with patch.object(copilot_session, "ABORT_SETTLE_SECONDS", 0.05):
+            await harness.abort()
+            received = []
+            # No parent idle ever arrives after the abort.
+            await asyncio.wait_for(_collect(harness.events(), received), 2)
+        self.assertEqual(received, [notice])
         self.assertFalse(tasks.listed.is_set())
 
     async def test_abort_cancels_inflight_inventory_rpc_and_drains_parent_idle(self):

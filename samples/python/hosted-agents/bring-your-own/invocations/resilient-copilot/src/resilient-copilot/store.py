@@ -755,6 +755,59 @@ class InvocationStatusStore:
             return
         await self._write_local(invocation_id, value)
 
+    async def put_if_status(
+        self,
+        invocation_id: str,
+        expected_status: str,
+        *,
+        task_id: str,
+        framework_input_id: str,
+        status: str,
+        task_status: str,
+        payload: Any = None,
+    ) -> bool:
+        """Replace the record only while its status is still ``expected_status``.
+
+        :return: ``False`` when the record is missing or another writer changed
+            it first; nothing is written then.
+        """
+        value = {
+            "task_id": task_id,
+            "invocation_id": invocation_id,
+            "framework_input_id": framework_input_id,
+            "status": status,
+            "task_status": task_status,
+            "payload": payload,
+        }
+        if self._use_state_store:
+            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
+                FoundryStoragePreconditionError,
+            )
+
+            store = await self._state_store()
+            item = await store.get_item(invocation_id)
+            if (
+                item is None
+                or not isinstance(item.value, dict)
+                or item.value.get("status") != expected_status
+            ):
+                return False
+            try:
+                await store.set_item(invocation_id, value, if_match=item.etag)
+            except FoundryStoragePreconditionError:
+                return False
+            return True
+        # Local storage serves one process; the read and the write below do not
+        # yield to the event loop in between.
+        path = self._path(invocation_id)
+        current = (
+            json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        )
+        if not isinstance(current, dict) or current.get("status") != expected_status:
+            return False
+        await self._write_local(invocation_id, value)
+        return True
+
     async def _write_local(self, invocation_id: str, value: dict[str, Any]) -> None:
         target = self._path(invocation_id)
         fd, tmp = tempfile.mkstemp(

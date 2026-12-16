@@ -182,9 +182,12 @@ recovery to find unfinished controls. A crash between delivery and its durable
 receipt can require replay; this is at-least-once processing, not an exactly-once
 message or effect guarantee.
 
-Initial input IDs are reserved before harness readiness. Before the CLI creates
-its workspace database, persist the delivery receipt in the journal without
-claiming a snapshot. Post-tool/final checkpoints still require the recovery
+Initial input IDs are reserved before harness readiness. Every turn's initial
+prompt is journaled before the CLI starts (a direct task start without an
+`input_id` gets an internal `invocation:<id>` key that no client ID can match),
+and startup delivers the unfinished journal in arrival order. Before the CLI
+creates its workspace database, persist the delivery receipt in the journal
+without claiming a snapshot. Post-tool/final checkpoints still require the recovery
 databases. Once a snapshot exists, a missing required database is an error,
 not another startup deferral.
 
@@ -211,9 +214,9 @@ work. This is a version-specific integration covered by ordering tests; keep
 the dependency lock and those tests together when upgrading the SDK. An abort
 enqueues its stop marker before calling the CLI, so idles after that marker are
 kept: dropping the abort's idle would leave a stopping event pump waiting
-forever. If stopping began during a send, the harness aborts again after the
-send returns, because an abort that reached the CLI first would not cover the
-turn that input started.
+forever. A stop interrupts a send that is still waiting for Copilot's answer
+(`SendInterruptedError`) and aborts again, because the input may have started
+a turn the earlier abort did not cover.
 
 SDK reader-thread callbacks are marshalled onto the harness's owning event
 loop before touching its asyncio queue. Cancelling a send also cancels and
@@ -237,8 +240,8 @@ The inventory is re-read on `session.background_tasks_changed`, subagent
 events and parent idle, and every 30 seconds while work is outstanding. An
 inventory error keeps the last known running set and retries; it never
 completes the turn early. An explicit abort (cancellation or shutdown) ends at
-the next parent idle without waiting, because closing the client stops the
-work.
+the next parent idle, or after the 15-second abort settle deadline, without
+waiting for background work, because closing the client stops that work.
 
 Only SDK-tracked work is covered. There is no cap on how long a detached
 command may run; the task lifetime, cancellation and shutdown still apply.
@@ -291,11 +294,11 @@ Recovering an accepted input can repeat a delivery. Completed external actions
 need a destination idempotency key or another application-level deduplication
 mechanism. Neither a stable task ID nor a snapshot supplies exactly-once effects.
 
-A turn records its terminal `completed` or `cancelled` invocation status before
-retiring its input journal. If the process dies before the framework commits the
-handler return, re-entry sees the terminal status, repeats that idempotent
-cleanup, closes the replay stream and returns without starting Copilot or
-replaying the prompt.
+A turn records its terminal `completed`, `cancelled` or `superseded` invocation
+status before retiring its input journal. If the process dies before the
+framework commits the handler return, re-entry sees the terminal status,
+repeats that idempotent cleanup, closes the replay stream and returns without
+starting Copilot or replaying the prompt.
 
 Native follow-up receipts carry the owning turn's `invocation_id` and `task_id`,
 so clients can poll, reconnect to or cancel the turn that received the input.
@@ -314,15 +317,63 @@ defers through `ctx.exit_for_recovery()` before terminating the
 replay stream. If the CLI has not created its recovery databases and no snapshot
 has been promised, defer without snapshotting and keep the accepted input
 journal. Explicit cancellation also skips that unavailable snapshot, but
-clears the journal instead. Once a snapshot is promised, missing recovery files
-remain a failure. `TaskDeferred` is not a normal handler failure.
+retires the invocation's controls instead. Once a snapshot is promised,
+missing recovery files remain a failure. `TaskDeferred` is not a normal handler
+failure.
 
 The cancellation/shutdown watcher and its child waiters must be cancelled and
-awaited when a turn ends. Background inventory refreshes race against the
-harness stop signal; on abort, the event pump cancels and joins an in-flight
-refresh before draining queued events to parent idle. A parent Copilot
-`session.error` is terminal even if no idle event follows; a subagent's error
-is reported to the parent and does not end the turn.
+awaited when a turn ends. No wait may outlast a stop. A turn that is already
+stopped when it begins never starts the CLI; a stop during the CLI start
+interrupts it (the turn then closes without draining or snapshotting). The
+watcher runs before the first send, so it also interrupts startup delivery. Any
+send still waiting for Copilot's answer raises `SendInterruptedError`: its input
+or decision stays journaled as accepted, and the turn's outcome decides what
+happens to it. HTTP callers get `503 interrupted` with a receipt (`input_id` or
+`elicitation_id`, `invocation_id`, `task_id`) and no `Retry-After`; the
+invocation id stays claimed, because delivery is unknown. Clients should poll
+the owning invocation rather than resend: unless it ends `cancelled`, the next
+turn delivers the kept control. After an abort, the stopping drain ends at the
+parent idle or after `ABORT_SETTLE_SECONDS` (15 seconds), whichever comes
+first, so a CLI that never answers cannot block the final checkpoint. The same
+deadline bounds the `session.abort` RPCs, which have no timeout of their own,
+and closing the client force-stops it if `stop()` does not finish within 15
+seconds. A closed harness forgets its session, so a later abort is a no-op.
+Background inventory refreshes race against the harness stop signal; on abort,
+the event pump cancels and joins an in-flight refresh before draining queued
+events. A parent Copilot `session.error` is terminal even if no idle event
+follows; a subagent's error is reported to the parent and does not end the
+turn.
+
+The turn's outcome is decided when its drain ends. A drain that reaches the
+parent idle with no stop signal raised is `completed`, even if a signal arrives
+while closing. Otherwise a watchdog timeout fails the turn, shutdown defers for
+recovery (unless the client also cancelled), and the cause of `ctx.cancel`
+decides the rest:
+
+- An explicit cancel (the sample's HTTP cancel endpoint, or a framework cancel
+  that sets `ctx.cancel_requested`) is `cancelled`. It retires the controls
+  this invocation accepted and anything already delivered. Undelivered
+  controls that another invocation accepted stay for the session's next turn.
+- A steering cancel is `superseded`. The framework sets `pending_input_count`
+  before cancelling a running turn, or pre-sets `ctx.cancel` on entry when
+  newer starts are queued behind it, including on a recovered entry. A lease
+  loss can only cancel a running handler, so any cancel already set on entry
+  (other than a watchdog timeout) is treated as this short-circuit. A turn that
+  never started keeps every control. A turn that started retires what it
+  delivered, like a completed turn, so an aborted delivery is not replayed.
+  Either way, the next turn delivers the undelivered controls in arrival order,
+  before its own prompt.
+- A cancel with no cause means the framework lost, or could not renew, the
+  task's lease. Another execution may now own the task, so the turn writes no
+  session state or snapshot. It marks the invocation `interrupted` (only while
+  its record still says `running`, so a new owner's finished status is never
+  overwritten), emits an `interrupted` frame and returns, leaving the stream
+  open. `interrupted` is not terminal: a recovered owner continues the
+  invocation, and reconnects and cancels treat it like `running`. If nothing
+  recovers it (the lease was only unrenewable), the session's next turn
+  delivers its journaled controls from the last checkpoint. The status write
+  and frame are best-effort, and a failure after a lease loss never records
+  `failed` or closes the stream.
 
 The crash-simulation hook exercises a hard process exit. It must not fire again
 on recovered entry merely because the resumed stream cursor exceeds its
