@@ -254,6 +254,15 @@ class ControlInterruptedError(SendInterruptedError):
         self.receipt = receipt
 
 
+class _LeaseLostError(SendInterruptedError):
+    """A durable write was refused because the task's lease was lost.
+
+    It subclasses :class:`SendInterruptedError` so that a control already sent
+    to Copilot reports an unknown delivery: its accepted record is durable, and
+    the task's new owner re-drives it.
+    """
+
+
 async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
     """Return one invocation's durable polling record."""
     return await _INVOCATION_STORE.get(invocation_id)
@@ -467,23 +476,31 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     prior_error = None
     foreign_invocation = False
     client_cancelled = False
+    cancel_cause_lost: bool | None = None
 
     def lease_lost() -> bool:
-        """Whether ctx.cancel has no cause: the task's lease was lost.
+        """Whether ctx.cancel had no cause: the task's lease was lost.
 
-        Side-effect free, so the failure path can ask too: after a lease loss
-        another execution may own the invocation's status and stream.
+        Decided once, on the first look after ctx.cancel is set, and never
+        revised: the framework sets every cause flag before it sets cancel, so
+        a later HTTP cancel or queued start cannot turn a lease loss back into
+        a turn that may write. After a lease loss another execution may own
+        the session state, the invocation status and the stream.
         """
-        return (
-            ctx.cancel.is_set()
-            and not ctx.timeout_exceeded
-            and not ctx.shutdown.is_set()
-            and not getattr(ctx, "cancel_requested", False)
-            and not client_cancelled
-            and session_id not in _CLIENT_CANCEL_REQUESTED
-            and not short_circuited
-            and getattr(ctx, "pending_input_count", 0) <= 0
-        )
+        nonlocal cancel_cause_lost
+        if cancel_cause_lost is None:
+            if not ctx.cancel.is_set():
+                return False
+            cancel_cause_lost = (
+                not ctx.timeout_exceeded
+                and not ctx.shutdown.is_set()
+                and not getattr(ctx, "cancel_requested", False)
+                and not client_cancelled
+                and session_id not in _CLIENT_CANCEL_REQUESTED
+                and not short_circuited
+                and getattr(ctx, "pending_input_count", 0) <= 0
+            )
+        return cancel_cause_lost
 
     try:
         prior = await _INVOCATION_STORE.get(inv_id)
@@ -614,9 +631,16 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             await stream.emit({"sequence_number": seq, **payload})
 
         async def persist_state() -> None:
+            if lease_lost():
+                # Another execution may own the session state now; durable
+                # state stays at the last write before the loss, which is
+                # where the owner (or the next turn) continues from.
+                raise _LeaseLostError("state write skipped after lease loss")
             await state_store.set_item("state", state)
 
         async def save_snapshot(*, live: bool) -> None:
+            if lease_lost():
+                raise _LeaseLostError("snapshot skipped after lease loss")
             await _SNAPSHOT_STORE.save(session_id, config_dir, live=live)
             state["has_snapshot"] = True
             await persist_state()
@@ -745,7 +769,19 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                             if not request.acknowledged.done():
                                 request.acknowledged.set_exception(error)
                             return
-                        await persist_state()
+                        try:
+                            await persist_state()
+                        except _LeaseLostError:
+                            # Neither durably accepted nor sent: the HTTP layer
+                            # routes it to a start the task's owner receives.
+                            journal.remove(record)
+                            if not request.acknowledged.done():
+                                request.acknowledged.set_exception(
+                                    HarnessClosingError(
+                                        "Copilot turn lost its task lease"
+                                    )
+                                )
+                            return
                     await harness.send(
                         record["prompt"],
                         mode=record["mode"],
@@ -842,11 +878,25 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                         if not request.acknowledged.done():
                             request.acknowledged.set_result(dict(receipt))
                         return
+                previous = {
+                    key: marker.get(key)
+                    for key in ("decision", "delivery", "decision_invocation_id")
+                }
                 marker["decision"] = requested_decision
                 marker["delivery"] = "accepted"
                 marker["decision_invocation_id"] = inv_id
                 _sync_pending_elicitation(state)
-                await persist_state()
+                try:
+                    await persist_state()
+                except _LeaseLostError:
+                    # Not durably accepted: report no live consumer, and the
+                    # client answers again when the task's owner asks.
+                    marker.update(previous)
+                    if not request.acknowledged.done():
+                        request.acknowledged.set_exception(
+                            HarnessClosingError("Copilot turn lost its task lease")
+                        )
+                    return
                 delivery = await deliver_elicitation_decision(
                     request.elicitation_id, request.action, request.content
                 )
@@ -917,6 +967,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         async def watch_stop() -> None:
             nonlocal stop_seen
             await _wait_for_stop(ctx)
+            lease_lost()  # decide the cancel's cause while its flags are fresh
             stop_seen = True
             stop_controls()
             await harness.abort()
@@ -974,6 +1025,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             )
             started = True
         except _TurnStopped:
+            lease_lost()
             stop_seen = True
         if started:
             if not slot.ready.done():
@@ -989,11 +1041,30 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
 
             async for event in _events_until_stop_failure(harness.events(), watcher):
                 if ctx.cancel.is_set() or ctx.shutdown.is_set():
+                    lease_lost()
                     stop_seen = True
                     stop_controls()
                 if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
                     if slot.closing or not harness.claim_control(event):
                         continue
+                if lease_lost() and isinstance(
+                    event,
+                    (
+                        TodoCheckpointRequest,
+                        TodoCheckpointDetectionFailure,
+                        ElicitationRequest,
+                    ),
+                ):
+                    # The task's lease was lost: another execution may own the
+                    # snapshot and session state, so unblock the CLI without
+                    # writing or surfacing the request. The checkpoint is not
+                    # recorded and the question is answered "cancel"; the
+                    # owner's restored session raises it again.
+                    if not event.acknowledged.done():
+                        event.acknowledged.set_exception(
+                            HarnessClosingError("Copilot turn lost its task lease")
+                        )
+                    continue
                 if isinstance(event, TodoCheckpointRequest):
                     try:
                         await save_snapshot(live=True)
@@ -1005,6 +1076,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                                 "fingerprint": event.fingerprint,
                             }
                         )
+                    except _LeaseLostError as exc:
+                        if not event.acknowledged.done():
+                            event.acknowledged.set_exception(exc)
                     except BaseException as exc:
                         if not event.acknowledged.done():
                             event.acknowledged.set_exception(exc)
@@ -1018,7 +1092,10 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                         event.acknowledged.set_exception(event.error)
                     raise event.error
                 if isinstance(event, ElicitationRequest):
-                    await process_elicitation_request(event)
+                    try:
+                        await process_elicitation_request(event)
+                    except _LeaseLostError:
+                        pass  # its ack already carries the error
                     continue
                 if isinstance(event, NativeInputRequest):
                     await process_native_input(event)
@@ -1047,16 +1124,23 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         )
         if drained_naturally:
             outcome = "completed"
+        elif lease_lost():
+            # Decided when the stop was first seen; causes that arrive later
+            # (a client cancel, a queued start, the watchdog) don't revive it.
+            outcome = "ownership_lost"
         elif ctx.timeout_exceeded:
             outcome = "timeout"
         elif ctx.shutdown.is_set() and not explicit_cancel:
             outcome = "shutdown"
         elif explicit_cancel:
             outcome = "cancelled"
-        elif lease_lost():
-            outcome = "ownership_lost"
         else:
             outcome = "superseded"
+        if cancel_cause_lost is None:
+            # A lease loss after the drain ended (while closing) can no longer
+            # stop a finished turn's bookkeeping: that window is the same as a
+            # crash just after completion, covered by recovery's re-entry.
+            cancel_cause_lost = False
 
         stop_controls()
         await harness.abort()
@@ -1135,6 +1219,14 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         await emit({"type": _TERMINAL_FRAMES[terminal_status]})
         await stream.close()
     except Exception as exc:  # pylint: disable=broad-except
+        if isinstance(exc, _LeaseLostError):
+            # A durable write was refused after the lease loss; another
+            # execution may own the task, so there is nothing left to record.
+            logger.warning(
+                "resilient-copilot: turn lost its task lease (invocation=%s)",
+                inv_id,
+            )
+            return None
         logger.exception("resilient-copilot: turn failed (invocation=%s)", inv_id)
         if lease_lost():
             # Another execution may own the invocation's status and stream.

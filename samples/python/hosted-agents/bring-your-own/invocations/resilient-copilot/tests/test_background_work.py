@@ -215,6 +215,26 @@ class HarnessDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received, [notice])
         self.assertFalse(tasks.listed.is_set())
 
+    async def test_stopping_drain_ends_at_deadline_while_events_keep_arriving(self):
+        # Queued events return without waiting, so a CLI that keeps streaming
+        # without a parent idle must not extend the drain past the deadline.
+        harness, _ = _harness_with_tasks()
+        harness._on_event(_event(SessionEventType.ASSISTANT_MESSAGE, content="first"))
+        received = []
+
+        async def drain():
+            async for event in harness.events():
+                received.append(event)
+                harness._on_event(
+                    _event(SessionEventType.ASSISTANT_MESSAGE, content="more")
+                )
+                await asyncio.sleep(0.001)
+
+        with patch.object(copilot_session, "ABORT_SETTLE_SECONDS", 0.05):
+            await harness.abort()
+            await asyncio.wait_for(drain(), 2)
+        self.assertTrue(received)
+
     async def test_abort_cancels_inflight_inventory_rpc_and_drains_parent_idle(self):
         for operation in ("refresh", "list"):
             with self.subTest(operation=operation):

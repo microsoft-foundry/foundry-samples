@@ -373,7 +373,17 @@ decides the rest:
   recovers it (the lease was only unrenewable), the session's next turn
   delivers its journaled controls from the last checkpoint. The status write
   and frame are best-effort, and a failure after a lease loss never records
-  `failed` or closes the stream.
+  `failed` or closes the stream. The lease-loss decision is made when the stop
+  is first seen and never revised, because a client cancel or queued start
+  that arrives later must not let the turn write. From then on every durable
+  write is refused:
+  - checkpoints and questions queued in the drain are unblocked without
+    writing (the question is answered `cancel`; the owner's restored session
+    asks it again);
+  - a follow-up refused before it was durably accepted is routed to a start
+    the owner receives, and a decision gets `409 no_pending_elicitation`;
+  - a control already sent returns `503 interrupted`, because its accepted
+    record is durable and the owner re-drives it.
 
 The crash-simulation hook exercises a hard process exit. It must not fire again
 on recovered entry merely because the resumed stream cursor exceeds its

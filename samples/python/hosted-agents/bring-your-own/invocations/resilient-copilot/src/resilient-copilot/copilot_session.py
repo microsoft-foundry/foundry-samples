@@ -407,6 +407,16 @@ class CopilotHarness:
         """
         work = self._background
         while True:
+            if self._stopping and self._stop_remaining() <= 0:
+                # Checked before every read: queued or deferred events return
+                # without waiting, so a backlog or a CLI that keeps streaming
+                # must not extend the drain past the deadline.
+                logger.warning(
+                    "Copilot turn did not reach a parent idle within %.0fs of "
+                    "abort; closing it anyway",
+                    ABORT_SETTLE_SECONDS,
+                )
+                return
             if not self._stopping and work.refresh_required and self._queue_empty():
                 await self._refresh_background()
             if self._queue_empty() and (

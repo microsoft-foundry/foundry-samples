@@ -1489,7 +1489,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 snapshot_release = asyncio.Event()
                 initial_sent = asyncio.Event()
                 aborted = asyncio.Event()
-                context = self.context()
+                context = self.context(cancel_requested=not shutdown)
                 harness = CopilotHarness()
                 harness.start = AsyncMock()
 
@@ -2017,6 +2017,186 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     "turn_failed", [frame["type"] for frame in stream.frames]
                 )
                 stream.close.assert_not_awaited()
+
+    async def test_lease_loss_drains_checkpoints_and_questions_without_writing(self):
+        # Requests queued behind a lease loss must not overwrite a replacement
+        # owner's snapshot or state; they are unblocked without writing.
+        acks = []
+
+        class LeaseLostHarness(QueueHarness):
+            async def events(self):
+                context.cancel.set()
+                loop = asyncio.get_running_loop()
+                checkpoint = TodoCheckpointRequest("fingerprint", loop.create_future())
+                question = ElicitationRequest(
+                    "question", "Proceed?", {}, loop.create_future()
+                )
+                acks.extend([checkpoint.acknowledged, question.acknowledged])
+                yield checkpoint
+                yield question
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+
+        context = self.context(native_input_id="initial-input")
+        log = []
+        _, stream, state_store, snapshot = await asyncio.wait_for(
+            self.run_task(
+                context=context,
+                harness=LeaseLostHarness,
+                invocation_store=self.invocation_store,
+                log=log,
+            ),
+            2,
+        )
+        snapshot.save.assert_not_awaited()
+        writes_after_delivery = log[log.index("state:delivered") + 1 :]
+        self.assertFalse(
+            [entry for entry in writes_after_delivery if entry.startswith("state:")]
+        )
+        self.assertEqual(state_store.value.get("elicitations") or {}, {})
+        for ack in acks:
+            self.assertIsInstance(ack.exception(), HarnessClosingError)
+        frame_types = [frame["type"] for frame in stream.frames]
+        self.assertNotIn("todo_checkpoint", frame_types)
+        self.assertNotIn("elicitation_request", frame_types)
+        self.assertEqual(frame_types[-1], "interrupted")
+
+    async def test_lease_loss_is_not_revived_by_a_later_cancel_cause(self):
+        # The lease-loss decision is made when the stop is first seen. A client
+        # cancel or a queued start that lands during the drain must not turn
+        # it into a cancelled or superseded turn that clears the journal.
+        for late in ("client_cancel", "queued_start"):
+            with self.subTest(late=late):
+                QueueHarness.instances.clear()
+                agent._CLIENT_CANCEL_REQUESTED.clear()
+                invocation_store = FakeInvocationStore()
+
+                class LateCauseHarness(QueueHarness):
+                    async def events(self):
+                        context.cancel.set()
+                        while not self.abort.await_count:
+                            await asyncio.sleep(0)
+                        if late == "client_cancel":
+                            agent.mark_client_cancel("session")
+                        else:
+                            context.pending_input_count = 1
+                        if False:
+                            yield None
+
+                context = self.context(native_input_id="initial-input")
+                log = []
+                _, _, state_store, snapshot = await asyncio.wait_for(
+                    self.run_task(
+                        context=context,
+                        harness=LateCauseHarness,
+                        invocation_store=invocation_store,
+                        log=log,
+                    ),
+                    2,
+                )
+                self.assertEqual(
+                    invocation_store.records["invocation"]["status"], "interrupted"
+                )
+                snapshot.save.assert_not_awaited()
+                writes_after_delivery = log[log.index("state:delivered") + 1 :]
+                self.assertFalse(
+                    [e for e in writes_after_delivery if e.startswith("state:")]
+                )
+                self.assertEqual(
+                    [r["input_id"] for r in state_store.value["input_journal"]],
+                    ["initial-input"],
+                )
+
+    async def test_follow_up_sent_as_the_lease_is_lost_reports_unknown_delivery(self):
+        # The send completed but its delivery receipt cannot be written: the
+        # caller must not get "delivered"; the accepted record stays durable
+        # for the task's new owner to re-drive.
+        class SentThenLostHarness(QueueHarness):
+            async def send(self, prompt, *, mode=None, causal_idle=False):
+                result = await super().send(
+                    prompt, mode=mode, causal_idle=causal_idle
+                )
+                if prompt == "follow up":
+                    context.cancel.set()
+                return result
+
+            async def _abort(self):
+                await self.queue.put(None)
+
+        context = self.context(native_input_id="initial-input")
+        task = asyncio.create_task(
+            self.run_task(
+                context=context,
+                harness=SentThenLostHarness,
+                invocation_store=self.invocation_store,
+            )
+        )
+        try:
+            async def initial_sent():
+                while not (
+                    SentThenLostHarness.instances
+                    and SentThenLostHarness.instances[-1].sent
+                ):
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(initial_sent(), 2)
+            with self.assertRaises(SendInterruptedError) as raised:
+                await asyncio.wait_for(
+                    agent.submit_native_input(
+                        "session", "follow-up", "follow up", "enqueue"
+                    ),
+                    2,
+                )
+            self.assertEqual(raised.exception.receipt["input_id"], "follow-up")
+            _, _, state_store, _ = await asyncio.wait_for(task, 2)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        follow_up = next(
+            record
+            for record in state_store.value["input_journal"]
+            if record["input_id"] == "follow-up"
+        )
+        self.assertEqual(follow_up["status"], "accepted")
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "interrupted"
+        )
+
+    async def test_lease_loss_while_closing_a_drained_turn_still_completes_it(self):
+        class LateLossHarness(QueueHarness):
+            async def _close(self):
+                context.cancel.set()
+                await super()._close()
+
+        context = self.context(native_input_id="initial-input")
+        task = asyncio.create_task(
+            self.run_task(
+                context=context,
+                harness=LateLossHarness,
+                invocation_store=self.invocation_store,
+            )
+        )
+        try:
+            async def initial_sent():
+                while not (
+                    LateLossHarness.instances and LateLossHarness.instances[-1].sent
+                ):
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(initial_sent(), 2)
+            await LateLossHarness.instances[-1].queue.put(None)
+            _, stream, state_store, _ = await asyncio.wait_for(task, 2)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "completed"
+        )
+        self.assertEqual(stream.frames[-1]["type"], "turn_complete")
+        stream.close.assert_awaited_once()
+        self.assertEqual(state_store.value["input_journal"], [])
 
     async def test_explicit_cancel_keeps_controls_promised_by_other_invocations(self):
         # A superseded or interrupted invocation's undelivered controls are
