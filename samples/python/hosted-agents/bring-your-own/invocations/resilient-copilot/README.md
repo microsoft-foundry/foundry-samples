@@ -154,11 +154,11 @@ curl -N "http://localhost:8088/invocations/<invocation_id>?last_event_id=<N>" \
 Replay covers each event for 25 hours, so a reconnect after a process restart
 also works, including for a turn that has finished. Once a finished turn's
 replay is gone, the reconnect returns `404`; poll the invocation for its status.
-The replay file is local to the replica. If the task recovers on a replica
-without that file, its events start a higher `sequence_number` range (for
-example `1000000001`). Events before the crash can't be replayed on that
-replica, but a client reconnecting with its last cursor still receives every
-event from the recovered run.
+The replay file is local to the replica. A recovered run's events always start
+in a higher `sequence_number` range (for example `1000000001`), even on a
+replica that still holds an older run's replay. Events before the crash can't
+be replayed on a replica without that file, but a client reconnecting with its
+last cursor still receives every event from the recovered run.
 
 ### 2) Steer or queue the live turn
 

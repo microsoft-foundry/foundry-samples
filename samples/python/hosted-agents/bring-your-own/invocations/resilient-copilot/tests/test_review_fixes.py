@@ -1594,6 +1594,22 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 stream.close.assert_not_awaited()
                 QueueHarness.instances[-1].start.assert_not_awaited()
 
+    async def test_recovered_cursor_never_falls_below_its_generation(self):
+        # Recovery moved A -> B -> A: this replica still holds A's first replay
+        # (cursor 101) while B already emitted in generation 1's range.
+        floor = 2 * agent._STREAM_GENERATION_STRIDE
+        for local, expected in ((101, floor), (floor + 7, floor + 7)):
+            with self.subTest(local=local):
+                stream = FakeStream()
+                stream.last_cursor = AsyncMock(return_value=local)
+                context = self.context(entry_mode="recovered")
+                context.recovery_count = 2
+                self.assertEqual(await agent._stream_cursor(stream, context), expected)
+        # Non-recovered entries continue the replay as before.
+        stream = FakeStream()
+        stream.last_cursor = AsyncMock(return_value=101)
+        self.assertEqual(await agent._stream_cursor(stream, self.context()), 101)
+
     async def test_recovered_failed_invocation_preserves_error_without_replay(self):
         error = {"type": "OSError", "message": "snapshot failed"}
         await self.invocation_store.put(

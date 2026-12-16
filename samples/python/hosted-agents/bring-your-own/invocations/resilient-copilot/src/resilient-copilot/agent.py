@@ -86,20 +86,23 @@ _MAX_INPUT_JOURNAL_BYTES = 512 * 1024
 _MAX_DEFERRED_STARTS = 16
 _MAX_DEFERRED_START_BYTES = 256 * 1024
 _READY_TIMEOUT_SECONDS = 15
-# A recovered lifetime numbers its events from recovery_count * stride, so a
-# replacement replica that lost the local replay file never reuses a cursor a
-# client already saw before the crash.
+# A recovered lifetime numbers its events from at least recovery_count * stride,
+# so neither a replacement replica that lost the local replay file nor one still
+# holding an older lifetime's replay reuses a cursor a client already saw.
 _STREAM_GENERATION_STRIDE = 1_000_000_000
 
 
 async def _stream_cursor(stream: Any, ctx: TaskContext[dict]) -> int:
-    """Return the last emitted cursor, or the start of this lifetime's range."""
-    cursor = await stream.last_cursor()
-    if cursor:
-        return cursor
+    """Return where this lifetime continues the invocation's cursor sequence.
+
+    A recovered lifetime never continues below its generation's range, even
+    when this replica still holds a replay from an earlier lifetime: recovery
+    can move A -> B -> A, and B's events already used higher cursors.
+    """
+    cursor = await stream.last_cursor() or 0
     if ctx.entry_mode == "recovered":
-        return ctx.recovery_count * _STREAM_GENERATION_STRIDE
-    return 0
+        return max(cursor, ctx.recovery_count * _STREAM_GENERATION_STRIDE)
+    return cursor
 
 
 def session_state_store_name(session_id: str) -> str:
