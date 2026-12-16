@@ -27,7 +27,26 @@ MAX_OCCURRENCES = 20
 MAX_EVIDENCE_RECORDS = 20
 ARTIFACT_ATTEMPTS = 3
 ARTIFACT_RETRY_SECONDS = 5
+MEETING_HORIZON = timedelta(hours=24)
+TRANSCRIPT_GRACE = timedelta(minutes=5)
 INVALID_VIEWER_URL = re.compile(r"[\s\\\x00-\x1f\x7f]")
+
+
+def _fits_other_occurrence(
+    record: MeetingOccurrence, other: MeetingOccurrence, moment: datetime,
+) -> bool:
+    """Whether another observed occurrence of the same meeting also fits the time."""
+    if (
+        other.occurrence_id == record.occurrence_id
+        or other.chat_id != record.chat_id
+        or other.join_url != record.join_url
+    ):
+        return False
+    if other.ended_at is not None:
+        latest = other.ended_at + TRANSCRIPT_GRACE
+    else:
+        latest = other.started_at + MEETING_HORIZON
+    return other.started_at <= moment <= latest
 
 
 def pending_occurrences(
@@ -237,7 +256,7 @@ class MeetingIndexer:
         if any(
             item.chat_id == chat_id
             and item.ended_at is None
-            and item.started_at >= started_at - timedelta(hours=24)
+            and item.started_at >= started_at - MEETING_HORIZON
             for item in self.state.occurrences.values()
         ):
             raise ValueError("A prior meeting occurrence has no observed end.")
@@ -268,7 +287,7 @@ class MeetingIndexer:
             if item.chat_id == chat_id
             and item.join_url == join_url
             and item.ended_at is None
-            and timedelta(0) <= ended_at - item.started_at <= timedelta(hours=24)
+            and timedelta(0) <= ended_at - item.started_at <= MEETING_HORIZON
         ]
         if len(matches) != 1:
             raise ValueError("No unique observed start matches this meeting end.")
@@ -314,9 +333,11 @@ class MeetingIndexer:
     ) -> int:
         """Index newly available transcripts for observed ended occurrences."""
         indexed = 0
+        # Indexing trims state; keep the competing windows stable for the batch.
+        observed = list(self.state.occurrences.values())
         for record in occurrences:
             try:
-                if await self._index_occurrence(record, None):
+                if await self._index_occurrence(record, None, observed):
                     indexed += 1
             except ValueError as error:
                 logger.warning(
@@ -338,9 +359,12 @@ class MeetingIndexer:
 
     async def _index_occurrence(
         self, record: MeetingOccurrence, viewer_url: str | None,
+        observed: list[MeetingOccurrence] | None = None,
     ) -> bool:
         if record.status == "indexed":
             return True
+        if observed is None:
+            observed = list(self.state.occurrences.values())
         meeting = await self.workiq.meeting_in_chat(record.join_url, record.chat_id)
         if record.meeting_id is None:
             record.meeting_id = meeting["id"]
@@ -371,8 +395,17 @@ class MeetingIndexer:
                 if not raw_time:
                     raise ValueError("Transcript metadata lacks occurrence time.")
                 transcript_time = utc_time(raw_time)
-                if not record.started_at <= transcript_time <= record.ended_at + timedelta(minutes=5):
+                if not record.started_at <= transcript_time <= record.ended_at + TRANSCRIPT_GRACE:
                     continue
+                if any(
+                    _fits_other_occurrence(record, other, transcript_time)
+                    for other in observed
+                ):
+                    logger.info(
+                        "A transcript fits two observed occurrences; "
+                        "waiting for the call ID."
+                    )
+                    return False
             selected.append(item)
         if not selected:
             return False

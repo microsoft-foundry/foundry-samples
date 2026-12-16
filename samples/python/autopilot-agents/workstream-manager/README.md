@@ -189,6 +189,11 @@ Avoid `azd down` when an environment reuses shared resources.
 - Meeting coverage depends on Teams reporting the meeting start and end and on
   the transcript becoming available. A missing notification or unreadable
   transcript can leave a meeting out of a report.
+- Notes cover the transcript segments available when a meeting is first
+  processed. A segment that becomes available later is not added.
+- If you rejoin the same meeting within a few minutes and Teams can't tell
+  which call a transcript belongs to, that meeting is skipped in reports until
+  Teams confirms.
 - Reports are generated fresh and not saved, so a request for a latest or saved
   report creates nothing.
 - Extracted facts and quotes are model-generated. Report claims cite a meeting
