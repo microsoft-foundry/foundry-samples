@@ -46,14 +46,13 @@ async def main() -> None:
     )
     state_root = Path.home() if AgentConfig.from_env().is_hosted else Path.cwd()
     async with AsyncExitStack() as stack:
-        credential = (
-            None
-            if get_api_key()
-            else stack.enter_context(DefaultAzureCredential())
-        )
-        model = build_chat_model(credential)
-        stack.enter_context(model.root_client)
-        await stack.enter_async_context(model.root_async_client)
+        if get_api_key():
+            model = build_chat_model()
+        else:
+            credential = stack.enter_context(DefaultAzureCredential())
+            model = build_chat_model(credential)
+            stack.enter_context(model.root_client)
+            await stack.enter_async_context(model.root_async_client)
         conversation_chain_store = await stack.enter_async_context(
             SqliteConversationChainStore(state_root / "conversation_chains.sqlite")
         )
