@@ -22,7 +22,7 @@ terraform apply -var-file=my.tfvars
 - Set `foundry_resource_ids` to assign at specific Foundry resources (recommended for tool policies: each assignment can evaluate only a limited number of agents and toolboxes), or `resource_group_name = "<resource-group>"` for one resource group. Unset, the assignments cover the whole subscription.
 - Use GA tool type names only (for example `web_search`, `browser_automation`). Preview names with a GA counterpart (`web_search_preview`, `browser_automation_preview`) are canonicalized to the GA name, so don't add `_preview` values to `approved_tool_types` or `denied_tool_types`.
 - Wait up to 30 minutes for assignments to take effect (30–60 minutes for hosted-agent egress), after every change including Audit → Deny. Compliance reporting can take up to 12 hours.
-- Verify a compliant and a non-compliant save of a toolbox or prompt agent, an RAI policy and a **new** hosted-agent version, then apply `enforce.tfvars` (Deny) and repeat. `enforce = false` (DoNotEnforce) switches off blocking for every assignment; it isn't the same as the `Audit` effect.
+- Verify a compliant and a non-compliant save of a toolbox or prompt agent, an RAI policy and a **new** hosted-agent version. Then switch to Deny by changing only the `effect` values in `my.tfvars` (`enforce.tfvars` shows which ones) and apply again, so the scope and allow-lists stay the ones you piloted. Don't apply `enforce.tfvars` itself: it has its own example lists and, unless you edit it, subscription scope, so it could replace a pilot with subscription-wide Deny. `enforce = false` (DoNotEnforce) switches off blocking for every assignment; it isn't the same as the `Audit` effect.
 
 ## Variables
 
@@ -34,13 +34,13 @@ terraform apply -var-file=my.tfvars
 | `assignment_prefix` | `fg` | Assignment names are `<prefix>-<control>`. |
 | `display_name_prefix` | `Foundry governance` | Label appended to every display name (`Tools: only approved tools and MCP servers (<label>)`); names lead with the area so they stay readable when truncated. |
 | `enforce` | `true` | `false` = DoNotEnforce (report only). |
-| `not_scopes` | `[]` | Resource IDs inside the scope to exclude. |
+| `not_scopes` | `[]` | Resource IDs inside the scope to exclude (resource group, Foundry resource or project). Each must be below a target scope; with `foundry_resource_ids`, each Foundry resource gets only the exclusions beneath it. |
 | `agents` | `{}` | `effect`, `allowed_agent_kinds`, `denied_agent_kinds`, `allowed_container_images`, `denied_container_images` |
 | `models` | `{}` | `effect`, `allowed_publishers`, `allowed_asset_ids`, `deny_preview_models`, `only_allow_direct_from_azure` |
 | `tools` | `{}` | `effect`, `approved_tool_types`, `approved_mcp_endpoints`, `approved_mcp_connectors`, `denied_tool_types`, `denied_mcp_endpoints`, `denied_mcp_connectors` (MCP patterns: at most one `*`) |
 | `safety` | `{}` | `enabled` (`false`), `effect` (`Audit`), `filter_name` (`Jailbreak`), `entity_kinds` (`["prompt", "hosted"]`) |
 | `egress` | `{}` | `effect`, `enabled` (default: `true` when `permitted_destinations` is set), `permitted_destinations` and `denied_destinations` (up to 100 each), `allowed_action_types` (all four), `rai_policy_controls` (`true`) |
-| `initiative` | `{}` | `enabled` (`false`), `name` (`<prefix>-foundry-governance`), `display_name` (`Initiative: Foundry agents, models, tools and egress (<label>)`), `assign_individually` (`false`) |
+| `initiative` | `{}` | `enabled` (`false`), `name` (`<prefix>-foundry-governance-<hash of the scope>`; assignment `<prefix>-initiative`), `display_name` (`Initiative: Foundry agents, models, tools and egress (<label>)`), `assign_individually` (`false`) |
 
 Every `effect` defaults to `Audit`. **An empty list means the policy isn't assigned** — never an allow-list with an empty list, which with Deny blocks everything. Egress is the exception: `enabled = true` with no `permitted_destinations` requires hosted agents to have no traffic-permitting egress rules — for egress an empty list never means unrestricted.
 
@@ -64,7 +64,7 @@ initiative = {
 }
 ```
 
-With `initiative.enabled = true`, every control except the agent-kind policies goes into one `azurerm_policy_set_definition` (subscription scope, member parameter values inlined) with a single assignment; agent-kind policies stay direct assignments so the Foundry create-agent experience can detect them. `assign_individually = true` also keeps every control as its own assignment. Outputs `direct_controls`, `initiative_controls` and `initiative_id` show the split.
+With `initiative.enabled = true`, every control except the agent-kind policies goes into one `azurerm_policy_set_definition` (subscription scope, member parameter values inlined) with a single assignment; agent-kind policies stay direct assignments so the Foundry create-agent experience can detect them. `assign_individually = true` also keeps every control as its own assignment. The initiative definition stores the effects and lists, so its default name is unique per target scope (`<prefix>-foundry-governance-<hash>`): two rollouts that shared a definition would change each other's enforcement. If you set `initiative.name`, use a distinct one per scope and configuration. The initiative's assignment is always `<prefix>-initiative`, so it can't collide with a direct assignment. Outputs `direct_controls`, `initiative_controls` and `initiative_id` show the split.
 
 ## Notes
 
@@ -72,6 +72,8 @@ With `initiative.enabled = true`, every control except the agent-kind policies g
 - Parameters are passed as JSON, so the assignment matches what the Azure portal and Foundry create.
 - Initiative members pin the same major-version selectors through `policy_definition_reference.version`. The initiative is defined in `subscription_id`, so with `initiative.enabled` use Foundry resources in that subscription.
 - This module manages Azure Policy only. Project runtime tool controls (`toolControls`) are a separate setting; the [Govern tools](https://learn.microsoft.com/azure/foundry/control-plane/govern-tools?pivots=terraform#update-project-tool-controls-with-terraform) article has an `azapi_update_resource` example.
-- Removing a control from your `tfvars` deletes its assignment on the next `apply`; switching `initiative.enabled` replaces the individual assignments with the initiative (or back).
+- Removing a control from your `tfvars` deletes its assignment on the next `apply`; switching `initiative.enabled` replaces the individual assignments with the initiative (or back) in the same `apply`. Moving an **enforced** rollout to the initiative: switch in two steps so there's no unenforced gap. First enable the initiative with `initiative.assign_individually = true`, so the direct assignments stay while the initiative takes effect (up to 30 minutes, 30–60 for egress). After a Deny test passes under the initiative, set `initiative.assign_individually` back to `false` and redeploy.
+- Effects are per area, not per policy: `models.effect` drives both model policies, `tools.effect` both tool policies, `agents.effect` the four agent and image policies, `egress.effect` all four egress policies. Setting an area's `effect` to `Disabled` turns them all off. To turn off a single control, remove the list or flag that enables it and apply; Terraform deletes just that assignment.
+- Foundry resource IDs are normalized (case-insensitive, duplicates removed) before they're used as keys, so changing their casing doesn't recreate the assignments.
 
 `Tags: Azure Policy, Governance, Microsoft.CognitiveServices`

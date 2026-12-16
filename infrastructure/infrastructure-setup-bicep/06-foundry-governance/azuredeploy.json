@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "7113597513119715320"
+      "templateHash": "12920872437872515855"
     },
     "description": "(Preview) Assigns Microsoft Foundry built-in Azure Policy controls for agents, models, tools, hosted-agent egress and agent safety at subscription, resource group or Foundry resource scope, individually or as one custom initiative."
   },
@@ -328,7 +328,7 @@
           "type": "string",
           "nullable": true,
           "metadata": {
-            "description": "Initiative (policy set definition) name. Default: <assignmentPrefix>-foundry-governance."
+            "description": "Initiative (policy set definition) name. Default: <assignmentPrefix>-foundry-governance-<hash of the target scope>, so rollouts to different scopes never share a definition. If you set it, use a distinct name per scope and configuration: the definition stores the effects and lists. The assignment is always named <assignmentPrefix>-initiative."
           }
         },
         "displayName": {
@@ -410,6 +410,34 @@
               "type": "string"
             },
             "value": "[coalesce(parameters('value'), createArray())]"
+          }
+        },
+        "isAccountId": {
+          "parameters": [
+            {
+              "type": "string",
+              "name": "id"
+            }
+          ],
+          "output": {
+            "type": "bool",
+            "value": "[and(and(and(and(and(and(and(equals(length(split(parameters('id'), '/')), 9), empty(split(parameters('id'), '/')[0])), equals(toLower(split(parameters('id'), '/')[1]), 'subscriptions')), equals(toLower(split(parameters('id'), '/')[3]), 'resourcegroups')), equals(toLower(split(parameters('id'), '/')[5]), 'providers')), equals(toLower(split(parameters('id'), '/')[6]), 'microsoft.cognitiveservices')), equals(toLower(split(parameters('id'), '/')[7]), 'accounts')), not(empty(split(parameters('id'), '/')[8])))]"
+          }
+        },
+        "isBelow": {
+          "parameters": [
+            {
+              "type": "string",
+              "name": "child"
+            },
+            {
+              "type": "string",
+              "name": "parent"
+            }
+          ],
+          "output": {
+            "type": "bool",
+            "value": "[startsWith(toLower(parameters('child')), format('{0}/', toLower(parameters('parent'))))]"
           }
         },
         "agentAssignments": {
@@ -554,7 +582,7 @@
       },
       "defaultValue": [],
       "metadata": {
-        "description": "Resource IDs inside the scope to exclude, for example a sandbox resource group or Foundry account."
+        "description": "Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each one must be below a target scope; with foundryResourceIds, each Foundry resource gets only the exclusions beneath it."
       }
     },
     "agents": {
@@ -613,7 +641,6 @@
             "policyDefinitionId": "[variables('directPlan')[copyIndex('individualAssignments')].policyDefinitionId]",
             "definitionVersion": "[variables('directPlan')[copyIndex('individualAssignments')].definitionVersion]",
             "enforcementMode": "[parameters('enforcementMode')]",
-            "notScopes": "[parameters('notScopes')]",
             "parameters": "[variables('directPlan')[copyIndex('individualAssignments')].parameters]",
             "metadata": {
               "source": "foundry-samples/06-foundry-governance"
@@ -622,19 +649,43 @@
         }
       }
     ],
-    "plan": "[concat(__bicep.agentAssignments(parameters('agents')), __bicep.modelAssignments(parameters('models')), __bicep.toolAssignments(parameters('tools')), __bicep.safetyAssignments(parameters('safety')), __bicep.egressAssignments(parameters('egress')))]",
+    "listInputs": {
+      "agents.allowedAgentKinds": "[__bicep.listOrEmpty(tryGet(parameters('agents'), 'allowedAgentKinds'))]",
+      "agents.deniedAgentKinds": "[__bicep.listOrEmpty(tryGet(parameters('agents'), 'deniedAgentKinds'))]",
+      "agents.allowedContainerImages": "[__bicep.listOrEmpty(tryGet(parameters('agents'), 'allowedContainerImages'))]",
+      "agents.deniedContainerImages": "[__bicep.listOrEmpty(tryGet(parameters('agents'), 'deniedContainerImages'))]",
+      "models.allowedPublishers": "[__bicep.listOrEmpty(tryGet(parameters('models'), 'allowedPublishers'))]",
+      "models.allowedAssetIds": "[__bicep.listOrEmpty(tryGet(parameters('models'), 'allowedAssetIds'))]",
+      "tools.approvedToolTypes": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'approvedToolTypes'))]",
+      "tools.approvedMcpEndpoints": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'approvedMcpEndpoints'))]",
+      "tools.approvedMcpConnectors": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'approvedMcpConnectors'))]",
+      "tools.deniedToolTypes": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'deniedToolTypes'))]",
+      "tools.deniedMcpEndpoints": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'deniedMcpEndpoints'))]",
+      "tools.deniedMcpConnectors": "[__bicep.listOrEmpty(tryGet(parameters('tools'), 'deniedMcpConnectors'))]",
+      "safety.entityKinds": "[__bicep.listOrEmpty(tryGet(parameters('safety'), 'entityKinds'))]",
+      "egress.permittedDestinations": "[__bicep.listOrEmpty(tryGet(parameters('egress'), 'permittedDestinations'))]",
+      "egress.deniedDestinations": "[__bicep.listOrEmpty(tryGet(parameters('egress'), 'deniedDestinations'))]"
+    },
+    "listsWithBlanks": "[map(filter(items(variables('listInputs')), lambda('kv', not(empty(filter(lambdaVariables('kv').value, lambda('v', empty(trim(lambdaVariables('v'))))))))), lambda('kv', lambdaVariables('kv').key))]",
+    "duplicateFoundryResources": "[not(equals(length(union(map(parameters('foundryResourceIds'), lambda('id', toLower(lambdaVariables('id')))), createArray())), length(parameters('foundryResourceIds'))))]",
+    "inputErrors": "[concat(if(empty(variables('listsWithBlanks')), createArray(), createArray(format('these lists contain empty or whitespace-only entries: {0}', join(variables('listsWithBlanks'), ', ')))), if(variables('duplicateFoundryResources'), createArray('foundryResourceIds contains the same Foundry resource more than once (IDs are case-insensitive)'), createArray()))]",
+    "plan": "[if(not(empty(variables('inputErrors'))), fail(format('Invalid parameters: {0}', join(variables('inputErrors'), '; '))), concat(__bicep.agentAssignments(parameters('agents')), __bicep.modelAssignments(parameters('models')), __bicep.toolAssignments(parameters('tools')), __bicep.safetyAssignments(parameters('safety')), __bicep.egressAssignments(parameters('egress'))))]",
     "directOnlyKeys": [
       "agent-kinds-allow",
       "agent-kinds-deny"
     ],
     "initiativeMembers": "[filter(variables('plan'), lambda('a', not(contains(variables('directOnlyKeys'), lambdaVariables('a').key))))]",
     "useInitiative": "[and(coalesce(tryGet(parameters('initiative'), 'enabled'), false()), not(empty(variables('initiativeMembers'))))]",
-    "initiativeName": "[coalesce(tryGet(parameters('initiative'), 'name'), format('{0}-foundry-governance', parameters('assignmentPrefix')))]",
+    "initiativeName": "[coalesce(tryGet(parameters('initiative'), 'name'), format('{0}-foundry-governance-{1}', parameters('assignmentPrefix'), uniqueString(join(sort(map(variables('scopeIds'), lambda('x', toLower(lambdaVariables('x')))), lambda('x', 'y', less(lambdaVariables('x'), lambdaVariables('y')))), ','))))]",
+    "initiativeAssignmentName": "[format('{0}-initiative', parameters('assignmentPrefix'))]",
     "directPlan": "[if(and(variables('useInitiative'), not(coalesce(tryGet(parameters('initiative'), 'assignIndividually'), false()))), filter(variables('plan'), lambda('a', contains(variables('directOnlyKeys'), lambdaVariables('a').key))), variables('plan'))]",
     "initiativeDisplayName": "[coalesce(tryGet(parameters('initiative'), 'displayName'), format('Initiative: Foundry agents, models, tools and egress ({0})', parameters('displayNamePrefix')))]",
-    "initiativeAssignment": "[if(not(variables('useInitiative')), createArray(), createArray(createObject('name', variables('initiativeName'), 'properties', createObject('displayName', variables('initiativeDisplayName'), 'description', 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).', 'policyDefinitionId', subscriptionResourceId('Microsoft.Authorization/policySetDefinitions', variables('initiativeName')), 'enforcementMode', parameters('enforcementMode'), 'notScopes', parameters('notScopes'), 'metadata', createObject('source', 'foundry-samples/06-foundry-governance')))))]",
+    "initiativeAssignment": "[if(not(variables('useInitiative')), createArray(), createArray(createObject('name', variables('initiativeAssignmentName'), 'properties', createObject('displayName', variables('initiativeDisplayName'), 'description', 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).', 'policyDefinitionId', subscriptionResourceId('Microsoft.Authorization/policySetDefinitions', variables('initiativeName')), 'enforcementMode', parameters('enforcementMode'), 'metadata', createObject('source', 'foundry-samples/06-foundry-governance')))))]",
     "assignmentDefinitions": "[concat(variables('individualAssignments'), variables('initiativeAssignment'))]",
-    "scopeKind": "[if(not(empty(parameters('foundryResourceIds'))), 'foundryResource', if(not(empty(parameters('resourceGroupName'))), 'resourceGroup', 'subscription'))]"
+    "scopeKind": "[if(not(empty(parameters('foundryResourceIds'))), 'foundryResource', if(not(empty(parameters('resourceGroupName'))), 'resourceGroup', 'subscription'))]",
+    "scopeIds": "[if(equals(variables('scopeKind'), 'foundryResource'), parameters('foundryResourceIds'), createArray(if(equals(variables('scopeKind'), 'resourceGroup'), format('{0}/resourceGroups/{1}', subscription().id, parameters('resourceGroupName')), subscription().id)))]",
+    "strayNotScopes": "[filter(parameters('notScopes'), lambda('ns', empty(filter(variables('scopeIds'), lambda('scopeId', __bicep.isBelow(lambdaVariables('ns'), lambdaVariables('scopeId')))))))]",
+    "checkedNotScopes": "[if(empty(variables('strayNotScopes')), parameters('notScopes'), fail(format('notScopes must be below a target scope ({0}). Not below any: {1}', join(variables('scopeIds'), ', '), join(variables('strayNotScopes'), ', '))))]"
   },
   "resources": {
     "governanceInitiative": {
@@ -672,7 +723,7 @@
       "type": "Microsoft.Authorization/policyAssignments",
       "apiVersion": "2024-04-01",
       "name": "[if(equals(variables('scopeKind'), 'subscription'), variables('assignmentDefinitions'), createArray())[copyIndex()].name]",
-      "properties": "[if(equals(variables('scopeKind'), 'subscription'), variables('assignmentDefinitions'), createArray())[copyIndex()].properties]",
+      "properties": "[union(if(equals(variables('scopeKind'), 'subscription'), variables('assignmentDefinitions'), createArray())[copyIndex()].properties, createObject('notScopes', variables('checkedNotScopes')))]",
       "dependsOn": [
         "governanceInitiative"
       ]
@@ -691,16 +742,20 @@
         "parameters": {
           "assignments": {
             "value": "[variables('assignmentDefinitions')]"
+          },
+          "notScopes": {
+            "value": "[variables('checkedNotScopes')]"
           }
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "16668476229241541063"
+              "templateHash": "1330371033574777528"
             }
           },
           "parameters": {
@@ -709,10 +764,20 @@
               "metadata": {
                 "description": "Assignments to create: [{ name, properties }], built by main.bicep."
               }
+            },
+            "notScopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
+              "metadata": {
+                "description": "Exclusions for these assignments; each must be below this scope."
+              }
             }
           },
-          "resources": [
-            {
+          "resources": {
+            "policyAssignments": {
               "copy": {
                 "name": "policyAssignments",
                 "count": "[length(parameters('assignments'))]"
@@ -720,9 +785,9 @@
               "type": "Microsoft.Authorization/policyAssignments",
               "apiVersion": "2024-04-01",
               "name": "[parameters('assignments')[copyIndex()].name]",
-              "properties": "[parameters('assignments')[copyIndex()].properties]"
+              "properties": "[union(parameters('assignments')[copyIndex()].properties, createObject('notScopes', parameters('notScopes')))]"
             }
-          ]
+          }
         }
       },
       "dependsOn": [
@@ -737,7 +802,7 @@
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('{0}-foundry-governance-{1}', parameters('assignmentPrefix'), copyIndex())]",
-      "subscriptionId": "[split(parameters('foundryResourceIds')[copyIndex()], '/')[2]]",
+      "subscriptionId": "[if(__bicep.isAccountId(parameters('foundryResourceIds')[copyIndex()]), split(parameters('foundryResourceIds')[copyIndex()], '/')[2], fail(format('foundryResourceIds[{0}] must be /subscriptions/<id>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<name>, not: {1}', copyIndex(), parameters('foundryResourceIds')[copyIndex()])))]",
       "resourceGroup": "[split(parameters('foundryResourceIds')[copyIndex()], '/')[4]]",
       "properties": {
         "expressionEvaluationOptions": {
@@ -750,16 +815,20 @@
           },
           "assignments": {
             "value": "[variables('assignmentDefinitions')]"
+          },
+          "notScopes": {
+            "value": "[filter(variables('checkedNotScopes'), lambda('ns', __bicep.isBelow(lambdaVariables('ns'), parameters('foundryResourceIds')[copyIndex()])))]"
           }
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "6060428087488474491"
+              "templateHash": "8895558904832174325"
             }
           },
           "parameters": {
@@ -774,10 +843,26 @@
               "metadata": {
                 "description": "Assignments to create: [{ name, properties }], built by main.bicep."
               }
+            },
+            "notScopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
+              "metadata": {
+                "description": "Exclusions for these assignments; each must be below this scope."
+              }
             }
           },
-          "resources": [
-            {
+          "resources": {
+            "foundryResource": {
+              "existing": true,
+              "type": "Microsoft.CognitiveServices/accounts",
+              "apiVersion": "2025-06-01",
+              "name": "[parameters('foundryResourceName')]"
+            },
+            "policyAssignments": {
               "copy": {
                 "name": "policyAssignments",
                 "count": "[length(parameters('assignments'))]"
@@ -786,9 +871,9 @@
               "apiVersion": "2024-04-01",
               "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryResourceName'))]",
               "name": "[parameters('assignments')[copyIndex()].name]",
-              "properties": "[parameters('assignments')[copyIndex()].properties]"
+              "properties": "[union(parameters('assignments')[copyIndex()].properties, createObject('notScopes', parameters('notScopes')))]"
             }
-          ]
+          }
         }
       },
       "dependsOn": [
@@ -805,7 +890,7 @@
       "metadata": {
         "description": "Scopes the policies were assigned to."
       },
-      "value": "[if(equals(variables('scopeKind'), 'foundryResource'), parameters('foundryResourceIds'), createArray(if(equals(variables('scopeKind'), 'resourceGroup'), format('{0}/resourceGroups/{1}', subscription().id, parameters('resourceGroupName')), subscription().id)))]"
+      "value": "[variables('scopeIds')]"
     },
     "initiativeId": {
       "type": "string",

@@ -135,7 +135,7 @@ type initiativeOptions = {
   @description('Default: false (assign each policy separately).')
   enabled: bool?
 
-  @description('Initiative (policy set definition) name. Default: <assignmentPrefix>-foundry-governance.')
+  @description('Initiative (policy set definition) name. Default: <assignmentPrefix>-foundry-governance-<hash of the target scope>, so rollouts to different scopes never share a definition. If you set it, use a distinct name per scope and configuration: the definition stores the effects and lists. The assignment is always named <assignmentPrefix>-initiative.')
   name: string?
 
   @description('Initiative display name. Default: "Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)".')
@@ -180,7 +180,7 @@ param displayNamePrefix string = 'Foundry governance'
 ])
 param enforcementMode string = 'Default'
 
-@description('Resource IDs inside the scope to exclude, for example a sandbox resource group or Foundry account.')
+@description('Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each one must be below a target scope; with foundryResourceIds, each Foundry resource gets only the exclusions beneath it.')
 param notScopes string[] = []
 
 @description('Agent kind and hosted-agent container image controls.')
@@ -208,6 +208,11 @@ param initiative initiativeOptions = {}
 func builtIn(policyId string) string => '/providers/Microsoft.Authorization/policyDefinitions/${policyId}'
 
 func listOrEmpty(value string[]?) string[] => value ?? []
+
+func isAccountId(id string) bool =>
+  length(split(id, '/')) == 9 && empty(split(id, '/')[0]) && toLower(split(id, '/')[1]) == 'subscriptions' && toLower(split(id, '/')[3]) == 'resourcegroups' && toLower(split(id, '/')[5]) == 'providers' && toLower(split(id, '/')[6]) == 'microsoft.cognitiveservices' && toLower(split(id, '/')[7]) == 'accounts' && !empty(split(id, '/')[8])
+
+func isBelow(child string, parent string) bool => startsWith(toLower(child), '${toLower(parent)}/')
 
 func agentAssignments(c agentControls) plannedAssignment[] => concat(
   empty(listOrEmpty(c.?allowedAgentKinds))
@@ -411,7 +416,36 @@ func egressAssignments(c egressControls) plannedAssignment[] => !egressEnabled(c
           ]
     )
 
-var plan = concat(
+// Reject empty entries in every list: for example allowedAssetIds [''] would match every model,
+// because the policy matches asset IDs with "contains".
+var listInputs = {
+  'agents.allowedAgentKinds': listOrEmpty(agents.?allowedAgentKinds)
+  'agents.deniedAgentKinds': listOrEmpty(agents.?deniedAgentKinds)
+  'agents.allowedContainerImages': listOrEmpty(agents.?allowedContainerImages)
+  'agents.deniedContainerImages': listOrEmpty(agents.?deniedContainerImages)
+  'models.allowedPublishers': listOrEmpty(models.?allowedPublishers)
+  'models.allowedAssetIds': listOrEmpty(models.?allowedAssetIds)
+  'tools.approvedToolTypes': listOrEmpty(tools.?approvedToolTypes)
+  'tools.approvedMcpEndpoints': listOrEmpty(tools.?approvedMcpEndpoints)
+  'tools.approvedMcpConnectors': listOrEmpty(tools.?approvedMcpConnectors)
+  'tools.deniedToolTypes': listOrEmpty(tools.?deniedToolTypes)
+  'tools.deniedMcpEndpoints': listOrEmpty(tools.?deniedMcpEndpoints)
+  'tools.deniedMcpConnectors': listOrEmpty(tools.?deniedMcpConnectors)
+  'safety.entityKinds': listOrEmpty(safety.?entityKinds)
+  'egress.permittedDestinations': listOrEmpty(egress.?permittedDestinations)
+  'egress.deniedDestinations': listOrEmpty(egress.?deniedDestinations)
+}
+var listsWithBlanks = map(filter(items(listInputs), kv => !empty(filter(kv.value, v => empty(trim(v))))), kv => kv.key)
+
+// Azure compares resource IDs case-insensitively; a repeated Foundry resource would get the same assignments twice.
+var duplicateFoundryResources = length(union(map(foundryResourceIds, id => toLower(id)), [])) != length(foundryResourceIds)
+
+var inputErrors = concat(
+  empty(listsWithBlanks) ? [] : ['these lists contain empty or whitespace-only entries: ${join(listsWithBlanks, ', ')}'],
+  duplicateFoundryResources ? ['foundryResourceIds contains the same Foundry resource more than once (IDs are case-insensitive)'] : []
+)
+
+var plan = !empty(inputErrors) ? fail('Invalid parameters: ${join(inputErrors, '; ')}') : concat(
   agentAssignments(agents),
   modelAssignments(models),
   toolAssignments(tools),
@@ -427,7 +461,10 @@ var directOnlyKeys = [
 ]
 var initiativeMembers = filter(plan, a => !contains(directOnlyKeys, a.key))
 var useInitiative = (initiative.?enabled ?? false) && !empty(initiativeMembers)
-var initiativeName = initiative.?name ?? '${assignmentPrefix}-foundry-governance'
+// The definition stores the effects and lists, so the default name is unique per target scope:
+// a rollout to another scope can't silently change this one's definition.
+var initiativeName = initiative.?name ?? '${assignmentPrefix}-foundry-governance-${uniqueString(join(sort(map(scopeIds, x => toLower(x)), (x, y) => x < y), ','))}'
+var initiativeAssignmentName = '${assignmentPrefix}-initiative'
 var directPlan = useInitiative && !(initiative.?assignIndividually ?? false)
   ? filter(plan, a => contains(directOnlyKeys, a.key))
   : plan
@@ -464,7 +501,6 @@ var individualAssignments = [
       policyDefinitionId: a.policyDefinitionId
       definitionVersion: a.definitionVersion
       enforcementMode: enforcementMode
-      notScopes: notScopes
       parameters: a.parameters
       metadata: {
         source: 'foundry-samples/06-foundry-governance'
@@ -477,13 +513,12 @@ var initiativeAssignment = !useInitiative
   ? []
   : [
       {
-        name: initiativeName
+        name: initiativeAssignmentName
         properties: {
           displayName: initiativeDisplayName
           description: 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).'
           policyDefinitionId: subscriptionResourceId('Microsoft.Authorization/policySetDefinitions', initiativeName)
           enforcementMode: enforcementMode
-          notScopes: notScopes
           metadata: {
             source: 'foundry-samples/06-foundry-governance'
           }
@@ -495,6 +530,15 @@ var assignmentDefinitions = concat(individualAssignments, initiativeAssignment)
 
 // Narrowest scope wins: Foundry resources, then a resource group, then the subscription.
 var scopeKind = !empty(foundryResourceIds) ? 'foundryResource' : (!empty(resourceGroupName) ? 'resourceGroup' : 'subscription')
+var scopeIds = scopeKind == 'foundryResource'
+  ? foundryResourceIds
+  : [scopeKind == 'resourceGroup' ? '${subscription().id}/resourceGroups/${resourceGroupName}' : subscription().id]
+
+// Azure requires every exclusion to be below the assignment's scope.
+var strayNotScopes = filter(notScopes, ns => empty(filter(scopeIds, scopeId => isBelow(ns, scopeId))))
+var checkedNotScopes = empty(strayNotScopes)
+  ? notScopes
+  : fail('notScopes must be below a target scope (${join(scopeIds, ', ')}). Not below any: ${join(strayNotScopes, ', ')}')
 
 // ---------------------------------------------------------------------------
 // Assignments
@@ -503,7 +547,7 @@ var scopeKind = !empty(foundryResourceIds) ? 'foundryResource' : (!empty(resourc
 resource subscriptionAssignments 'Microsoft.Authorization/policyAssignments@2024-04-01' = [
   for a in (scopeKind == 'subscription' ? assignmentDefinitions : []): {
     name: a.name
-    properties: a.properties
+    properties: union(a.properties, { notScopes: checkedNotScopes })
     dependsOn: [
       governanceInitiative
     ]
@@ -516,6 +560,7 @@ module resourceGroupAssignments 'modules/assign-to-resource-group.bicep' = if (s
   scope: resourceGroup(empty(resourceGroupName) ? 'unused' : resourceGroupName)
   params: {
     assignments: assignmentDefinitions
+    notScopes: checkedNotScopes
   }
   dependsOn: [
     governanceInitiative
@@ -525,10 +570,18 @@ module resourceGroupAssignments 'modules/assign-to-resource-group.bicep' = if (s
 module foundryResourceAssignments 'modules/assign-to-foundry-resource.bicep' = [
   for (id, i) in foundryResourceIds: {
     name: '${assignmentPrefix}-foundry-governance-${i}'
-    scope: resourceGroup(split(id, '/')[2], split(id, '/')[4])
+    // Fail fast on anything that isn't a Foundry resource ID (for example a project ID),
+    // instead of assigning to an account named after its last segment.
+    scope: resourceGroup(
+      isAccountId(id)
+        ? split(id, '/')[2]
+        : fail('foundryResourceIds[${i}] must be /subscriptions/<id>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<name>, not: ${id}'),
+      split(id, '/')[4]
+    )
     params: {
       foundryResourceName: last(split(id, '/'))
       assignments: assignmentDefinitions
+      notScopes: filter(checkedNotScopes, ns => isBelow(ns, id))
     }
     dependsOn: [
       governanceInitiative
@@ -541,9 +594,7 @@ module foundryResourceAssignments 'modules/assign-to-foundry-resource.bicep' = [
 // ---------------------------------------------------------------------------
 
 @description('Scopes the policies were assigned to.')
-output scopes string[] = scopeKind == 'foundryResource'
-  ? foundryResourceIds
-  : [scopeKind == 'resourceGroup' ? '${subscription().id}/resourceGroups/${resourceGroupName}' : subscription().id]
+output scopes string[] = scopeIds
 
 @description('Custom initiative resource ID, when initiative.enabled is true.')
 output initiativeId string = useInitiative ? governanceInitiative.id : ''

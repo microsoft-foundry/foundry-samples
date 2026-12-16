@@ -9,9 +9,12 @@ targetScope = 'resourceGroup'
 @description('Assignments to create: [{ name, properties }], built by main.bicep.')
 param assignments array
 
+@description('Exclusions for these assignments; each must be below this scope.')
+param notScopes string[] = []
+
 resource policyAssignments 'Microsoft.Authorization/policyAssignments@2024-04-01' = [
   for a in assignments: {
     name: a.name
-    properties: a.properties
+    properties: union(a.properties, { notScopes: notScopes })
   }
 ]

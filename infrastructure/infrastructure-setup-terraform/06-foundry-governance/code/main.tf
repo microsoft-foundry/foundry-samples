@@ -1,6 +1,18 @@
 # Preview: part of the 06-foundry-governance sample. Policies, parameters and
 # enforcement can change at any time; see ../README.md.
 
+########## Foundry resource IDs in one canonical form (Azure compares IDs case-insensitively),
+########## so a casing change or a duplicate doesn't destroy and recreate assignments.
+
+locals {
+  foundry_resource_ids = sort(distinct([
+    for id in var.foundry_resource_ids : format(
+      "/subscriptions/%s/resourceGroups/%s/providers/Microsoft.CognitiveServices/accounts/%s",
+      lower(split("/", id)[2]), lower(split("/", id)[4]), lower(split("/", id)[8])
+    )
+  ]))
+}
+
 ########## Which built-in policies to assign, with which parameters.
 ########## An empty list means "don't assign that policy" — never an allow-list
 ########## policy with an empty list, which with Deny would block everything.
@@ -172,11 +184,15 @@ locals {
   direct_only_keys   = ["agent-kinds-allow", "agent-kinds-deny"]
   initiative_members = [for a in local.planned : a if !contains(local.direct_only_keys, a.key)]
   use_initiative     = var.initiative.enabled && length(local.initiative_members) > 0
-  initiative_name    = coalesce(var.initiative.name, "${var.assignment_prefix}-foundry-governance")
-  initiative_title   = coalesce(var.initiative.display_name, "Initiative: Foundry agents, models, tools and egress (${var.display_name_prefix})")
-  direct_plan        = local.use_initiative && !var.initiative.assign_individually ? [for a in local.planned : a if contains(local.direct_only_keys, a.key)] : local.planned
-  direct             = { for a in local.direct_plan : a.key => merge(a, { initiative = false }) }
-  initiative_single  = local.use_initiative ? { (local.initiative_name) = { key = local.initiative_name, display_name = local.initiative_title, initiative = true, parameters = null } } : {}
+  # The definition stores the effects and lists, so the default name is unique per target scope:
+  # a rollout to another scope can't silently change this one's definition.
+  scope_ids        = length(local.foundry_resource_ids) > 0 ? local.foundry_resource_ids : [lower(var.resource_group_name == null ? "/subscriptions/${var.subscription_id}" : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}")]
+  initiative_name  = coalesce(var.initiative.name, "${var.assignment_prefix}-foundry-governance-${substr(sha1(join(",", local.scope_ids)), 0, 13)}")
+  initiative_title = coalesce(var.initiative.display_name, "Initiative: Foundry agents, models, tools and egress (${var.display_name_prefix})")
+  direct_plan      = local.use_initiative && !var.initiative.assign_individually ? [for a in local.planned : a if contains(local.direct_only_keys, a.key)] : local.planned
+  direct           = { for a in local.direct_plan : a.key => merge(a, { initiative = false }) }
+  # Reserved key: no control is called "initiative", so the initiative can't replace a direct assignment.
+  initiative_single = local.use_initiative ? { initiative = { key = "initiative", display_name = local.initiative_title, initiative = true, parameters = null } } : {}
 
   # One entry per assignment: direct controls plus, optionally, the initiative.
   assignments = merge(local.direct, local.initiative_single)
@@ -219,18 +235,18 @@ locals {
     )
   }
   assignment_name = {
-    for k, a in local.assignments : k => (a.initiative ? k : "${var.assignment_prefix}-${k}")
+    for k, a in local.assignments : k => "${var.assignment_prefix}-${k}"
   }
 }
 
 ########## Scope — narrowest wins: Foundry resources, then a resource group, then the subscription.
 
 locals {
-  scope_kind = length(var.foundry_resource_ids) > 0 ? "foundry_resource" : (var.resource_group_name == null ? "subscription" : "resource_group")
+  scope_kind = length(local.foundry_resource_ids) > 0 ? "foundry_resource" : (var.resource_group_name == null ? "subscription" : "resource_group")
 
   # One entry per (Foundry resource, control).
   foundry_resource_assignments = {
-    for pair in setproduct(var.foundry_resource_ids, keys(local.assignments)) :
+    for pair in setproduct(local.foundry_resource_ids, keys(local.assignments)) :
     "${pair[0]}|${pair[1]}" => { resource_id = pair[0], key = pair[1] }
   }
 }
@@ -285,7 +301,7 @@ resource "azurerm_resource_policy_assignment" "this" {
   display_name         = local.assignment_display_name[each.value.key]
   description          = local.description
   enforce              = var.enforce
-  not_scopes           = var.not_scopes
+  not_scopes           = [for ns in var.not_scopes : ns if startswith(lower(ns), "${lower(each.value.resource_id)}/")]
   parameters           = local.assignments[each.value.key].parameters
   metadata             = local.metadata
 }

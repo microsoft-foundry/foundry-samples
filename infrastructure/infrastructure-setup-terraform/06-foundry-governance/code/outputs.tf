@@ -4,7 +4,7 @@
 output "scopes" {
   description = "Scopes the policies were assigned to."
   value = (
-    local.scope_kind == "foundry_resource" ? var.foundry_resource_ids :
+    local.scope_kind == "foundry_resource" ? local.foundry_resource_ids :
     local.scope_kind == "resource_group" ? [data.azurerm_resource_group.target[0].id] :
     [data.azurerm_subscription.current.id]
   )

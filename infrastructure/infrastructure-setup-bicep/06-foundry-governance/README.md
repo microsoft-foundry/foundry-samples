@@ -93,7 +93,7 @@ Prerequisites:
 
 3. Wait for the assignments to take effect — up to **30 minutes** for tool, agent and model controls and **30–60 minutes** for hosted-agent egress. The same wait applies every time you change an assignment, including Audit → Deny. Then check **Azure Policy › Compliance** and the Foundry portal **Manage › Govern** page. Compliance reporting runs separately and can take up to **12 hours**; it also reports agents, toolboxes and deployments that existed before you assigned the policies.
 4. Verify before you enforce: in a test project, save a compliant and a non-compliant toolbox (or prompt agent), RAI policy and **new** hosted agent version, and confirm the results in compliance. Re-submitting an unchanged agent definition can return the existing version and isn't a new evaluation.
-5. When you're happy with the impact, deploy `enforce.bicepparam` (Deny) the same way, wait again, and repeat the checks — non-compliant saves should now fail with an error that names the assignment. `enforcementMode=DoNotEnforce` turns off blocking for every control at once; it isn't the same as the `Audit` effect.
+5. When you're happy with the impact, switch to Deny by changing only the `effect` values in **your** parameter file (`enforce.bicepparam` shows which ones) and redeploy with the same scope arguments, so the scope and allow-lists stay the ones you piloted. Wait again and repeat the checks — non-compliant saves should now fail with an error that names the assignment. `enforcementMode=DoNotEnforce` turns off blocking for every control at once; it isn't the same as the `Audit` effect.
 
 ## Parameters
 
@@ -104,13 +104,13 @@ Prerequisites:
 | `assignmentPrefix` | `fg` | Assignment names are `<prefix>-<control>`, for example `fg-tools-approved`. |
 | `displayNamePrefix` | `Foundry governance` | Label appended to every display name, for example `Tools: only approved tools and MCP servers (Contoso)`. Names lead with the area (`Agents:`, `Hosted agents:`, `Models:`, `Tools:`, `Egress:`, `Safety:`) so they stay readable when Foundry truncates them. |
 | `enforcementMode` | `Default` | `DoNotEnforce` reports compliance without blocking. |
-| `notScopes` | `[]` | Resource IDs inside the scope to exclude, for example a sandbox resource group or Foundry resource. Applies to every assignment. |
+| `notScopes` | `[]` | Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each must be below a target scope (the deployment fails otherwise); with `foundryResourceIds`, each Foundry resource gets only the exclusions beneath it. |
 | `agents` | `{}` | `effect`, `allowedAgentKinds`, `deniedAgentKinds`, `allowedContainerImages`, `deniedContainerImages` |
 | `models` | `{}` | `effect`, `allowedPublishers`, `allowedAssetIds`, `denyPreviewModels`, `onlyAllowDirectFromAzure` |
 | `tools` | `{}` | `effect`, `approvedToolTypes`, `approvedMcpEndpoints`, `approvedMcpConnectors`, `deniedToolTypes`, `deniedMcpEndpoints`, `deniedMcpConnectors` |
 | `safety` | `{}` | `enabled` (`false`), `effect` (`Audit`), `filterName` (`Jailbreak`), `entityKinds` (`["prompt", "hosted"]`) |
 | `egress` | `{}` | `effect`, `enabled` (default: `true` when `permittedDestinations` is set), `permittedDestinations` and `deniedDestinations` (up to 100 each), `allowedActionTypes` (all four), `raiPolicyControls` (`true`) |
-| `initiative` | `{}` | `enabled` (`false`), `name` (`<prefix>-foundry-governance`), `displayName` (`Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)`), `assignIndividually` (`false`: also assign every control on its own) |
+| `initiative` | `{}` | `enabled` (`false`), `name` (`<prefix>-foundry-governance-<hash of the scope>`; assignment `<prefix>-initiative`), `displayName` (`Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)`), `assignIndividually` (`false`: also assign every control on its own) |
 
 Every `effect` defaults to `Audit`. **An empty list means the policy isn't assigned** — the template never assigns an allow-list with an empty list, because with Deny that blocks everything. The one exception is egress: set `egress.enabled: true` with an empty `permittedDestinations` to require hosted agents to have no traffic-permitting egress rules at all — for egress an empty list never means unrestricted.
 
@@ -175,7 +175,7 @@ Every `effect` defaults to `Audit`. **An empty list means the policy isn't assig
 
 ### One initiative instead of separate assignments
 
-`initiative: { enabled: true, name: 'contoso-foundry-governance', displayName: 'Contoso Foundry governance' }` creates a custom initiative at subscription scope containing every planned control (with its parameter values) and assigns it once. Agent-kind policies stay separate assignments (see [Things to know](#things-to-know)). Add `assignIndividually: true` to keep every control as its own assignment as well, so each one shows up separately in Foundry **Manage › Govern**. Combine it with built-in initiatives such as **[Preview]: Guardrail for Cognitive Services Deployments** [5207647b-3e83-4e28-b836-c382cb5e2a2e][p-guardrail-initiative], **EU AI Act 2024/1689** or **NIST AI RMF v1.0**.
+`initiative: { enabled: true, name: 'contoso-foundry-governance', displayName: 'Contoso Foundry governance' }` creates a custom initiative at subscription scope containing every planned control (with its parameter values) and assigns it once. Agent-kind policies stay separate assignments (see [Things to know](#things-to-know)). Add `assignIndividually: true` to keep every control as its own assignment as well, so each one shows up separately in Foundry **Manage › Govern**. The initiative definition stores the effects and lists, so its default name is unique per target scope (`<prefix>-foundry-governance-<hash>`): two rollouts that shared a definition would change each other's enforcement. If you set `name`, use a distinct one per scope and configuration. The initiative's assignment is always `<prefix>-initiative`, so it can't collide with a direct assignment. Combine it with built-in initiatives such as **[Preview]: Guardrail for Cognitive Services Deployments** [5207647b-3e83-4e28-b836-c382cb5e2a2e][p-guardrail-initiative], **EU AI Act 2024/1689** or **NIST AI RMF v1.0**.
 
 ## Runtime tool access: project tool controls
 
@@ -236,7 +236,8 @@ MCP entries need a concrete `serverUrl` or `connectorId` (no wildcards, no bare 
 Bicep deployments are **incremental**: taking a control out of your parameter file, or changing `assignmentPrefix` or the scope, does **not** delete the assignment that's already there.
 
 - Keep the **same controls** in your audit and enforce parameter files (as the provided profiles do). Switching back to the audit file then sets every assignment back to Audit.
-- To turn one control off, set its `effect` to `Disabled` and redeploy, or delete the assignment (see [Clean up](#clean-up)).
+- Switching `initiative.enabled` or `initiative.assignIndividually` also leaves the previous assignments in place, even with the same scope, prefix and controls. For example, moving from direct Deny assignments to an Audit initiative keeps the old direct Deny assignments blocking requests. Delete the obsolete assignments explicitly (see [Clean up](#clean-up)) or use a deployment stack. Moving an **enforced** rollout to the initiative: switch in two steps so there's no unenforced gap. First enable the initiative with `assignIndividually = true`, so the direct assignments stay while the initiative takes effect (up to 30 minutes, 30–60 for egress). After a Deny test passes under the initiative, set `assignIndividually` back to `false` and redeploy. With a deployment stack that deletes unmanaged resources, this order matters: the direct assignments are removed as soon as you turn `assignIndividually` off.
+- **Effects are per area, not per policy.** `models.effect` drives both model policies; `agents.effect` drives the four agent-kind and container-image policies; `tools.effect` drives both tool policies; `egress.effect` drives all four egress policies. Setting one area's `effect` to `Disabled` turns off **every** policy in that area (for example, disabling eligibility that way also disables approved-models Deny). To turn off a single control, remove the list or flag that enables it (see the **Assigned when** column in [Controls](#controls)) and delete that one assignment (see [Clean up](#clean-up)), or use a deployment stack so it's deleted for you.
 - To have removed controls deleted automatically, deploy as a [deployment stack](https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks):
 
   ```bash
@@ -253,14 +254,29 @@ Terraform tracks the assignments in its state and deletes removed ones on `apply
 
 ## Clean up
 
-```bash
-# <scope>: the subscription, resource group or Foundry resource ID you deployed to
-az policy assignment list --scope <scope> --query "[?starts_with(name, 'fg-')].name" -o tsv |
-  xargs -I{} az policy assignment delete --name {} --scope <scope>
+Delete exactly what the deployment created, using its outputs (`az deployment sub list -o table` shows the name; it's `main` unless you passed `--name`):
 
-# Initiative mode: also delete the custom initiative (after its assignments)
-az policy set-definition delete --name fg-foundry-governance
+```bash
+OUT=$(az deployment sub show --name <deployment-name> --query properties.outputs -o json)
+
+# Assignments: every name in outputs.assignments, at every scope in outputs.scopes
+for scope in $(jq -r '.scopes.value[]' <<<"$OUT"); do
+  for name in $(jq -r '.assignments.value[].name' <<<"$OUT"); do
+    az policy assignment delete --name "$name" --scope "$scope"
+  done
+done
+
+# Initiative mode: delete the definition only when no assignment references it any more
+INITIATIVE_ID=$(jq -r '.initiativeId.value' <<<"$OUT")
+if [ -n "$INITIATIVE_ID" ]; then
+  INITIATIVE=${INITIATIVE_ID##*/}
+  az policy assignment list --disable-scope-strict-match \
+    --query "[?ends_with(policyDefinitionId, '/$INITIATIVE')].id" -o tsv   # must print nothing
+  az policy set-definition delete --name "$INITIATIVE"
+fi
 ```
+
+If you redeployed with a different scope, prefix or initiative setting, repeat this for each earlier deployment. Deployment stacks clean up with `az stack sub delete --name foundry-governance --action-on-unmanage deleteResources`. With Terraform, run `terraform destroy`.
 
 Deleting the assignments doesn't change RAI policies or project tool controls.
 

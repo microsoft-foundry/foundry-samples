@@ -7,7 +7,7 @@ terraform {
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "~> 4.37"
+      version = "~> 4.43" # 4.43.0 fixes API errors when initiative members are added or removed
     }
   }
 }

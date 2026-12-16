@@ -24,7 +24,7 @@ variable "foundry_resource_ids" {
 
   validation {
     condition     = alltrue([for id in var.foundry_resource_ids : can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.CognitiveServices/accounts/[^/]+$", id))])
-    error_message = "foundry_resource_ids must be full Foundry resource IDs: /subscriptions/<id>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<name>."
+    error_message = "foundry_resource_ids must be full Foundry resource IDs: /subscriptions/<id>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<name>. IDs are compared case-insensitively and duplicates are ignored."
   }
 }
 
@@ -52,9 +52,20 @@ variable "enforce" {
 }
 
 variable "not_scopes" {
-  description = "Resource IDs inside the scope to exclude."
+  description = "Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each one must be below a target scope; with foundry_resource_ids, each Foundry resource gets only the exclusions beneath it."
   type        = list(string)
   default     = []
+
+  validation {
+    condition = alltrue([
+      for ns in var.not_scopes : (
+        length(var.foundry_resource_ids) > 0
+        ? anytrue([for id in var.foundry_resource_ids : startswith(lower(ns), "${lower(id)}/")])
+        : startswith(lower(ns), lower(var.resource_group_name == null ? "/subscriptions/${var.subscription_id}/" : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}/"))
+      )
+    ])
+    error_message = "Every not_scopes entry must be below a target scope: one of foundry_resource_ids, else resource_group_name, else the subscription."
+  }
 }
 
 variable "agents" {
@@ -67,6 +78,11 @@ variable "agents" {
     denied_container_images  = optional(list(string), [])
   })
   default = {}
+
+  validation {
+    condition     = alltrue([for v in concat(var.agents.allowed_agent_kinds, var.agents.denied_agent_kinds, var.agents.allowed_container_images, var.agents.denied_container_images) : trimspace(v) != ""])
+    error_message = "agents lists must not contain empty or whitespace-only entries."
+  }
 
   validation {
     condition     = contains(["Audit", "Deny", "Disabled"], var.agents.effect)
@@ -84,6 +100,11 @@ variable "models" {
     only_allow_direct_from_azure = optional(bool, false)
   })
   default = {}
+
+  validation {
+    condition     = alltrue([for v in concat(var.models.allowed_publishers, var.models.allowed_asset_ids) : trimspace(v) != ""])
+    error_message = "models lists must not contain empty or whitespace-only entries. An empty allowed_asset_ids entry would match every model, because the policy matches asset IDs with contains."
+  }
 
   validation {
     condition     = contains(["Audit", "Deny", "Disabled"], var.models.effect)
@@ -105,6 +126,11 @@ variable "tools" {
   default = {}
 
   validation {
+    condition     = alltrue([for v in concat(var.tools.approved_tool_types, var.tools.approved_mcp_endpoints, var.tools.approved_mcp_connectors, var.tools.denied_tool_types, var.tools.denied_mcp_endpoints, var.tools.denied_mcp_connectors) : trimspace(v) != ""])
+    error_message = "tools lists must not contain empty or whitespace-only entries."
+  }
+
+  validation {
     condition     = contains(["Audit", "Deny", "Disabled"], var.tools.effect)
     error_message = "tools.effect must be Audit, Deny or Disabled."
   }
@@ -124,6 +150,11 @@ variable "safety" {
     entity_kinds = optional(list(string), ["prompt", "hosted"])
   })
   default = {}
+
+  validation {
+    condition     = alltrue([for v in concat(var.safety.entity_kinds) : trimspace(v) != ""])
+    error_message = "safety lists must not contain empty or whitespace-only entries."
+  }
 
   validation {
     condition     = contains(["Audit", "Disabled"], var.safety.effect)
@@ -149,6 +180,11 @@ variable "egress" {
   default = {}
 
   validation {
+    condition     = alltrue([for v in concat(var.egress.permitted_destinations, var.egress.denied_destinations, var.egress.allowed_action_types) : trimspace(v) != ""])
+    error_message = "egress lists must not contain empty or whitespace-only entries."
+  }
+
+  validation {
     condition     = contains(["Audit", "Deny", "Disabled"], var.egress.effect)
     error_message = "egress.effect must be Audit, Deny or Disabled."
   }
@@ -170,7 +206,7 @@ variable "egress" {
 }
 
 variable "initiative" {
-  description = "Bundle the planned controls into one custom initiative (policy set definition) and assign that instead of separate policies (agent-kind policies stay direct). assign_individually = true also keeps every control as its own assignment."
+  description = "Bundle the planned controls into one custom initiative (policy set definition) and assign that instead of separate policies (agent-kind policies stay direct). assign_individually = true also keeps every control as its own assignment. name defaults to <assignment_prefix>-foundry-governance-<hash of the target scope>; if you set it, use a distinct name per scope and configuration, because the definition stores the effects and lists. The assignment is always named <assignment_prefix>-initiative."
   type = object({
     enabled             = optional(bool, false)
     name                = optional(string)
