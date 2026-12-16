@@ -22,7 +22,11 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "resilient-copilot"
 sys.path.insert(0, str(SRC))
 
 import agent
-from azure.ai.agentserver.core.storage import FoundryStateStore
+from azure.ai.agentserver.core.storage import (
+    FoundryStateStore,
+    FoundryStorageConflictError,
+    FoundryStoragePreconditionError,
+)
 from azure.ai.agentserver.core.tasks import TaskContext
 from copilot._jsonrpc import JsonRpcClient
 from copilot.session import CopilotSession
@@ -43,6 +47,7 @@ import store as snapshot_module
 import copilot_session as copilot_session_module
 from store import (
     SessionSnapshotStore,
+    SnapshotOwnershipError,
     SnapshotTooLargeError,
     InvocationIdConflictError,
     InvocationStatusStore,
@@ -188,12 +193,118 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await snapshots.restore("legacy", destination))
         self.assertEqual((destination / "session-store.db").read_bytes(), b"db")
 
+    def _session_archive(self, owner):
+        source = self.root / f"source-{owner}"
+        (source / "session-state" / owner).mkdir(parents=True)
+        (source / "session-store.db").write_bytes(owner.encode())
+        (source / "session-state" / owner / "session.db").write_bytes(b"db")
+        return _pack_dir(source)
+
+    async def test_legacy_snapshot_name_never_reads_another_sessions_snapshot(self):
+        # A valid session id equal to another id's storage key names that
+        # session's current file under the legacy (raw-id) scheme.
+        other = "other-session"
+        colliding = session_storage_key(other)
+        snapshots = SessionSnapshotStore(self.root / "snapshots")
+        snapshots._use_state_store = False
+        snapshots._path(other).write_bytes(self._session_archive(other))
+        self.assertEqual(snapshots._legacy_path(colliding), snapshots._path(other))
+
+        self.assertFalse(await snapshots.restore(colliding, self.root / "restored"))
+        await snapshots.delete(colliding)
+        self.assertTrue(snapshots._path(other).exists())
+
+        # A legacy file the colliding session really owns still migrates.
+        snapshots._path(other).write_bytes(self._session_archive(colliding))
+        self.assertTrue(await snapshots.restore(colliding, self.root / "owned"))
+
+    async def test_restore_can_ignore_pre_hash_snapshots(self):
+        snapshots = SessionSnapshotStore(self.root / "snapshots")
+        snapshots._use_state_store = False
+        snapshots._legacy_path("legacy").write_bytes(self._session_archive("legacy"))
+        self.assertFalse(
+            await snapshots.restore(
+                "legacy", self.root / "skipped", include_legacy=False
+            )
+        )
+        self.assertTrue(await snapshots.restore("legacy", self.root / "restored"))
+
+    async def test_failed_restore_does_not_vouch_for_the_old_local_copy(self):
+        snapshots = SessionSnapshotStore(self.root / "snapshots")
+        snapshots._use_state_store = True
+        snapshots._store = SimpleNamespace(
+            get_item=AsyncMock(
+                return_value=SimpleNamespace(
+                    value={"tar_gz_b64": base64.b64encode(b"not a tar").decode()},
+                    etag="etag-successor",
+                    tags={},
+                )
+            )
+        )
+        with self.assertRaises(tarfile.TarError):
+            await snapshots.restore("test", self.root / "restored")
+        self.assertIsNone(snapshots.committed_etag("test"))
+
+    async def test_snapshot_commit_is_fenced_by_ownership_and_etag(self):
+        config = self.root / "config"
+        config.mkdir()
+        snapshots = SessionSnapshotStore(self.root / "snapshots")
+        snapshots._use_state_store = True
+        cloud = SimpleNamespace(
+            create_item=AsyncMock(return_value=SimpleNamespace(etag="etag-1")),
+            set_item=AsyncMock(return_value=SimpleNamespace(etag="etag-2")),
+            get_item=AsyncMock(
+                return_value=SimpleNamespace(etag="etag-other", tags={})
+            ),
+        )
+        snapshots._store = cloud
+        selection = patch.object(
+            SessionSnapshotStore,
+            "_snapshot_selection",
+            return_value=([], set(), set(), None, {}),
+        )
+        with selection, patch.object(snapshot_module, "_pack_selected", return_value=b"x"):
+            # Ownership lost while packing: nothing is committed.
+            with self.assertRaises(SnapshotOwnershipError):
+                await snapshots.save("test", config, may_commit=lambda: False)
+            cloud.create_item.assert_not_awaited()
+            # First commit creates; later ones are conditioned on its ETag.
+            await snapshots.save("test", config, may_commit=lambda: True)
+            cloud.create_item.assert_awaited_once()
+            await snapshots.save("test", config)
+            self.assertEqual(cloud.set_item.await_args.kwargs["if_match"], "etag-1")
+            self.assertEqual(snapshots.committed_etag("test"), "etag-2")
+            # A successor committed in between: refuse, and forget the ETag.
+            cloud.set_item.side_effect = FoundryStoragePreconditionError("changed")
+            with self.assertRaises(SnapshotOwnershipError):
+                await snapshots.save("test", config)
+            self.assertIsNone(snapshots.committed_etag("test"))
+            # Without a known ETag, a commit never replaces an existing item.
+            cloud.create_item.side_effect = FoundryStorageConflictError("exists")
+            with self.assertRaises(SnapshotOwnershipError):
+                await snapshots.save("test", config)
+
+            # The client retried a create whose response was lost: the stored
+            # item carries this attempt's write id, so it is not a conflict.
+            async def applied_then_conflict(key, value, tags=None):
+                cloud.get_item.return_value = SimpleNamespace(
+                    etag="etag-landed", tags=dict(tags)
+                )
+                raise FoundryStorageConflictError("exists")
+
+            cloud.create_item.side_effect = applied_then_conflict
+            await snapshots.save("test", config)
+            self.assertEqual(snapshots.committed_etag("test"), "etag-landed")
+
     async def test_state_store_limits_serialized_value_including_base64(self):
         config = self.root / "config"
         config.mkdir()
         snapshots = SessionSnapshotStore(self.root / "snapshots")
         snapshots._use_state_store = True
-        cloud = SimpleNamespace(set_item=AsyncMock())
+        cloud = SimpleNamespace(
+            create_item=AsyncMock(return_value=SimpleNamespace(etag="etag-1")),
+            set_item=AsyncMock(),
+        )
         snapshots._store = cloud
         with patch.object(
             SessionSnapshotStore,
@@ -203,9 +314,9 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
             snapshot_module, "_pack_selected", return_value=b"x" * 749_985
         ):
             await snapshots.save("test", config)
-        cloud.set_item.assert_awaited_once()
+        cloud.create_item.assert_awaited_once()
 
-        cloud.set_item.reset_mock()
+        cloud.create_item.reset_mock()
         with patch.object(
             SessionSnapshotStore,
             "_snapshot_selection",
@@ -216,6 +327,7 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
             SnapshotTooLargeError, "1 MB serialized JSON"
         ):
             await snapshots.save("test", config)
+        cloud.create_item.assert_not_awaited()
         cloud.set_item.assert_not_awaited()
 
     def test_live_jsonl_prefix_is_streamed_without_read_bytes(self):
@@ -248,8 +360,11 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
         config.mkdir()
         (config / "large.bin").write_bytes(os.urandom(800_000))
         cloud = SimpleNamespace(
+            create_item=AsyncMock(),
             set_item=AsyncMock(),
-            get_item=AsyncMock(return_value=SimpleNamespace(value=old_value)),
+            get_item=AsyncMock(
+                return_value=SimpleNamespace(value=old_value, etag="etag-1")
+            ),
         )
         snapshots = SessionSnapshotStore(self.root / "snapshots")
         snapshots._use_state_store = True
@@ -262,6 +377,7 @@ class SnapshotSafetyTests(unittest.IsolatedAsyncioTestCase):
             SnapshotTooLargeError, "1 MB serialized JSON"
         ):
             await snapshots.save("test", config)
+        cloud.create_item.assert_not_awaited()
         cloud.set_item.assert_not_awaited()
 
         restored = self.root / "restored"
@@ -790,22 +906,52 @@ class FakeStream:
         self.frames.append(frame)
 
 
+def snapshot_fake(**members):
+    """An agent snapshot-store double: unfenced (local) storage by default."""
+    return SimpleNamespace(
+        fenced=False, committed_etag=lambda _session_id: None, **members
+    )
+
+
 class FakeStateStore:
+    """One-item state store with ETag preconditions, like FoundryStateStore."""
+
     def __init__(self, value=None, log=None):
         self.value = copy.deepcopy(value)
         self.log = log
         self.aclose = AsyncMock()
+        self.version = 0 if value is None else 1
+        self.tags = {}
+
+    @property
+    def etag(self):
+        return None if self.value is None else f"etag-{self.version}"
 
     async def get_item(self, key):
         if self.value is None:
             return None
-        return SimpleNamespace(value=copy.deepcopy(self.value))
+        return SimpleNamespace(
+            value=copy.deepcopy(self.value), etag=self.etag, tags=dict(self.tags)
+        )
 
-    async def set_item(self, key, value):
+    async def create_item(self, key, value, tags=None):
+        if self.value is not None:
+            raise FoundryStorageConflictError("state already exists")
+        return self._write(key, value, tags)
+
+    async def set_item(self, key, value, *, tags=None, if_match=None, **_kwargs):
+        if if_match is not None and if_match != self.etag:
+            raise FoundryStoragePreconditionError("state changed")
+        return self._write(key, value, tags)
+
+    def _write(self, key, value, tags=None):
         self.value = copy.deepcopy(value)
+        self.tags = dict(tags or {})
+        self.version += 1
         if self.log is not None:
             statuses = [entry.get("status") for entry in value.get("input_journal", [])]
             self.log.append(f"state:{','.join(statuses)}")
+        return SimpleNamespace(key=key, etag=self.etag)
 
 
 class FakeInvocationStore:
@@ -1029,7 +1175,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         context = context or self.context()
         stream = stream or FakeStream()
         state_store = FakeStateStore(state, log)
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=restore),
             save=AsyncMock(side_effect=snapshot_side_effect),
         )
@@ -1097,7 +1243,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 }
             }
         )
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
         stream = FakeStream()
@@ -1152,7 +1298,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 }
             }
         )
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
         stream = FakeStream()
@@ -2198,6 +2344,227 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         stream.close.assert_awaited_once()
         self.assertEqual(state_store.value["input_journal"], [])
 
+    async def test_legacy_names_never_load_another_sessions_state_or_config(self):
+        other = "other-session"
+        colliding = session_storage_key(other)
+        with patch.object(agent, "FoundryStateStore") as legacy_store:
+            self.assertIsNone(await agent._get_legacy_state_item(colliding))
+            # Case-insensitive file systems resolve uppercase hex to the same name.
+            self.assertIsNone(await agent._get_legacy_state_item(colliding.upper()))
+        legacy_store.assert_not_called()
+
+        root = self.root / "config"
+        with patch.object(agent, "_CONFIG_ROOT", root):
+            other_current = agent._config_dir_for(other)
+            (other_current / "session-state" / other).mkdir(parents=True)
+            (other_current / "session-store.db").write_bytes(b"other")
+            target = agent._config_dir_for(colliding)
+            self.assertFalse(agent._migrate_legacy_config_dir(colliding, target))
+            self.assertFalse(target.exists())
+            # A legacy directory the session really owns still migrates.
+            (other_current / "session-state" / colliding).mkdir()
+            self.assertTrue(agent._migrate_legacy_config_dir(colliding, target))
+
+    async def test_ownership_lost_during_initial_state_read_writes_nothing(self):
+        class LosingStateStore(FakeStateStore):
+            async def get_item(self, key):
+                context.cancel.set()  # the lease is lost during the read
+                return await super().get_item(key)
+
+        context = self.context(native_input_id="initial-input")
+        state_store = LosingStateStore({"input_journal": []}, log := [])
+        with patch.object(agent, "_CONFIG_ROOT", self.root / "config"), patch.object(
+            agent, "_SNAPSHOT_STORE", snapshot_fake(restore=AsyncMock(), save=AsyncMock())
+        ), patch.object(agent, "_INVOCATION_STORE", self.invocation_store), patch.object(
+            agent, "CopilotHarness", QueueHarness
+        ), patch.object(
+            agent.streams, "get_or_create", AsyncMock(return_value=FakeStream())
+        ), patch.object(
+            agent.FoundryStateStore, "get_or_create", AsyncMock(return_value=state_store)
+        ), patch.object(
+            agent, "_get_legacy_state_item", AsyncMock(return_value=None)
+        ):
+            result = await asyncio.wait_for(agent.copilot_agent._fn(context), 2)
+        self.assertIsNone(result)
+        self.assertEqual(log, [])
+        self.assertNotIn("invocation", self.invocation_store.records)
+
+    async def test_retried_state_write_that_landed_is_not_a_conflict(self):
+        # The storage client retries a conditional write whose response was
+        # lost; the retry's precondition failure is this write's own doing.
+        class LostResponseStateStore(FakeStateStore):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.lost = False
+
+            async def set_item(self, key, value, **kwargs):
+                ref = await super().set_item(key, value, **kwargs)
+                if not self.lost:
+                    self.lost = True
+                    raise FoundryStoragePreconditionError("retried after it landed")
+                return ref
+
+        with patch.object(agent.FoundryStateStore, "get_or_create") as get_or_create:
+            state_store = LostResponseStateStore({"input_journal": []})
+            get_or_create.return_value = state_store
+            with patch.object(agent, "_CONFIG_ROOT", self.root / "config"), patch.object(
+                agent, "_SNAPSHOT_STORE",
+                snapshot_fake(restore=AsyncMock(return_value=False), save=AsyncMock()),
+            ), patch.object(agent, "CopilotHarness", ImmediateHarness), patch.object(
+                agent.streams, "get_or_create", AsyncMock(return_value=FakeStream())
+            ), patch.object(
+                agent, "_get_legacy_state_item", AsyncMock(return_value=None)
+            ):
+                await asyncio.wait_for(
+                    agent.copilot_agent._fn(
+                        self.context(native_input_id="initial-input")
+                    ),
+                    2,
+                )
+        self.assertTrue(state_store.lost)
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "completed"
+        )
+        self.assertEqual(state_store.value["input_journal"], [])
+
+    async def test_startup_reapplies_its_prompt_after_a_stale_state_write(self):
+        # A stale execution writes the state between this turn's initial read
+        # and its journal write. This turn still holds the lease, so it keeps
+        # both: it re-reads, re-journals its prompt and delivers both inputs.
+        stale_state = {
+            "input_journal": [
+                {
+                    "input_id": "stale-input",
+                    "prompt": "stale",
+                    "mode": "enqueue",
+                    "status": "accepted",
+                    "invocation_id": "stale-invocation",
+                }
+            ]
+        }
+
+        class RacingStateStore(FakeStateStore):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.raced = False
+
+            async def set_item(self, key, value, **kwargs):
+                if not self.raced:
+                    self.raced = True
+                    self._write(key, stale_state, {"write_id": "stale"})
+                return await super().set_item(key, value, **kwargs)
+
+        state_store = RacingStateStore({"input_journal": []})
+        with patch.object(agent, "_CONFIG_ROOT", self.root / "config"), patch.object(
+            agent, "_SNAPSHOT_STORE",
+            snapshot_fake(restore=AsyncMock(return_value=False), save=AsyncMock()),
+        ), patch.object(agent, "CopilotHarness", ImmediateHarness), patch.object(
+            agent.streams, "get_or_create", AsyncMock(return_value=FakeStream())
+        ), patch.object(
+            agent.FoundryStateStore, "get_or_create", AsyncMock(return_value=state_store)
+        ), patch.object(
+            agent, "_get_legacy_state_item", AsyncMock(return_value=None)
+        ):
+            await asyncio.wait_for(
+                agent.copilot_agent._fn(self.context(native_input_id="initial-input")),
+                2,
+            )
+        self.assertTrue(state_store.raced)
+        self.assertEqual(
+            ImmediateHarness.instances[-1].sent,
+            [("stale", "enqueue"), ("initial", "enqueue")],
+        )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "completed"
+        )
+
+    async def test_successor_state_write_fences_this_execution(self):
+        # Another execution writes the session state mid-turn: this one's next
+        # conditional write fails, it stops, and it never overwrites the state.
+        successor_state = {"input_journal": [], "owner": "successor"}
+
+        class SuccessorHarness(QueueHarness):
+            async def events(self):
+                state_store.value = copy.deepcopy(successor_state)
+                state_store.version += 1
+                checkpoint = TodoCheckpointRequest(
+                    "fingerprint", asyncio.get_running_loop().create_future()
+                )
+                yield checkpoint
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+
+        context = self.context(native_input_id="initial-input")
+        state_store = None
+
+        original = FakeStateStore.__init__
+
+        def capture(self, *args, **kwargs):
+            nonlocal state_store
+            original(self, *args, **kwargs)
+            state_store = self
+
+        with patch.object(FakeStateStore, "__init__", capture):
+            _, stream, _, _ = await asyncio.wait_for(
+                self.run_task(
+                    context=context,
+                    harness=SuccessorHarness,
+                    invocation_store=self.invocation_store,
+                ),
+                2,
+            )
+        self.assertEqual(state_store.value, successor_state)
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "interrupted"
+        )
+        self.assertEqual(stream.frames[-1]["type"], "interrupted")
+
+    async def test_unvouched_local_copy_prefers_the_durable_snapshot(self):
+        # When this process never committed or restored the snapshot, or the
+        # durable one moved on, a durable snapshot replaces the local copy (and
+        # its ETag fences later commits); without one, the local copy is kept.
+        cases = [
+            ("successor_committed", {"has_snapshot": True, "snapshot_etag": "theirs"}, "mine", True),
+            ("unrecorded_snapshot", {}, None, True),
+            ("snapshot_expired", {"has_snapshot": True, "snapshot_etag": "mine"}, None, False),
+        ]
+        for name, state, committed, restorable in cases:
+            with self.subTest(case=name):
+                QueueHarness.instances.clear()
+                config = self.root / name / session_storage_key("session")
+                workspace = config / "session-state" / "session"
+                workspace.mkdir(parents=True)
+                sqlite3.connect(config / "session-store.db").close()
+                sqlite3.connect(workspace / "session.db").close()
+                snapshot = snapshot_fake(
+                    restore=AsyncMock(return_value=restorable), save=AsyncMock()
+                )
+                snapshot.fenced = True
+                snapshot.committed_etag = lambda _session_id, value=committed: value
+                invocation_store = FakeInvocationStore()
+                with patch.object(agent, "_SNAPSHOT_STORE", snapshot), patch.object(
+                    agent, "_CONFIG_ROOT", self.root / name
+                ), patch.object(agent, "_INVOCATION_STORE", invocation_store), patch.object(
+                    agent, "CopilotHarness", ImmediateHarness
+                ), patch.object(
+                    agent.streams, "get_or_create", AsyncMock(return_value=FakeStream())
+                ), patch.object(
+                    agent.FoundryStateStore,
+                    "get_or_create",
+                    AsyncMock(return_value=FakeStateStore(state)),
+                ), patch.object(
+                    agent, "_get_legacy_state_item", AsyncMock(return_value=None)
+                ):
+                    await asyncio.wait_for(agent.copilot_agent._fn(self.context()), 2)
+                snapshot.restore.assert_awaited_once()
+                # The local copy is at least as new as any pre-hash snapshot.
+                self.assertIs(
+                    snapshot.restore.await_args.kwargs["include_legacy"], False
+                )
+                self.assertEqual(
+                    invocation_store.records["invocation"]["status"], "completed"
+                )
+
     async def test_explicit_cancel_keeps_controls_promised_by_other_invocations(self):
         # A superseded or interrupted invocation's undelivered controls are
         # promised to the next turn; cancelling that turn before it delivers
@@ -2331,7 +2698,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
 
         stream = FakeStream()
         state_store = FakeStateStore({}, log)
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(side_effect=lambda *args, **kwargs: log.append("snapshot")),
         )
@@ -2406,7 +2773,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         QueueHarness.start_gate = asyncio.Event()
         QueueHarness.log = log
         state_store = FakeStateStore({}, log)
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(side_effect=lambda *args, **kwargs: log.append("snapshot")),
         )
@@ -2530,7 +2897,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
     ):
         QueueHarness.start_gate = asyncio.Event()
         state_store = FakeStateStore({})
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(),
         )
@@ -2574,7 +2941,9 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             sqlite3.connect(workspace / "session.db").close()
             await harness.queue.put(None)
             await task
-            snapshot.save.assert_awaited_once_with("session", config_dir, live=True)
+            snapshot.save.assert_awaited_once()
+            self.assertEqual(snapshot.save.await_args.args, ("session", config_dir))
+            self.assertIs(snapshot.save.await_args.kwargs["live"], True)
             self.assertTrue(state_store.value["has_snapshot"])
 
     async def test_final_checkpoint_preserves_committed_wal_with_a_writer_remaining(
@@ -2598,7 +2967,8 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         snapshots._use_state_store = False
 
         _, _, _, snapshot = await self.run_task(snapshot_side_effect=snapshots.save)
-        snapshot.save.assert_awaited_with("session", config, live=True)
+        self.assertEqual(snapshot.save.await_args.args, ("session", config))
+        self.assertIs(snapshot.save.await_args.kwargs["live"], True)
         restored = self.root / "restored-final"
         self.assertTrue(await snapshots.restore("session", restored))
         restored_db = sqlite3.connect(
@@ -2615,7 +2985,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
     ):
         QueueHarness.start_gate = asyncio.Event()
         state_store = FakeStateStore({})
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(),
         )
@@ -2749,7 +3119,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         harness.session = Session()
         harness.start = AsyncMock()
         stream = FakeStream()
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
 
@@ -2758,14 +3128,15 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 super().__init__({})
                 self.injected = False
 
-            async def set_item(self, key, value):
-                await super().set_item(key, value)
+            async def set_item(self, key, value, **kwargs):
+                ref = await super().set_item(key, value, **kwargs)
                 statuses = [
                     entry.get("status") for entry in value.get("input_journal", [])
                 ]
                 if statuses == ["accepted"] and not self.injected:
                     self.injected = True
                     harness._on_event(idle)
+                return ref
 
         state_store = IdleInjectingStateStore()
         with patch.object(
@@ -2780,8 +3151,12 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             AsyncMock(return_value=state_store),
         ):
             task = asyncio.create_task(agent.copilot_agent._fn(self.context()))
-            while not harness.start.await_count:
-                await asyncio.sleep(0)
+
+            async def started():
+                while not harness.start.await_count:
+                    await asyncio.sleep(0)
+
+            await asyncio.wait_for(started(), 2)
             result = await agent.submit_native_input(
                 "session", "input-idle", "follow up", "enqueue"
             )
@@ -2808,7 +3183,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         ClosingHarness.close_gate = asyncio.Event()
         stream = FakeStream()
         state_store = FakeStateStore({})
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
         with patch.object(agent, "_CONFIG_ROOT", self.root / "config"), patch.object(
@@ -2936,7 +3311,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         question_2_ack = asyncio.get_running_loop().create_future()
         injected = False
 
-        async def save(_session_id, _config_dir, *, live=False):
+        async def save(_session_id, _config_dir, *, live=False, **_kwargs):
             nonlocal injected
             if live and not injected:
                 injected = True
@@ -2949,7 +3324,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
 
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(side_effect=save),
         )
@@ -3010,7 +3385,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         checkpoint_ack = asyncio.get_running_loop().create_future()
         injected = False
 
-        async def save(_session_id, _config_dir, *, live=False):
+        async def save(_session_id, _config_dir, *, live=False, **_kwargs):
             nonlocal injected
             if live and not injected:
                 injected = True
@@ -3018,7 +3393,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     TodoCheckpointRequest("parallel-tool", checkpoint_ack)
                 )
 
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False),
             save=AsyncMock(side_effect=save),
         )
@@ -3173,7 +3548,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                 }
                 stream = FakeStream()
                 state_store = FakeStateStore(state)
-                snapshot = SimpleNamespace(
+                snapshot = snapshot_fake(
                     restore=AsyncMock(return_value=False), save=AsyncMock()
                 )
                 with patch.object(
@@ -3253,7 +3628,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         }
         stream = FakeStream()
         state_store = FakeStateStore(state)
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
         with patch.object(
@@ -3307,7 +3682,7 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
         }
         stream = FakeStream()
         state_store = FakeStateStore(state)
-        snapshot = SimpleNamespace(
+        snapshot = snapshot_fake(
             restore=AsyncMock(return_value=False), save=AsyncMock()
         )
         with patch.object(

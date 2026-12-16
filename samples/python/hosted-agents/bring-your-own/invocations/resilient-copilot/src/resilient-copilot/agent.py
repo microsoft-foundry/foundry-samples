@@ -16,7 +16,9 @@ from typing import Any
 from azure.ai.agentserver.core import resolve_state_subdir
 from azure.ai.agentserver.core.storage import (
     FoundryStateStore,
+    FoundryStorageConflictError,
     FoundryStorageNotFoundError,
+    FoundryStoragePreconditionError,
 )
 from azure.ai.agentserver.core.streaming import (
     EventStreamClosedError,
@@ -40,6 +42,10 @@ try:
         InvocationIdConflictError,
         InvocationStatusStore,
         SessionSnapshotStore,
+        SnapshotOwnershipError,
+        landed_etag,
+        legacy_name_is_ambiguous,
+        new_write_id,
         session_storage_key,
         validate_session_id,
     )
@@ -58,6 +64,10 @@ except ImportError:  # allow `python main.py` from inside this directory
         InvocationIdConflictError,
         InvocationStatusStore,
         SessionSnapshotStore,
+        SnapshotOwnershipError,
+        landed_etag,
+        legacy_name_is_ambiguous,
+        new_write_id,
         session_storage_key,
         validate_session_id,
     )
@@ -108,6 +118,11 @@ def _migrate_legacy_config_dir(session_id: str, target: Path) -> bool:
     root = _CONFIG_ROOT.resolve()
     legacy = (_CONFIG_ROOT / session_id).resolve()
     if not legacy.is_relative_to(root) or not (legacy / "session-store.db").is_file():
+        return False
+    if legacy_name_is_ambiguous(session_id) and not (
+        legacy / "session-state" / session_id
+    ).is_dir():
+        # This name is another session's current directory, not our legacy one.
         return False
     for item in legacy.rglob("*"):
         if item.is_symlink():
@@ -212,6 +227,10 @@ def _finalize_controls(
 
 
 async def _get_legacy_state_item(session_id: str) -> Any:
+    if legacy_name_is_ambiguous(session_id):
+        # The raw-id name is another session's current store, and legacy
+        # control records carry no owner to validate, so there is none to read.
+        return None
     legacy_state_store = FoundryStateStore(_legacy_session_state_store_name(session_id))
     try:
         try:
@@ -252,6 +271,14 @@ class ControlInterruptedError(SendInterruptedError):
     def __init__(self, message: str, receipt: dict[str, Any]) -> None:
         super().__init__(message)
         self.receipt = receipt
+
+
+class _StartupStateConflict(Exception):
+    """Another execution wrote the session state during this turn's startup."""
+
+
+# Startup re-reads after this many conflicting writes before standing down.
+_STARTUP_STATE_ATTEMPTS = 5
 
 
 class _LeaseLostError(SendInterruptedError):
@@ -477,6 +504,86 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     foreign_invocation = False
     client_cancelled = False
     cancel_cause_lost: bool | None = None
+    # Set when a conditional write shows another execution wrote this
+    # session's state or snapshot: this one no longer owns it.
+    fenced = asyncio.Event()
+    state_store: Any = None
+    state: dict[str, Any] = {}
+    state_etag: str | None = None
+
+    def lose_ownership() -> None:
+        nonlocal cancel_cause_lost
+        cancel_cause_lost = True
+        fenced.set()
+
+    async def record_lease_loss() -> None:
+        """Tell clients this execution stopped; never write for a non-owner.
+
+        The invocation is marked ``interrupted`` only while it still says
+        ``running`` (compare-and-swap), so a new owner's finished status is
+        never overwritten and its own later writes replace this one. Both
+        steps are best-effort: lease loss often comes with storage trouble.
+        """
+        nonlocal stream, seq
+        logger.warning(
+            "resilient-copilot: turn lost its task lease (invocation=%s)", inv_id
+        )
+        try:
+            await _INVOCATION_STORE.put_if_status(
+                inv_id,
+                "running",
+                task_id=task_id,
+                framework_input_id=framework_input_id,
+                status="interrupted",
+                task_status="in_progress",
+            )
+            if stream is None:
+                stream = await streams.get_or_create(inv_id)
+                seq = await _stream_cursor(stream, ctx)
+            seq += 1
+            await stream.emit({"sequence_number": seq, "type": "interrupted"})
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "resilient-copilot: could not record the lease loss "
+                "(invocation=%s)",
+                inv_id,
+                exc_info=True,
+            )
+
+    async def write_state(*, startup: bool = False) -> None:
+        """Write the session state only while this execution still owns it.
+
+        The write is conditioned on the ETag this execution last read or
+        wrote (create-only for a new item), so it never overwrites another
+        execution's write. A conflict caused by this write itself (a retried
+        request that had already landed) is recognized by its write id; any
+        other conflict means another execution wrote first, and this one
+        stands down rather than overwrite it.
+        """
+        nonlocal state_etag
+        if lease_lost():
+            raise _LeaseLostError("state write skipped after lease loss")
+        write_id = new_write_id()
+        tags = {"write_id": write_id}
+        try:
+            if state_etag is None:
+                ref = await state_store.create_item("state", state, tags=tags)
+            else:
+                ref = await state_store.set_item(
+                    "state", state, tags=tags, if_match=state_etag
+                )
+            state_etag = ref.etag
+        except (FoundryStorageConflictError, FoundryStoragePreconditionError) as exc:
+            landed = await landed_etag(state_store, "state", write_id)
+            if landed is None and startup and not lease_lost():
+                # Nothing is done yet; the startup loop re-reads and reapplies.
+                raise _StartupStateConflict("session state changed") from exc
+            if landed is None:
+                lose_ownership()
+                raise _LeaseLostError(
+                    "another execution updated this session's state"
+                ) from exc
+            state_etag = landed
 
     def lease_lost() -> bool:
         """Whether ctx.cancel had no cause: the task's lease was lost.
@@ -530,29 +637,100 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             item_ttl_seconds=30 * 24 * 60 * 60,
             description="Copilot durable controls and snapshot marker",
         )
-        state_item = await state_store.get_item("state")
-        legacy_state_migrated = False
-        if state_item is None:
-            state_item = await _get_legacy_state_item(session_id)
-            legacy_state_migrated = state_item is not None
-        state: dict[str, Any] = (
-            dict(state_item.value)
-            if state_item is not None and isinstance(state_item.value, dict)
-            else {}
-        )
-        _elicitations(state)
-        _sync_pending_elicitation(state)
-        if legacy_state_migrated:
-            await state_store.set_item("state", state)
+        # Journal every initial prompt so a turn that stops before delivering it
+        # (shutdown, or a steering short-circuit) hands it to the next turn in
+        # arrival order. HTTP starts always carry an input_id; a direct start
+        # without one gets an internal id that no client id can match.
+        incoming_input_id = ctx.input.get("input_id") or f"invocation:{inv_id}"
+        incoming_mode = ctx.input.get("mode") or "enqueue"
+        # Load the state and apply this turn's startup changes to it. If
+        # another execution writes in between while this one still holds the
+        # lease (a stale writer that has not noticed its loss yet), apply them
+        # again to the fresh state: standing down here would drop a prompt
+        # the framework already handed over.
+        for _attempt in range(_STARTUP_STATE_ATTEMPTS):
+            state_item = await state_store.get_item("state")
+            state_etag = state_item.etag if state_item is not None else None
+            legacy_state_migrated = False
+            if state_item is None:
+                state_item = await _get_legacy_state_item(session_id)
+                legacy_state_migrated = state_item is not None
+            state = (
+                dict(state_item.value)
+                if state_item is not None and isinstance(state_item.value, dict)
+                else {}
+            )
+            _elicitations(state)
+            _sync_pending_elicitation(state)
+            try:
+                if legacy_state_migrated:
+                    await write_state(startup=True)
 
-        # A crash after the terminal record but before the framework commits
-        # the handler return re-enters this invocation. Finish it again
-        # instead of journaling and replaying an already-finished prompt.
+                # A crash after the terminal record but before the framework
+                # commits the handler return re-enters this invocation. Finish
+                # it again instead of journaling and replaying a finished prompt.
+                if terminal_status in _TERMINAL_FRAMES:
+                    # A superseded turn's re-entry keeps everything it
+                    # delivered: a repeat is the documented at-least-once
+                    # crash window.
+                    _finalize_controls(state, terminal_status, invocation_id=inv_id)
+                    await write_state(startup=True)
+                    break
+
+                journal = _input_journal(state)
+                incoming_record = next(
+                    (
+                        record
+                        for record in journal
+                        if record.get("input_id") == incoming_input_id
+                    ),
+                    None,
+                )
+                if incoming_record is not None and (
+                    incoming_record.get("prompt") != prompt
+                    or incoming_record.get("mode") != incoming_mode
+                ):
+                    raise ValueError(
+                        "input_id is already bound to a different prompt or mode"
+                    )
+                if incoming_record is None:
+                    unfinished = [
+                        record
+                        for record in journal
+                        if record.get("status") != "covered"
+                    ]
+                    if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
+                        raise RuntimeError(
+                            "Durable native-input journal is full; wait for the "
+                            "current Copilot turn to reach idle before retrying."
+                        )
+                    incoming_record = {
+                        "input_id": incoming_input_id,
+                        "prompt": prompt,
+                        "mode": incoming_mode,
+                        "status": "accepted",
+                        "invocation_id": inv_id,
+                    }
+                    journal.append(incoming_record)
+                    journal_size = len(
+                        json.dumps(journal, separators=(",", ":")).encode("utf-8")
+                    )
+                    if journal_size > _MAX_INPUT_JOURNAL_BYTES:
+                        journal.pop()
+                        raise ValueError(
+                            "Durable native-input journal would exceed 512 KiB; "
+                            "send a smaller input or wait for the current turn "
+                            "to reach idle."
+                        )
+                    await write_state(startup=True)
+                break
+            except _StartupStateConflict:
+                continue
+        else:
+            lose_ownership()
+            raise _LeaseLostError("the session state kept changing during startup")
+
         if terminal_status in _TERMINAL_FRAMES:
-            # A superseded turn's re-entry keeps everything it delivered: a
-            # repeat is the documented at-least-once crash window.
-            _finalize_controls(state, terminal_status, invocation_id=inv_id)
-            await state_store.set_item("state", state)
             stream = await streams.get_or_create(inv_id)
             seq = await _stream_cursor(stream, ctx) + 1
             try:
@@ -563,57 +741,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 pass
             await stream.close()
             return
-
-        # Journal every initial prompt so a turn that stops before delivering it
-        # (shutdown, or a steering short-circuit) hands it to the next turn in
-        # arrival order. HTTP starts always carry an input_id; a direct start
-        # without one gets an internal id that no client id can match.
-        incoming_input_id = ctx.input.get("input_id") or f"invocation:{inv_id}"
-        incoming_mode = ctx.input.get("mode") or "enqueue"
-        journal = _input_journal(state)
-        incoming_record = next(
-            (
-                record
-                for record in journal
-                if record.get("input_id") == incoming_input_id
-            ),
-            None,
-        )
-        if incoming_record is not None and (
-            incoming_record.get("prompt") != prompt
-            or incoming_record.get("mode") != incoming_mode
-        ):
-            raise ValueError(
-                "input_id is already bound to a different prompt or mode"
-            )
-        if incoming_record is None:
-            unfinished = [
-                record for record in journal if record.get("status") != "covered"
-            ]
-            if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
-                raise RuntimeError(
-                    "Durable native-input journal is full; wait for the "
-                    "current Copilot turn to reach idle before retrying."
-                )
-            incoming_record = {
-                "input_id": incoming_input_id,
-                "prompt": prompt,
-                "mode": incoming_mode,
-                "status": "accepted",
-                "invocation_id": inv_id,
-            }
-            journal.append(incoming_record)
-            journal_size = len(
-                json.dumps(journal, separators=(",", ":")).encode("utf-8")
-            )
-            if journal_size > _MAX_INPUT_JOURNAL_BYTES:
-                journal.pop()
-                raise ValueError(
-                    "Durable native-input journal would exceed 512 KiB; "
-                    "send a smaller input or wait for the current turn to "
-                    "reach idle."
-                )
-            await state_store.set_item("state", state)
+        if lease_lost():
+            # Never reset a successor's status to running.
+            raise _LeaseLostError("invocation status skipped after lease loss")
         await _INVOCATION_STORE.put(
             inv_id,
             task_id=task_id,
@@ -631,18 +761,27 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             await stream.emit({"sequence_number": seq, **payload})
 
         async def persist_state() -> None:
-            if lease_lost():
-                # Another execution may own the session state now; durable
-                # state stays at the last write before the loss, which is
-                # where the owner (or the next turn) continues from.
-                raise _LeaseLostError("state write skipped after lease loss")
-            await state_store.set_item("state", state)
+            # After a lease loss durable state stays at the last write before
+            # it, which is where the owner (or the next turn) continues from.
+            await write_state()
 
         async def save_snapshot(*, live: bool) -> None:
             if lease_lost():
                 raise _LeaseLostError("snapshot skipped after lease loss")
-            await _SNAPSHOT_STORE.save(session_id, config_dir, live=live)
+            try:
+                await _SNAPSHOT_STORE.save(
+                    session_id,
+                    config_dir,
+                    live=live,
+                    may_commit=lambda: not lease_lost(),
+                )
+            except SnapshotOwnershipError as exc:
+                if not lease_lost():
+                    lose_ownership()
+                raise _LeaseLostError(str(exc)) from exc
             state["has_snapshot"] = True
+            # Lets a later turn tell whether its local copy is still current.
+            state["snapshot_etag"] = _SNAPSHOT_STORE.committed_etag(session_id)
             await persist_state()
 
         def snapshot_ready() -> bool:
@@ -939,6 +1078,38 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         )
 
         have_session = (config_dir / "session-store.db").exists()
+        committed_etag = _SNAPSHOT_STORE.committed_etag(session_id)
+        if (
+            have_session
+            and _SNAPSHOT_STORE.fenced
+            and (committed_etag is None or committed_etag != state.get("snapshot_etag"))
+        ):
+            # This process can't vouch for its local copy: it never committed
+            # or restored this session's snapshot, or another execution has
+            # committed since. A durable snapshot is current, and committing
+            # over it from the local copy would lose that progress; restoring
+            # it also learns the ETag that later commits are conditioned on.
+            # Never the legacy store: a local copy is at least as new as that.
+            if await _SNAPSHOT_STORE.restore(
+                session_id, config_dir, include_legacy=False
+            ):
+                logger.info(
+                    "resilient-copilot: replaced the local session copy with "
+                    "the durable snapshot (session=%s)",
+                    session_id,
+                )
+                if not (config_dir / "session-store.db").exists():
+                    raise FileNotFoundError(
+                        "Restored Copilot snapshot has no session-store.db"
+                    )
+            else:
+                # No durable snapshot (never taken, or expired): the local
+                # copy is the only one, so keep using it.
+                logger.info(
+                    "resilient-copilot: no durable snapshot; keeping the local "
+                    "session copy (session=%s)",
+                    session_id,
+                )
         if not have_session:
             restored = await _SNAPSHOT_STORE.restore(session_id, config_dir)
             if state.get("has_snapshot") and not restored:
@@ -966,7 +1137,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
 
         async def watch_stop() -> None:
             nonlocal stop_seen
-            await _wait_for_stop(ctx)
+            await _wait_for_stop(ctx, fenced)
             lease_lost()  # decide the cancel's cause while its flags are fresh
             stop_seen = True
             stop_controls()
@@ -1040,7 +1211,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 pass
 
             async for event in _events_until_stop_failure(harness.events(), watcher):
-                if ctx.cancel.is_set() or ctx.shutdown.is_set():
+                if ctx.cancel.is_set() or ctx.shutdown.is_set() or fenced.is_set():
                     lease_lost()
                     stop_seen = True
                     stop_controls()
@@ -1115,7 +1286,12 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         # (newer starts queued behind this one) supersedes it and hands the
         # undelivered controls to the next turn; a cancel with no cause means
         # the framework lost or could not renew this task's lease.
-        if ctx.cancel.is_set() or ctx.shutdown.is_set() or ctx.timeout_exceeded:
+        if (
+            ctx.cancel.is_set()
+            or ctx.shutdown.is_set()
+            or ctx.timeout_exceeded
+            or fenced.is_set()
+        ):
             stop_seen = True
         drained_naturally = started and not stop_seen
         client_cancelled = _consume_client_cancel(session_id)
@@ -1153,32 +1329,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             # write neither state nor a snapshot. Recovery, or the session's
             # next turn, continues from the last checkpoint and re-drives the
             # journaled controls. The stream stays open for a recovered entry.
-            logger.warning(
-                "resilient-copilot: turn lost its task lease (invocation=%s)",
-                inv_id,
-            )
-            # Mark the invocation non-terminally, but only while it still says
-            # running (compare-and-swap), so a new owner's finished status is
-            # never overwritten; an owner's own later writes replace it. Both
-            # writes are best-effort: lease loss often means storage trouble,
-            # and the failure path would record a non-owner "failed" status.
-            try:
-                await _INVOCATION_STORE.put_if_status(
-                    inv_id,
-                    "running",
-                    task_id=task_id,
-                    framework_input_id=framework_input_id,
-                    status="interrupted",
-                    task_status="in_progress",
-                )
-                await emit({"type": "interrupted"})
-            except Exception:  # pylint: disable=broad-except
-                logger.warning(
-                    "resilient-copilot: could not record the lease loss "
-                    "(invocation=%s)",
-                    inv_id,
-                    exc_info=True,
-                )
+            await record_lease_loss()
             return
         # A turn that never started the CLI changed nothing to snapshot.
         if started and (
@@ -1220,12 +1371,9 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         await stream.close()
     except Exception as exc:  # pylint: disable=broad-except
         if isinstance(exc, _LeaseLostError):
-            # A durable write was refused after the lease loss; another
-            # execution may own the task, so there is nothing left to record.
-            logger.warning(
-                "resilient-copilot: turn lost its task lease (invocation=%s)",
-                inv_id,
-            )
+            # A durable write was refused after the lease loss (possibly during
+            # startup); another execution may own the task.
+            await record_lease_loss()
             return None
         logger.exception("resilient-copilot: turn failed (invocation=%s)", inv_id)
         if lease_lost():
@@ -1304,19 +1452,19 @@ class _TurnStopped(Exception):
     """Cancellation or shutdown interrupted a startup wait."""
 
 
-async def _wait_for_stop(ctx: TaskContext[dict]) -> None:
-    """Return once the turn is cancelled or the process starts shutting down."""
-    cancel_wait = asyncio.ensure_future(ctx.cancel.wait())
-    shutdown_wait = asyncio.ensure_future(ctx.shutdown.wait())
+async def _wait_for_stop(ctx: TaskContext[dict], *extra: asyncio.Event) -> None:
+    """Return once the turn is cancelled, shutdown starts, or *extra* is set."""
+    waits = [
+        asyncio.ensure_future(event.wait())
+        for event in (ctx.cancel, ctx.shutdown, *extra)
+    ]
     try:
-        await asyncio.wait(
-            {cancel_wait, shutdown_wait}, return_when=asyncio.FIRST_COMPLETED
-        )
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        for child in (cancel_wait, shutdown_wait):
+        for child in waits:
             if not child.done():
                 child.cancel()
-        await asyncio.gather(cancel_wait, shutdown_wait, return_exceptions=True)
+        await asyncio.gather(*waits, return_exceptions=True)
 
 
 async def _unless_stopped(ctx: TaskContext[dict], awaitable: Awaitable[Any]) -> Any:

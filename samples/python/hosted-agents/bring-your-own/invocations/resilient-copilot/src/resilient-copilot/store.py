@@ -43,6 +43,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -109,6 +110,57 @@ def session_storage_key(session_id: str) -> str:
     """Return a stable, bounded filesystem key for an external session id."""
     validate_session_id(session_id)
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+
+
+# Case-insensitive: on a case-insensitive filesystem an uppercase-hex id still
+# names another session's current directory or file.
+_STORAGE_KEY_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+
+
+def legacy_name_is_ambiguous(session_id: str) -> bool:
+    """Whether a pre-hash (raw-id) storage name could be another session's.
+
+    Current storage is named by ``session_storage_key``. A valid session id
+    with the same shape as such a key names another session's current data
+    when used as a legacy name, so legacy data under it is trusted only when
+    it proves ownership.
+    """
+    return bool(_STORAGE_KEY_RE.fullmatch(validate_session_id(session_id)))
+
+
+def archive_belongs_to(blob: bytes, session_id: str) -> bool:
+    """Whether a snapshot archive holds *session_id*'s own Copilot session."""
+    prefix = f"session-state/{session_id}/"
+    try:
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+            return any(
+                member.name.lstrip("./").startswith(prefix) for member in tar
+            )
+    except (tarfile.TarError, OSError, EOFError):
+        return False
+
+
+class SnapshotOwnershipError(RuntimeError):
+    """Another execution committed this session's snapshot since this one did."""
+
+
+def new_write_id() -> str:
+    """Return a unique id tagging one conditional write attempt."""
+    return uuid.uuid4().hex
+
+
+async def landed_etag(store: Any, key: str, write_id: str) -> str | None:
+    """Return the item's ETag if *write_id*'s write is the one stored.
+
+    A conditional write whose response was lost (and that the storage client
+    retried) reports a conflict with itself; its tag tells it apart from a
+    write by another execution.
+    """
+    item = await store.get_item(key)
+    tags = getattr(item, "tags", None) or {}
+    if item is not None and tags.get("write_id") == write_id:
+        return item.etag
+    return None
 
 
 def _safe_relative_path(value: Any) -> PurePosixPath:
@@ -400,6 +452,18 @@ class SessionSnapshotStore:
         self._use_state_store = bool(os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
         self._store: Any = None
         self._legacy_store: Any = None
+        # ETag of each session's snapshot as this process last committed or
+        # restored it: the precondition for its next commit.
+        self._etags: dict[str, str] = {}
+
+    @property
+    def fenced(self) -> bool:
+        """Whether commits are ETag-conditioned (shared, hosted storage)."""
+        return self._use_state_store
+
+    def committed_etag(self, session_id: str) -> str | None:
+        """The snapshot ETag this process last committed or restored."""
+        return self._etags.get(session_id)
 
     async def _state_store(self) -> Any:
         """Lazily resolve (or create) the Foundry StateStore for this agent."""
@@ -488,9 +552,23 @@ class SessionSnapshotStore:
         return selected, sqlite_paths, jsonl_paths, declaration, frozen_files
 
     async def save(
-        self, session_id: str, config_dir: Path, *, live: bool = False
+        self,
+        session_id: str,
+        config_dir: Path,
+        *,
+        live: bool = False,
+        may_commit: Any = None,
     ) -> None:
-        """Atomically replace one required-only V2 snapshot."""
+        """Atomically replace one required-only V2 snapshot.
+
+        ``may_commit`` is rechecked after packing, which yields to the event
+        loop. In shared storage the commit is conditioned on the ETag this
+        process last committed or restored (create-only when it has none), so
+        an execution that lost the session cannot overwrite its successor.
+
+        :raises SnapshotOwnershipError: Ownership was lost while packing, or
+            another execution committed first.
+        """
         validate_session_id(session_id)
         if not config_dir.exists():
             raise FileNotFoundError(
@@ -527,14 +605,42 @@ class SessionSnapshotStore:
             raise RuntimeError(
                 f"{_PIN_FILENAME} changed while the snapshot was being committed"
             )
+        if may_commit is not None and not may_commit():
+            raise SnapshotOwnershipError(
+                "session ownership was lost while the snapshot was packed"
+            )
         if self._use_state_store:
+            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
+                FoundryStorageConflictError,
+                FoundryStoragePreconditionError,
+            )
+
             value = {"tar_gz_b64": base64.b64encode(blob).decode("ascii")}
             serialized_size = len(
                 json.dumps(value, separators=(",", ":")).encode("utf-8")
             )
             if serialized_size > _MAX_STATE_VALUE_BYTES:
                 raise _snapshot_too_large_error()
-            await (await self._state_store()).set_item(session_id, value)
+            store = await self._state_store()
+            etag = self._etags.get(session_id)
+            write_id = new_write_id()
+            tags = {"write_id": write_id}
+            try:
+                if etag is None:
+                    ref = await store.create_item(session_id, value, tags=tags)
+                else:
+                    ref = await store.set_item(
+                        session_id, value, tags=tags, if_match=etag
+                    )
+                committed = ref.etag
+            except (FoundryStorageConflictError, FoundryStoragePreconditionError) as exc:
+                committed = await landed_etag(store, session_id, write_id)
+                if committed is None:
+                    self._etags.pop(session_id, None)
+                    raise SnapshotOwnershipError(
+                        "another execution committed this session's snapshot"
+                    ) from exc
+            self._etags[session_id] = committed
             logger.info(
                 "Saved required-only Copilot snapshot to StateStore "
                 "(%d archive bytes, %d serialized bytes) for %s",
@@ -558,22 +664,31 @@ class SessionSnapshotStore:
             Path(tmp).unlink(missing_ok=True)
             raise
 
-    async def restore(self, session_id: str, config_dir: Path) -> bool:
+    async def restore(
+        self, session_id: str, config_dir: Path, *, include_legacy: bool = True
+    ) -> bool:
         """Restore the snapshot for *session_id* into *config_dir*.
 
         Returns True if a snapshot was found and restored, else False (a fresh
-        session should be created).
+        session should be created). ``include_legacy=False`` ignores pre-hash
+        snapshots, for a caller that already holds a local copy at least as
+        new as any of them.
         """
         validate_session_id(session_id)
         blob: bytes | None = None
+        restored_etag: str | None = None
         if self._use_state_store:
             store = await self._state_store()
             item = await store.get_item(session_id)
-            if item is None:
+            if item is not None:
+                restored_etag = item.etag
+            elif include_legacy:
                 from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
                     FoundryStorageNotFoundError,
                 )
 
+                # The legacy store is a separate store keyed by the raw id, so
+                # its names cannot collide with the current store's.
                 legacy = await self._legacy_state_store()
                 try:
                     item = await legacy.get_item(session_id)
@@ -585,14 +700,17 @@ class SessionSnapshotStore:
                     blob = base64.b64decode(encoded)
         else:
             path = self._path(session_id)
-            if not path.exists():
-                path = self._legacy_path(session_id)
             if path.exists():
                 blob = path.read_bytes()
+            elif include_legacy:
+                blob = self._read_owned_legacy(session_id)
 
         if blob is None:
             return False
         _unpack_dir(blob, config_dir)
+        # Only a copy that is actually on disk may vouch for later commits.
+        if restored_etag is not None:
+            self._etags[session_id] = restored_etag
         logger.info(
             "Restored Copilot session snapshot (%d bytes) for %s", len(blob), session_id
         )
@@ -611,14 +729,14 @@ class SessionSnapshotStore:
                 await store.delete_item(session_id)
             except FoundryStorageNotFoundError:
                 pass
+            self._etags.pop(session_id, None)
             return
 
         path = self._path(session_id)
         if path.exists():
             path.unlink()
-        legacy = self._legacy_path(session_id)
-        if legacy.exists():
-            legacy.unlink()
+        if self._read_owned_legacy(session_id) is not None:
+            self._legacy_path(session_id).unlink(missing_ok=True)
 
     def _path(self, session_id: str) -> Path:
         return self._base / f"{session_storage_key(session_id)}.tgz"
@@ -626,6 +744,22 @@ class SessionSnapshotStore:
     def _legacy_path(self, session_id: str) -> Path:
         """Return the pre-hash filename for migration of already-valid ids."""
         return self._base / f"{session_id}.tgz"
+
+    def _read_owned_legacy(self, session_id: str) -> bytes | None:
+        """Read the pre-hash snapshot file, if it is this session's own.
+
+        For an id shaped like a storage key, the legacy name is another
+        session's current file, so the archive must prove its owner.
+        """
+        path = self._legacy_path(session_id)
+        if not path.is_file():
+            return None
+        blob = path.read_bytes()
+        if legacy_name_is_ambiguous(session_id) and not archive_belongs_to(
+            blob, session_id
+        ):
+            return None
+        return blob
 
     async def aclose(self) -> None:
         """Close any StateStore clients created by this snapshot store."""

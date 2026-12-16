@@ -57,6 +57,31 @@ There are three distinct persistence boundaries:
    declared required artifacts. Optional outputs remain on runtime disk.
    Separate invocation-keyed records preserve
    each turn's polling status across later turns in the same session.
+   Both the state item and the snapshot are written with an ETag
+   precondition: the one this execution last read, restored or wrote, or
+   create-only for a new item. An execution therefore never overwrites another
+   execution's write. Each write is tagged with a unique write id, so a
+   conflict caused by the storage client retrying a write that had already
+   landed is recognized as this execution's own. Any other conflict means
+   another execution wrote first, and this one stands down (first writer
+   wins; a stale writer also stops at its own lease check). It counts as lost
+   ownership and ends the turn without further writes. The exception is
+   startup, before the turn has done any work: while it still holds the
+   lease, it re-reads the state and re-applies its startup changes (legacy
+   migration, terminal re-entry cleanup, journaling its prompt) up to five
+   times, so a prompt the framework has already handed over is never dropped.
+   The state records the
+   snapshot ETag it last committed. A turn whose process can't vouch for its
+   local session directory (it never committed or restored this snapshot, or
+   another execution has since) prefers the durable snapshot: it restores the
+   snapshot, which also yields the ETag that later commits are conditioned
+   on. If no durable snapshot exists (never taken, or expired), the turn keeps
+   the local copy. Storage is named by `sha256(session_id)`; pre-hash (legacy)
+   data used the raw id. A valid id shaped like such a hash (in either case)
+   would name another session's current data under the legacy scheme, so its
+   legacy data is read only when it proves its owner: the config directory or
+   snapshot archive must hold `session-state/<session_id>`. Legacy control
+   records carry no owner, so they are never read for such an id.
 3. **Replay stream.** Copilot events are written to a file-backed stream with
    increasing sequence numbers. This is separate from the State Store snapshot;
    saving an event is not proof that the session snapshot was committed. Each
@@ -364,8 +389,11 @@ decides the rest:
   Either way, the next turn delivers the undelivered controls in arrival order,
   before its own prompt.
 - A cancel with no cause means the framework lost, or could not renew, the
-  task's lease. Another execution may now own the task, so the turn writes no
-  session state or snapshot. It marks the invocation `interrupted` (only while
+  task's lease, and a failed ETag precondition on a state or snapshot write is
+  treated the same way. A loss during startup ends the turn before it writes
+  anything, its `running` status included. Later, the turn writes no session
+  state or snapshot; a snapshot packed while ownership was lost is not
+  committed. It marks the invocation `interrupted` (only while
   its record still says `running`, so a new owner's finished status is never
   overwritten), emits an `interrupted` frame and returns, leaving the stream
   open. `interrupted` is not terminal: a recovered owner continues the

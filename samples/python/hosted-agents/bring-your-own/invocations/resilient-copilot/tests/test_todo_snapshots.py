@@ -35,6 +35,13 @@ from store import (
 )
 
 
+def snapshot_fake(**members):
+    """An agent snapshot-store double: unfenced (local) storage by default."""
+    return SimpleNamespace(
+        fenced=False, committed_etag=lambda _session_id: None, **members
+    )
+
+
 def create_todos(workspace: Path) -> sqlite3.Connection:
     workspace.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(workspace / "session.db")
@@ -179,7 +186,8 @@ class TodoSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.change_todo("pending")
         self.store._use_state_store = True
         self.store._store = SimpleNamespace(
-            set_item=AsyncMock(side_effect=OSError("write failed"))
+            create_item=AsyncMock(side_effect=OSError("write failed")),
+            set_item=AsyncMock(side_effect=OSError("write failed")),
         )
         with self.assertRaisesRegex(OSError, "write failed"):
             await self.store.save("test", self.config, live=True)
@@ -300,11 +308,15 @@ class RequiredOnlySnapshotTests(unittest.IsolatedAsyncioTestCase):
             encoding="utf-8",
         )
         store = SessionSnapshotStore(self.root / "snapshots")
-        cloud = SimpleNamespace(set_item=AsyncMock(), get_item=AsyncMock())
+        cloud = SimpleNamespace(
+            create_item=AsyncMock(return_value=SimpleNamespace(etag="etag-1")),
+            set_item=AsyncMock(),
+            get_item=AsyncMock(),
+        )
         store._use_state_store = True
         store._store = cloud
         await store.save("test", config, live=True)
-        key, value = cloud.set_item.call_args.args
+        key, value = cloud.create_item.call_args.args
         self.assertEqual(key, "test")
         with tarfile.open(
             fileobj=io.BytesIO(base64.b64decode(value["tar_gz_b64"])),
@@ -323,7 +335,7 @@ class RequiredOnlySnapshotTests(unittest.IsolatedAsyncioTestCase):
             "session-state/test/uv.lock",
         }
         self.assertEqual(names, expected)
-        cloud.get_item.return_value = SimpleNamespace(value=value)
+        cloud.get_item.return_value = SimpleNamespace(value=value, etag="etag-1")
         restored = self.root / "restored"
         self.assertTrue(await store.restore("test", restored))
         self.assertFalse(
@@ -638,10 +650,16 @@ class TaskCheckpointTests(unittest.IsolatedAsyncioTestCase):
         stream = Stream()
         state_store = SimpleNamespace(
             get_item=AsyncMock(return_value=None),
-            set_item=AsyncMock(),
+            set_item=AsyncMock(return_value=SimpleNamespace(etag="etag")),
             aclose=AsyncMock(),
         )
-        snapshot = SimpleNamespace(
+
+        async def create_item(key, value, tags=None):
+            # Record the creating write with the writes that follow it.
+            return await state_store.set_item(key, value)
+
+        state_store.create_item = create_item
+        snapshot = snapshot_fake(
             save=AsyncMock(), restore=AsyncMock(return_value=False)
         )
         invocation_store = SimpleNamespace(
