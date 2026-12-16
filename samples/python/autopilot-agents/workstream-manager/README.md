@@ -196,9 +196,9 @@ Avoid `azd down` when an environment reuses shared resources.
   against the linked source.
 - Last week is the previous calendar week, Monday 00:00 up to the next Monday.
   A rolling number of days ends at the request time and includes the current
-  partial day. The time zone is the explicit IANA zone, then the Teams zone,
-  then this chat's saved schedule zone, with UTC only for a rolling draft that
-  has none.
+  partial day. The time zone comes only from Teams. If Teams doesn't supply a
+  valid one, a draft, schedule, or one-time update asks the user to send the
+  request again and nothing is guessed.
 - Scheduled updates are not guaranteed to be sent exactly once, so a repeated
   trigger can send an update again. Pausing a schedule cannot recall an update
   already in progress.

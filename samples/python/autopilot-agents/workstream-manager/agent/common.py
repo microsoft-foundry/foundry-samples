@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 
 from .meetings.indexer import trim_meeting_state
 from .state import (
+    MeetingOccurrence,
     OneTimeSchedule,
     WeeklySchedule,
     WorkstreamState,
@@ -128,8 +129,38 @@ async def _save_meeting_changes(
     async with _state_lock:
         await turn.instance.load(context, force=True)
         current = load_workstream_state(turn)
-        current.occurrences.update(occurrence_updates)
-        current.meeting_evidence.update(evidence_updates)
+        # Evidence and its "indexed" status are saved together or not at all.
+        dropped = set()
+        for key, record in occurrence_updates.items():
+            if key in current.meeting_evidence:
+                continue
+            existing = current.occurrences.get(key)
+            base = before.occurrences.get(key)
+            if existing is None:
+                if base is None:
+                    current.occurrences[key] = record
+                else:
+                    # Evicted by another turn since this one loaded; don't restore it.
+                    dropped.add(key)
+            elif key in evidence_updates:
+                if all(
+                    getattr(existing, name) in (None, getattr(record, name))
+                    for name in ("call_id", "meeting_id")
+                ):
+                    current.occurrences[key] = record
+                else:
+                    dropped.add(key)
+            elif base is not None:
+                # Take only the fields this turn changed and no other turn did.
+                current.occurrences[key] = existing.model_copy(update={
+                    name: getattr(record, name)
+                    for name in MeetingOccurrence.model_fields
+                    if getattr(record, name) != getattr(base, name)
+                    and getattr(existing, name) == getattr(base, name)
+                })
+        for key, evidence in evidence_updates.items():
+            if key not in dropped:
+                current.meeting_evidence.setdefault(key, evidence)
         trim_meeting_state(current)
         await _write_state(context, turn, current)
     return True

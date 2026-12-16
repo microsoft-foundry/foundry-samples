@@ -176,12 +176,21 @@ class WorkstreamTurnState(TurnState):
 
 STATE_KEY = "workstream_v1"
 
+# Earlier builds stored these under the same key. Discard them on read so an
+# upgraded instance doesn't fail every turn that loads state.
+RETIRED_STATE_KEYS = frozenset({
+    "drafts", "weekly_schedule", "devops_operations", "devops_board",
+})
+
 
 def load_workstream_state(turn: WorkstreamTurnState) -> WorkstreamState:
-    return WorkstreamState.model_validate(
-        turn.instance.get_value(STATE_KEY, dict),
-        strict=False,
-    )
+    persisted = turn.instance.get_value(STATE_KEY, dict)
+    if isinstance(persisted, dict):
+        persisted = {
+            key: value for key, value in persisted.items()
+            if key not in RETIRED_STATE_KEYS
+        }
+    return WorkstreamState.model_validate(persisted, strict=False)
 
 
 def save_workstream_state(turn: WorkstreamTurnState, state: WorkstreamState) -> None:

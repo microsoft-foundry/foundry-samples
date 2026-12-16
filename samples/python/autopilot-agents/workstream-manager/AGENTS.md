@@ -30,7 +30,8 @@ them there instead of from `agent/app.py` to avoid import cycles.
 Natural-language routing stays model-driven and typed. Do not add keyword,
 regular-expression, or exact-phrase routing. The application owns date windows,
 timezones, identities, bounds, routine names, hashes, destinations, and side
-effects.
+effects. The time zone comes only from validated Teams metadata; never accept a
+typed zone, reuse a saved one, or fall back to UTC.
 
 The recurring five-minute minimum is enforced by model instructions, not by an
 application cron parser; the native service is the final validator.
@@ -53,10 +54,15 @@ never writes state. Stop clears only the matching saved entry, and only a
 matching one-time delivery clears its entry after sending. Routine delivery
 takes the same scope lock only for its initial state snapshot.
 
-Meeting lifecycle and refresh paths reload storage and upsert only the
+Meeting lifecycle and refresh paths reload storage and merge only the
 occurrence and evidence records changed by that turn, then apply the same
-oldest-first retention trim as the meeting indexer. Retention must evict an
-occurrence and its evidence together where both exist, preserve ended
+oldest-first retention trim as the meeting indexer. A turn merges only the
+occurrence fields it changed that no other turn changed, except that evidence
+and its `indexed` status are written together or dropped together if another
+turn bound the occurrence to a different call or meeting. Stored evidence wins,
+and a record another turn evicted is not restored. A failed recording
+notification still tries to save the bindings it verified. Retention must evict
+an occurrence and its evidence together where both exist, preserve ended
 occurrences still waiting for a transcript, and keep existing evidence without
 an occurrence until normal evidence eviction. Never repeat a Routine write or
 Teams send because of a storage conflict. Process-local scope locks do not

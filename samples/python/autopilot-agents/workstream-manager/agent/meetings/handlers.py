@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -37,6 +38,8 @@ from .workiq import (
     MeetingWorkIQ,
     bound_response,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MeetingHandlers:
@@ -76,13 +79,24 @@ class MeetingHandlers:
     ) -> AsyncIterator[tuple[MeetingIndexer, WorkstreamState]]:
         state = await _load_state(context, turn)
         before = state.model_copy(deep=True)
-        async with self.workiq(context) as workiq:
-            async with project_clients() as (_, model):
-                yield MeetingIndexer(
-                    state,
-                    workiq,
-                    MeetingEvidenceExtractor(model, _settings()[1]),
-                ), state
+        try:
+            async with self.workiq(context) as workiq:
+                async with project_clients() as (_, model):
+                    yield MeetingIndexer(
+                        state,
+                        workiq,
+                        MeetingEvidenceExtractor(model, _settings()[1]),
+                    ), state
+        except Exception:
+            # Keep the call and meeting bindings this turn already verified.
+            try:
+                await _save_meeting_changes(context, turn, before, state)
+            except Exception as save_error:
+                logger.warning(
+                    "Could not save meeting changes after a failed turn (%s)",
+                    type(save_error).__name__,
+                )
+            raise
         await _save_meeting_changes(context, turn, before, state)
 
     async def start(

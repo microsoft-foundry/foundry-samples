@@ -60,7 +60,6 @@ from .state import (
     ReportFocus,
     ReportPeriod,
     WeeklySchedule,
-    WorkstreamState,
     WorkstreamTurnState,
     default_report_period,
 )
@@ -86,12 +85,6 @@ class DraftIntent(StrictModel):
     kind: Literal["draft"]
     period: ReportPeriod
     focus: ReportFocus = "full"
-    time_zone: str | None = None
-
-    @field_validator("time_zone")
-    @classmethod
-    def named_optional_zone(cls, value: str | None) -> str | None:
-        return _named_time_zone(value)
 
 
 class StatusIntent(StrictModel):
@@ -105,7 +98,6 @@ class StopIntent(StrictModel):
 class ScheduleIntent(StrictModel):
     kind: Literal["schedule"]
     cron: Nonblank
-    time_zone: str | None = None
     summary: Nonblank
     report_period: ReportPeriod = Field(default_factory=default_report_period)
     focus: ReportFocus = "full"
@@ -115,16 +107,10 @@ class ScheduleIntent(StrictModel):
     def five_fields(cls, value: str) -> str:
         return validate_recurring_cron(value)
 
-    @field_validator("time_zone")
-    @classmethod
-    def named_optional_zone(cls, value: str | None) -> str | None:
-        return _named_time_zone(value)
-
 
 class OneShotIntent(StrictModel):
     kind: Literal["one_shot"]
     at: datetime
-    time_zone: str | None = None
     report_period: ReportPeriod = Field(default_factory=default_report_period)
     focus: ReportFocus = "full"
 
@@ -141,11 +127,6 @@ class OneShotIntent(StrictModel):
         if value.utcoffset() != timedelta(0):
             raise ValueError("One-time delivery must be aware UTC.")
         return value
-
-    @field_validator("time_zone")
-    @classmethod
-    def named_optional_zone(cls, value: str | None) -> str | None:
-        return _named_time_zone(value)
 
 
 class ReplyIntent(StrictModel):
@@ -178,13 +159,12 @@ rolling_days and period.days to the requested integer from 1 through 31. A
 rolling period ends at the request time and includes the current partial day.
 For calendar requests, set period.kind to this_week, last_week, today, or
 yesterday and period.days to null. Last week is the prior Monday-through-Monday
-calendar week and is never a synonym for a rolling number of days. Keep an
-explicit IANA timezone; otherwise leave draft time_zone null. Set focus to full,
-decisions, follow_ups, risks, or progress. Decisions are choices or agreements;
-follow_ups are actions or next steps; risks are blockers, risks, or impediments;
-progress is outcomes, accomplishments, or completions. Questions asking for one
-of those report views
-are drafts only when they directly request that supported category. Do not map
+calendar week and is never a synonym for a rolling number of days. Set focus to
+full, decisions, follow_ups, risks, or progress. Decisions are choices or
+agreements; follow_ups are actions or next steps; risks are blockers, risks, or
+impediments; progress is outcomes, accomplishments, or completions. Questions
+asking for one of those report views are drafts only when they directly request
+that supported category. Do not map
 adjacent concepts to a report focus: disagreements are not decisions, general
 meeting questions are not full reports, and omissions cannot be inferred from
 retained evidence. "What decisions did we make today?", "What follow-ups did we
@@ -203,18 +183,14 @@ application supplies every reply. Do not infer meeting claims, offer arbitrary
 meeting Q&A, or ask the user to provide notes or transcripts. Use status for
 schedule status and stop_schedule to pause.
 Use one_shot when the user asks for one future delivery. Compute an absolute
-aware UTC at from requested_at and the explicit or activity timezone. Preserve
-seconds and duration/calendar arithmetic. Never shift a past time forward or
-turn it into an immediate draft; ask for one complete fresh future request.
-For one_shot, time_zone is only an explicit timezone supplied by the user;
-leave it null when interpreting time with activity_time_zone.
+aware UTC at from requested_at and activity_time_zone. Preserve seconds and
+duration/calendar arithmetic. Never shift a past time forward or turn it into
+an immediate draft; ask for one complete fresh future request.
 Use schedule for one explicit recurring report; return a five-field cron,
 short local-schedule summary, and requested report period and focus,
-defaulting to period.kind rolling_days with period.days 7 and focus full. Keep
-an explicit IANA timezone when the user supplies one; otherwise leave schedule
-time_zone null. Do not invent a timezone or include one in the summary when the
-user did not supply it. A focused schedule may request decisions, follow_ups,
-risks, or progress.
+defaulting to period.kind rolling_days with period.days 7 and focus full. Do
+not include a timezone in the summary. A focused schedule may request
+decisions, follow_ups, risks, or progress.
 Support representable daily, selected-weekday, weekly, and date-based monthly
 cron. Describe the actual cron's local cadence, for example "on the 15th of
 every month at 9 AM", without raw cron or a fixed UTC offset.
@@ -243,13 +219,12 @@ HELP_TEXT = (
     "You can request today, yesterday, this week, last week, or a rolling "
     "period from 1 through 31 days, such as `Draft the last 10 days`. "
     "Last week means the previous calendar week, not the last seven days.\n\n"
-    "I use your Teams timezone. You can include an IANA "
-    "timezone such as `America/New_York` to override it for one request.\n\n"
+    "I use your Teams timezone.\n\n"
     "**Permissions:** An administrator must grant this agent Work IQ access.\n\n"
     "You can also ask: `Send me today's decisions at 4 PM`, "
     "`Show my workstream status`, or "
     "`Prepare my update every weekday at 9 AM`. Scheduled deliveries use "
-    "your Teams timezone unless you include an IANA override."
+    "the Teams timezone you have when you schedule them."
 )
 UNSUPPORTED_EVIDENCE_TEXT = (
     "I can't answer that specific question from the meetings I observed. "
@@ -291,14 +266,8 @@ FRESH_REPORT_ONLY_TEXT = (
     "`Draft the last seven days` to generate a fresh update."
 )
 TIME_ZONE_REQUIRED_TEXT = (
-    "I couldn't infer your Teams timezone for that calendar period. Send one "
-    "complete request with an IANA timezone, such as "
-    "`Draft this week's update for America/New_York`."
-)
-SCHEDULE_TIME_ZONE_REQUIRED_TEXT = (
-    "I couldn't get your Teams timezone for that delivery. Try one complete "
-    "request with an IANA timezone, such as `Send me this week's decisions "
-    "today at 4 PM America/New_York`."
+    "I couldn't get your timezone from Teams yet, so nothing was drafted or "
+    "scheduled. Send your request again from Teams."
 )
 
 
@@ -312,38 +281,15 @@ def _named_time_zone(value: str | None) -> str | None:
     return value
 
 
-def _trusted_time_zone(
-    explicit: str | None,
-    schedule: WeeklySchedule | OneTimeSchedule | None,
-    activity: object,
-) -> str | None:
-    if explicit is not None:
-        return _named_time_zone(explicit)
-    try:
-        current = _named_time_zone(
-            getattr(activity, "local_timezone", None),
-        )
-    except ValueError:
-        current = None
-    if current is not None:
-        return current
-    if schedule is not None:
-        return schedule.time_zone
-    return None
-
-
 def _report_window(
     intent: DraftIntent,
-    schedule: WeeklySchedule | OneTimeSchedule | None,
     activity: object,
     *,
     reference: datetime,
 ) -> ReportWindow | None:
-    time_zone = _trusted_time_zone(intent.time_zone, schedule, activity)
+    time_zone = _activity_time_zone(activity)
     if time_zone is None:
-        if intent.period.kind != "rolling_days":
-            return None
-        time_zone = "UTC"
+        return None
     return resolve_report_window(
         intent.period,
         reference=reference,
@@ -455,17 +401,6 @@ async def _classify_request(
         )
 
 
-def _saved_schedule(
-    context: TurnContext,
-    state: WorkstreamState,
-) -> WeeklySchedule | OneTimeSchedule | None:
-    try:
-        scope_hash = _routine_scope(context).scope_hash
-    except (KeyError, ValueError):
-        return None
-    return state.schedules.get(scope_hash)
-
-
 async def handle_direct_message(
     context: TurnContext, turn: WorkstreamTurnState,
     *,
@@ -511,10 +446,7 @@ async def handle_direct_message(
     if isinstance(intent, DraftIntent):
         state = await _load_state(context, turn)
         window = _report_window(
-            intent,
-            _saved_schedule(context, state),
-            context.activity,
-            reference=requested_at,
+            intent, context.activity, reference=requested_at,
         )
         if window is None:
             await context.send_activity(TIME_ZONE_REQUIRED_TEXT)
@@ -548,13 +480,9 @@ async def handle_direct_message(
         saved_schedule = state.schedules.get(scope.scope_hash)
 
         if isinstance(intent, (ScheduleIntent, OneShotIntent)):
-            time_zone = _trusted_time_zone(
-                intent.time_zone, saved_schedule, context.activity,
-            )
+            time_zone = _activity_time_zone(context.activity)
             if time_zone is None:
-                await context.send_activity(
-                    SCHEDULE_TIME_ZONE_REQUIRED_TEXT,
-                )
+                await context.send_activity(TIME_ZONE_REQUIRED_TEXT)
                 return
             if isinstance(intent, OneShotIntent):
                 at = intent.at.replace(microsecond=0)
