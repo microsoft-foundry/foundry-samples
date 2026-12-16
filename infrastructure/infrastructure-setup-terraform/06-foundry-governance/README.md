@@ -9,7 +9,7 @@ See the Bicep README for the full [controls table](../../infrastructure-setup-bi
 
 ## Quick start
 
-Prerequisites: Terraform 1.10+, Azure CLI signed in, and **Owner** or **Resource Policy Contributor** on the target scope (subscription, resource group or Foundry resource).
+Prerequisites: Terraform 1.10+, Azure CLI signed in, and **Owner** or **Resource Policy Contributor** on the target scope (subscription, resource group or Foundry resource). With `initiative.enabled = true` you also need `Microsoft.Authorization/policySetDefinitions/write` on the **subscription** (for example Resource Policy Contributor there): the custom initiative is always defined at subscription scope, even when it's assigned to a resource group or Foundry resource.
 
 ```bash
 cd code

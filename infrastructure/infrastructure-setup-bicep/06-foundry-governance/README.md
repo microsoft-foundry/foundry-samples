@@ -67,7 +67,8 @@ Prerequisites:
 
 - Azure CLI with Bicep.
 - **Owner** or **Resource Policy Contributor** on the target subscription, resource group or Foundry resource (to create policy assignments).
-- Permission to create deployments at **subscription** scope (`Microsoft.Resources/deployments/write`, for example Contributor on the subscription). `main.bicep` is a subscription-scope template, even when you target one resource group. If you only have rights on a resource group, use the Terraform version or ask a subscription admin to deploy.
+- Permission to create deployments at **subscription** scope (`Microsoft.Resources/deployments/write`, for example Resource Policy Contributor or Contributor on the subscription). `main.bicep` is a subscription-scope template, even when you target one resource group. If you only have rights on a resource group, use the Terraform version or ask a subscription admin to deploy.
+- **Initiative mode only:** `Microsoft.Authorization/policySetDefinitions/write` on the **subscription**, for example **Resource Policy Contributor** or Owner there. The custom initiative is always defined at subscription scope, even when you assign it to a resource group or Foundry resource; Contributor can't create it.
 
 1. Copy `audit-baseline.bicepparam` and replace the example values (`contoso.azurecr.io`, publishers, tool types, MCP URLs) with your own.
 2. Preview and deploy in Audit mode:
@@ -75,17 +76,20 @@ Prerequisites:
    ```bash
    # Whole subscription
    az deployment sub what-if --location <region> --template-file main.bicep --parameters audit-baseline.bicepparam
-   az deployment sub create  --location <region> --template-file main.bicep --parameters audit-baseline.bicepparam
+   az deployment sub create  --name foundry-governance-sub --location <region> \
+     --template-file main.bicep --parameters audit-baseline.bicepparam
 
    # One resource group (for example a pilot team)
-   az deployment sub create --location <region> --template-file main.bicep \
+   az deployment sub create --name foundry-governance-<resource-group> --location <region> --template-file main.bicep \
      --parameters audit-baseline.bicepparam resourceGroupName=<resource-group>
 
    # Specific Foundry resources (recommended for tool policies)
-   az deployment sub create --location <region> --template-file main.bicep \
+   az deployment sub create --name foundry-governance-<foundry-resource> --location <region> --template-file main.bicep \
      --parameters audit-baseline.bicepparam \
      foundryResourceIds='["/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.CognitiveServices/accounts/<foundry-resource>"]'
    ```
+
+   Give each scope (and each prefix or initiative setting) its own `--name`, and reuse that name when you redeploy the same rollout. [Clean up](#clean-up) reads the deployment's outputs; without `--name`, every rollout is called `main` and each one overwrites the previous outputs.
 
    **Pick the narrowest scope that covers what you govern.** Each assignment can evaluate only a limited number of agents and toolboxes, so a subscription-wide assignment can leave some unevaluated; assign at each Foundry resource whenever you can. Don't scope egress below the Foundry resource: RAI policies live on the resource, not in projects.
 
@@ -254,7 +258,7 @@ Terraform tracks the assignments in its state and deletes removed ones on `apply
 
 ## Clean up
 
-Delete exactly what the deployment created, using its outputs (`az deployment sub list -o table` shows the name; it's `main` unless you passed `--name`):
+Delete exactly what the deployment created, using its outputs (`az deployment sub list -o table` lists the names; it's `main` if you didn't pass `--name`):
 
 ```bash
 OUT=$(az deployment sub show --name <deployment-name> --query properties.outputs -o json)
@@ -276,7 +280,23 @@ if [ -n "$INITIATIVE_ID" ]; then
 fi
 ```
 
-If you redeployed with a different scope, prefix or initiative setting, repeat this for each earlier deployment. Deployment stacks clean up with `az stack sub delete --name foundry-governance --action-on-unmanage deleteResources`. With Terraform, run `terraform destroy`.
+Before you change the scope, prefix or initiative setting of an existing rollout, run this clean-up (or save the outputs), or deploy the new settings under a different `--name`; otherwise the old assignments stay in place, possibly still enforcing, and the new deployment's outputs no longer list them. If the outputs are already overwritten, find every assignment this template created from the `metadata.source` it stamps on each one:
+
+```bash
+# Lists assignments at the subscription and every resource group and resource below it
+az policy assignment list --scope /subscriptions/<subscription-id> --disable-scope-strict-match \
+  --query "[?metadata.source=='foundry-samples/06-foundry-governance'].{name:name, scope:scope, displayName:displayName}" -o table
+
+# Review the list, then delete them
+for id in $(az policy assignment list --scope /subscriptions/<subscription-id> --disable-scope-strict-match \
+    --query "[?metadata.source=='foundry-samples/06-foundry-governance'].id" -o tsv); do
+  az policy assignment delete --name "${id##*/}" --scope "${id%/providers/Microsoft.Authorization/policyAssignments/*}"
+done
+
+# Custom initiatives this template created
+az policy set-definition list --query "[?metadata.source=='foundry-samples/06-foundry-governance'].name" -o tsv
+```
+ Deployment stacks clean up with `az stack sub delete --name foundry-governance --action-on-unmanage deleteResources`. With Terraform, run `terraform destroy`.
 
 Deleting the assignments doesn't change RAI policies or project tool controls.
 
