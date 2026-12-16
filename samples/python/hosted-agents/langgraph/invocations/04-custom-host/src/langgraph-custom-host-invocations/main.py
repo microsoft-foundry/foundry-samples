@@ -18,7 +18,9 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
+from starlette.datastructures import Headers
 from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 from typing_extensions import TypedDict
 
 from langchain_azure_ai.agents.hosting import (
@@ -55,7 +57,29 @@ _request_location: ContextVar[Location | None] = ContextVar(
 
 
 def _parse_location(item: dict[str, Any]) -> Location:
-    return cast(Location, item["location"])
+    location = item.get("location")
+    if not isinstance(location, dict):
+        raise ValueError("Location item must include a 'location' object.")
+    label = location.get("label")
+    latitude = location.get("latitude")
+    longitude = location.get("longitude")
+    if (
+        not isinstance(label, str)
+        or not label.strip()
+        or isinstance(latitude, bool)
+        or not isinstance(latitude, (int, float))
+        or isinstance(longitude, bool)
+        or not isinstance(longitude, (int, float))
+    ):
+        raise ValueError(
+            "Location object must include non-empty string 'label' and numeric "
+            "'latitude' and 'longitude'."
+        )
+    return {
+        "label": label,
+        "latitude": float(latitude),
+        "longitude": float(longitude),
+    }
 
 
 def _temperature_unit(locale: str) -> Literal["celsius", "fahrenheit"]:
@@ -67,11 +91,15 @@ def _message_text(item: dict[str, Any]) -> str:
     content = item.get("content")
     if isinstance(content, str):
         return content
-    return "".join(
-        part["text"]
-        for part in cast(list[dict[str, Any]], content)
-        if part.get("type") == "input_text"
-    )
+    if isinstance(content, list):
+        return "".join(
+            part["text"]
+            for part in content
+            if isinstance(part, dict)
+            and part.get("type") == "input_text"
+            and isinstance(part.get("text"), str)
+        )
+    return ""
 
 
 @tool
@@ -183,31 +211,84 @@ def _build_graph(model: ChatOpenAI):
     return builder.compile(checkpointer=FoundryCheckpointSaver())
 
 
+class _RequestContextMiddleware:
+    """Scope custom locale and location context variables to each HTTP request."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        locale_token = _request_locale.set(
+            headers.get("x-client-user-locale", _DEFAULT_LOCALE)
+        )
+        location_token = _request_location.set(None)
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            _request_location.reset(location_token)
+            _request_locale.reset(locale_token)
+
+
 class LocationAwareInvocationsHostServer(
     InvocationsHostServer[AssistantState, AssistantState]
 ):
     """Parse custom request extensions into location-aware graph state."""
 
+    def __init__(self, graph: Any) -> None:
+        super().__init__(graph)
+        self.app.add_middleware(_RequestContextMiddleware)
+
     async def parse_request(self, request: Request) -> tuple[str, bool]:
-        data = await request.json()
+        try:
+            data = await request.json()
+        except Exception as exc:
+            raise ValueError("Request body must be valid JSON.") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Request body must be a JSON object.")
+
         raw_message = data.get("message")
         if isinstance(raw_message, str):
             message, stream = await super().parse_request(request)
             _request_location.set(None)
-        else:
+        elif isinstance(raw_message, list):
+            dict_items = [item for item in raw_message if isinstance(item, dict)]
             location_item = next(
-                item
-                for item in raw_message
-                if item.get("message_type") == "location"
+                (
+                    item
+                    for item in dict_items
+                    if item.get("message_type") == "location"
+                ),
+                None,
             )
             user_message = next(
-                item
-                for item in raw_message
-                if item.get("type") == "message" and item.get("role") == "user"
+                (
+                    item
+                    for item in dict_items
+                    if item.get("type") == "message" and item.get("role") == "user"
+                ),
+                None,
             )
+            if user_message is None:
+                raise ValueError(
+                    "List 'message' input must include a user message item."
+                )
             message = _message_text(user_message)
-            stream = bool(data.get("stream", False))
-            _request_location.set(_parse_location(location_item))
+            if not message.strip():
+                raise ValueError("User message content must be non-empty.")
+            stream = data.get("stream", False)
+            if not isinstance(stream, bool):
+                raise ValueError("Request body field 'stream' must be a boolean.")
+            _request_location.set(
+                _parse_location(location_item) if location_item is not None else None
+            )
+        else:
+            raise ValueError(
+                "Field 'message' must be a string or a list of message items."
+            )
 
         _request_locale.set(
             request.headers.get("x-client-user-locale", _DEFAULT_LOCALE)

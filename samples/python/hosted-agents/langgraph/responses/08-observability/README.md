@@ -1,6 +1,6 @@
 # What this sample demonstrates
 
-An **instrumented** [LangGraph](https://langchain-ai.github.io/langgraph/) agent hosted on Foundry over the **Responses protocol** using [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting). A single call to [`enable_auto_tracing()`](https://github.com/langchain-ai/langchain-azure/blob/main/libs/azure-ai/langchain_azure_ai/callbacks/tracers/auto_instrument.py) wires GenAI OpenTelemetry spans into every LangGraph node, LLM call, and tool invocation, with no per-call instrumentation code.
+An **instrumented** [LangGraph](https://langchain-ai.github.io/langgraph/) agent hosted on Foundry over the **Responses protocol** using [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting). It demonstrates how the hosted Responses server automatically emits [GenAI OpenTelemetry](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans, metrics, and logs for model calls and tool executions—both locally and when deployed to Foundry—without custom tracing boilerplate.
 
 ## How It Works
 
@@ -25,23 +25,18 @@ The graph factory is registered in `langgraph.json` and loaded by `langchain_azu
 
 ### Instrumentation
 
-LangGraph does not auto-enable tracing from environment variables alone — a code call is required. The sample makes this one call at startup:
+The stock `ResponsesHostServer` (`azure-ai-agentserver-core` + `microsoft-opentelemetry`) owns LangChain instrumentation, exporters, and Foundry span enrichment by default. No extra `enable_auto_tracing()` call or manual `TracerProvider` setup is required—do **not** also call `enable_auto_tracing()` or initialize a second `TracerProvider` under the hosted server, because composing both can duplicate model and tool spans. (Use `enable_auto_tracing()` only when running LangGraph standalone outside the Foundry hosted server.)
 
-```python
-from langchain_azure_ai.callbacks.tracers import enable_auto_tracing
-enable_auto_tracing()
-```
+The sample calls `logging.basicConfig(level=logging.INFO)` for standard application logging and relies on the host's built-in telemetry environment variables:
 
-This injects an `AzureAIOpenTelemetryTracer` into every LangChain `BaseCallbackManager` and into the LangGraph helper factories, so every node, LLM call, and tool invocation produces [GenAI semantic-convention](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans.
+| Variable | Default | Purpose |
+|---|---|---|
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` | Injected when hosted; unset locally | Export traces, metrics, and logs to Azure Monitor / Application Insights. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Unset | Export telemetry to an OTLP HTTP collector during local runs (when neither Azure Monitor nor OTLP is configured locally, the host exports spans to the terminal). |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `true` | Capture prompts, completions, and tool arguments/results on spans. Set to `false` in production (`azure.yaml` `env` for deployed runs or `.env` for local runs) to keep spans while omitting message/tool content. |
+| `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable OpenTelemetry entirely. |
 
-The sample sets two tracing toggles in [azure.yaml](azure.yaml):
-
-| Variable | Purpose |
-|---|---|
-| `OTEL_AUTO_CONFIGURE_AZURE_MONITOR` | Let `enable_auto_tracing()` configure the OpenTelemetry `TracerProvider` and Azure Monitor exporter itself, using `APPLICATIONINSIGHTS_CONNECTION_STRING`. |
-| `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` | Capture prompts, completions, and tool I/O on spans. |
-
-The `APPLICATIONINSIGHTS_CONNECTION_STRING` environment variable is injected when the agent is deployed to Foundry, so no extra setup is needed in hosted mode. To ship telemetry from a **local** run, you must set it yourself — either in `.env` (for `uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses`) or via `azd env set` (for `azd ai agent run`).
+The `APPLICATIONINSIGHTS_CONNECTION_STRING` environment variable is injected automatically when the agent is deployed to Foundry, so no extra setup is needed in hosted mode. To ship telemetry from a **local** run, set `APPLICATIONINSIGHTS_CONNECTION_STRING` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) in `.env` (for `uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses`) or via `azd env set` (for `azd ai agent run`).
 
 ## Option 1: Azure Developer CLI (`azd`)
 
@@ -168,7 +163,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ### Deploy to Foundry
 
-1. Open the Command Palette (`Ctrl+Shift+P`) and run **Foundry Toolkit: Deploy Hosted Agent**. The extension opens a **Deploy Hosted Agent** wizard and reads `agent.yaml` to auto-populate settings.
+1. Open the Command Palette (`Ctrl+Shift+P`) and run **Foundry Toolkit: Deploy Hosted Agent**. The extension opens a **Deploy Hosted Agent** wizard and reads `azure.yaml` to auto-populate settings.
 2. If prompted, complete **Foundry Project Setup** to select subscription and project.
 3. On the **Basics** tab, choose deployment method (**Code** or **Container**) and confirm the agent name.
 4. On **Review + Deploy**, confirm runtime details, pick **CPU and Memory** size, and click **Deploy**.

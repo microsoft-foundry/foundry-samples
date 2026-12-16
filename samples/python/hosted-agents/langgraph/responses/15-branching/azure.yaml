@@ -1,22 +1,45 @@
-name: langgraph-branching
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
 
 requiredVersions:
   azd: ">=1.27.1"
   extensions:
     azure.ai.agents: ">=1.0.0-beta.9"
+name: langgraph-branching
 
 infra:
   provider: microsoft.foundry
 
 services:
+  ai-project:
+    host: azure.ai.project
+    deployments:
+      - name: gpt-5.4-mini
+        model:
+          format: OpenAI
+          name: gpt-5.4-mini
+          version: "2026-03-17"
+        sku:
+          name: GlobalStandard
+          capacity: 10
   langchain-azure-branching-responses:
     project: src/langgraph-branching
     host: azure.ai.agent
+    metadata:
+      tags:
+        - AI Agent Hosting
+        - Responses Protocol
+        - LangGraph
+        - LangChain
+        - Branching
+        - Python
     language: python
     kind: hosted
     name: langchain-azure-branching-responses
+    displayName: LangGraph Branching (Responses)
     description: >
       A number-memory agent demonstrating branching, rewind, and regeneration.
+    uses:
+      - ai-project
     codeConfiguration:
       runtime: python_3_13
       entryPoint: main.py

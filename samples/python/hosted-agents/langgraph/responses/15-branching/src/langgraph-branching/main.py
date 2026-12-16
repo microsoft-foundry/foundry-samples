@@ -24,6 +24,7 @@ Then in another terminal::
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 
 from azure.ai.agentserver.core import AgentConfig
@@ -35,13 +36,8 @@ from langchain_azure_ai.agents.hosting import (
     FoundryCheckpointSaver,
     ResponsesHostServer,
 )
-from langchain_azure_ai.callbacks.tracers import enable_auto_tracing
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 load_dotenv()
 
@@ -69,13 +65,7 @@ def _build_chat_model() -> ChatOpenAI:
 
 async def main() -> None:
     """Start the branching host with a checkpointer for the current environment."""
-    if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        provider = TracerProvider()
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-        trace.set_tracer_provider(provider)
-        enable_auto_tracing()
-    else:
-        enable_auto_tracing(auto_configure_azure_monitor=True)
+    logging.basicConfig(level=logging.INFO)
 
     checkpointer = (
         FoundryCheckpointSaver(user_isolation=False)
