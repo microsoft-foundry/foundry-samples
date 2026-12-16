@@ -4,6 +4,8 @@ using Azure.AI.AgentServer.Core.Storage;
 using NUnit.Framework;
 using TravelAgents;
 
+#pragma warning disable AAAS004 // The tests exercise the experimental Foundry state store.
+
 namespace TravelSample.Tests;
 
 [NonParallelizable]

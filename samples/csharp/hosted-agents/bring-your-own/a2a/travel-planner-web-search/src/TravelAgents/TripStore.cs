@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure.AI.AgentServer.Core.Storage;
 
+#pragma warning disable AAAS004 // The Foundry state store is experimental; this sample stores trip plans with it.
+
 namespace TravelAgents;
 
 public sealed record TripRequirements(

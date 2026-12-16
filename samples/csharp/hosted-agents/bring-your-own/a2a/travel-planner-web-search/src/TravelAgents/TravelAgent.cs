@@ -8,6 +8,8 @@ using Azure.AI.AgentServer.Core;
 using Azure.AI.AgentServer.Core.Storage;
 using Microsoft.Extensions.AI;
 
+#pragma warning disable AAAS004 // The Foundry state store is experimental; this sample stores trip plans with it.
+
 namespace TravelAgents;
 
 public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> logger) : IAgentHandler
@@ -35,6 +37,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
                     string.Join("\n", result.Calls.Select(call => $"- {call.Agent}: `{call.TaskId}`"));
                 if (result.Plan is { } plan)
                     answer += $"\n\n### Verified saved plan\n- `{plan.PlanId}`: version {plan.Version}, status {plan.Status}. No booking was made.";
+                logger.LogInformation("A2A_PLAN_COMPLETED successful_delegations={Delegations}", result.Calls.Count);
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(result.Operations))], name: "trip-state", cancellationToken: ct);
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(result.Calls))], name: "specialist-calls", cancellationToken: ct);
             }
