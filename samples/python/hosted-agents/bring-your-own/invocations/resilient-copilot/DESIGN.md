@@ -221,6 +221,17 @@ content for the same ID is rejected before checking its delivery status.
 An absent ID is generated; an explicitly invalid value is rejected.
 The unfinished-input journal is bounded
 to 32 entries and 512 KiB of JSON; it is not an unbounded message queue.
+A full journal never blocks the turn that could drain it. A starting turn
+whose prompt finds no room (or finds older starts already waiting) parks it,
+durably and in arrival order, in a bounded `deferred_starts` list (16 entries,
+256 KiB). This applies to a steering-short-circuited turn, which cannot drain.
+A running turn first delivers the journal's backlog, then, after each idle
+that covers it, moves waiting starts into the freed room, oldest first, and
+delivers them before finishing. While starts wait, new native inputs get the
+"journal is full" rejection so they cannot overtake them. Only when the
+waiting list is full too is a start refused, visibly, with a "resend" error.
+An explicit cancel retires the invocation's own waiting start and keeps the
+others.
 Once a harness enters closing, further inputs use a framework-durable next
 turn instead of being sent to the closing subprocess. Concurrent inputs share
 one replacement reservation: its first claimant calls `task.start()`, and the

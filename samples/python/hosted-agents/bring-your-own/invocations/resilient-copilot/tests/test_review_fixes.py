@@ -2565,6 +2565,221 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
                     invocation_store.records["invocation"]["status"], "completed"
                 )
 
+    def _full_journal(self):
+        return {
+            "input_journal": [
+                {
+                    "input_id": name,
+                    "prompt": name,
+                    "mode": "enqueue",
+                    "status": "accepted",
+                    "invocation_id": "earlier-invocation",
+                }
+                for name in ("first", "second")
+            ]
+        }
+
+    async def test_full_journal_is_drained_before_the_turn_accepts_its_prompt(self):
+        # Inherited controls fill the journal. The running turn delivers them,
+        # and once their idle frees room it journals and delivers its own
+        # prompt, so the journal never holds more than its bound.
+        log = []
+        context = self.context(native_input_id="initial-input")
+        with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 2):
+            task = asyncio.create_task(
+                self.run_task(
+                    context=context,
+                    state=self._full_journal(),
+                    harness=QueueHarness,
+                    invocation_store=self.invocation_store,
+                    log=log,
+                )
+            )
+            try:
+                async def sent(count):
+                    while not (
+                        QueueHarness.instances
+                        and len(QueueHarness.instances[-1].sent) >= count
+                    ):
+                        await asyncio.sleep(0)
+
+                await asyncio.wait_for(sent(2), 2)
+                await QueueHarness.instances[-1].queue.put(None)  # backlog idle
+                await asyncio.wait_for(sent(3), 2)
+                await QueueHarness.instances[-1].queue.put(None)  # prompt idle
+                _, stream, state_store, _ = await asyncio.wait_for(task, 2)
+            finally:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(
+            QueueHarness.instances[-1].sent,
+            [("first", "enqueue"), ("second", "enqueue"), ("initial", "enqueue")],
+        )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "completed"
+        )
+        self.assertEqual(state_store.value["input_journal"], [])
+        self.assertLessEqual(
+            max(len(entry.split(":", 1)[1].split(",")) for entry in log), 2
+        )
+
+    async def test_short_circuited_turn_with_a_full_journal_defers_its_prompt(self):
+        # A short-circuited turn cannot drain the journal; its prompt waits
+        # durably for the turn that can, and a bounded wait list refuses
+        # visibly only once it is full too.
+        context = self.context(cancel=True, native_input_id="initial-input")
+        with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 2):
+            _, _, state_store, _ = await asyncio.wait_for(
+                self.run_task(
+                    context=context,
+                    state=self._full_journal(),
+                    harness=QueueHarness,
+                    invocation_store=self.invocation_store,
+                ),
+                2,
+            )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "superseded"
+        )
+        self.assertEqual(
+            [r["input_id"] for r in state_store.value["deferred_starts"]],
+            ["initial-input"],
+        )
+        self.assertEqual(len(state_store.value["input_journal"]), 2)
+
+        self.invocation_store = FakeInvocationStore()
+        with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 2), patch.object(
+            agent, "_MAX_DEFERRED_STARTS", 1
+        ), self.assertRaisesRegex(RuntimeError, "journal is full; resend"):
+            await asyncio.wait_for(
+                self.run_task(
+                    context=self.context(
+                        cancel=True,
+                        invocation_id="later-invocation",
+                        framework_input_id="later-framework-input",
+                        native_input_id="later-input",
+                    ),
+                    state=state_store.value,
+                    harness=QueueHarness,
+                    invocation_store=self.invocation_store,
+                ),
+                2,
+            )
+
+    def test_cancel_retires_only_its_own_deferred_start(self):
+        def start(owner):
+            return {
+                "input_id": owner,
+                "prompt": owner,
+                "mode": "enqueue",
+                "status": "deferred",
+                "invocation_id": owner,
+            }
+
+        state = {"deferred_starts": [start("invocation"), start("other-invocation")]}
+        agent._finalize_controls(state, "cancelled", invocation_id="invocation")
+        self.assertEqual(state["deferred_starts"], [start("other-invocation")])
+
+    async def test_next_running_turn_delivers_deferred_starts_in_arrival_order(self):
+        # Prompts left waiting by short-circuited turns are delivered after the
+        # backlog and before the running turn's own prompt.
+        state = self._full_journal()
+        state["deferred_starts"] = [
+            {
+                "input_id": "waiting",
+                "prompt": "waiting",
+                "mode": "enqueue",
+                "status": "deferred",
+                "invocation_id": "short-circuited-invocation",
+            }
+        ]
+        context = self.context(native_input_id="initial-input")
+        with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 2):
+            task = asyncio.create_task(
+                self.run_task(
+                    context=context,
+                    state=state,
+                    harness=QueueHarness,
+                    invocation_store=self.invocation_store,
+                )
+            )
+            try:
+                async def sent(count):
+                    while not (
+                        QueueHarness.instances
+                        and len(QueueHarness.instances[-1].sent) >= count
+                    ):
+                        await asyncio.sleep(0)
+
+                await asyncio.wait_for(sent(2), 2)
+                # A follow-up must not overtake the waiting starts.
+                with self.assertRaisesRegex(agent.InputRejectedError, "journal is full"):
+                    await asyncio.wait_for(
+                        agent.submit_native_input(
+                            "session", "late", "late follow-up", "enqueue"
+                        ),
+                        2,
+                    )
+                # A retry of the waiting start is acknowledged, not refused.
+                retry = await asyncio.wait_for(
+                    agent.submit_native_input("session", "waiting", "waiting", "enqueue"),
+                    2,
+                )
+                self.assertEqual(retry["status"], "deferred")
+                self.assertTrue(retry["deduplicated"])
+                self.assertEqual(retry["invocation_id"], "short-circuited-invocation")
+                await QueueHarness.instances[-1].queue.put(None)
+                await asyncio.wait_for(sent(4), 2)
+                await QueueHarness.instances[-1].queue.put(None)
+                _, _, state_store, _ = await asyncio.wait_for(task, 2)
+            finally:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(
+            [prompt for prompt, _mode in QueueHarness.instances[-1].sent],
+            ["first", "second", "waiting", "initial"],
+        )
+        self.assertEqual(state_store.value["input_journal"], [])
+        self.assertEqual(state_store.value["deferred_starts"], [])
+
+    async def test_superseded_turn_hands_its_deferred_prompt_to_the_next_turn(self):
+        class SteeredHarness(QueueHarness):
+            async def events(self):
+                while len(self.sent) < 2:
+                    await asyncio.sleep(0)
+                context.pending_input_count = 1
+                context.cancel.set()
+                while not self.abort.await_count:
+                    await asyncio.sleep(0)
+                if False:
+                    yield None
+
+        context = self.context(native_input_id="initial-input")
+        with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 2):
+            _, _, state_store, _ = await asyncio.wait_for(
+                self.run_task(
+                    context=context,
+                    state=self._full_journal(),
+                    harness=SteeredHarness,
+                    invocation_store=self.invocation_store,
+                ),
+                2,
+            )
+        self.assertEqual(
+            self.invocation_store.records["invocation"]["status"], "superseded"
+        )
+        # The delivered backlog is retired; the prompt still waits durably.
+        self.assertEqual(state_store.value["input_journal"], [])
+        self.assertEqual(
+            [
+                (entry["input_id"], entry["status"])
+                for entry in state_store.value["deferred_starts"]
+            ],
+            [("initial-input", "deferred")],
+        )
+
     async def test_explicit_cancel_keeps_controls_promised_by_other_invocations(self):
         # A superseded or interrupted invocation's undelivered controls are
         # promised to the next turn; cancelling that turn before it delivers

@@ -80,6 +80,11 @@ _CONFIG_ROOT = resolve_state_subdir("copilot-sessions")
 _SIMULATE_CRASH_AFTER_EVENTS = int(os.environ.get("SIMULATE_CRASH_AFTER_EVENTS", "-1"))
 _MAX_INPUT_JOURNAL_ENTRIES = 32
 _MAX_INPUT_JOURNAL_BYTES = 512 * 1024
+# Starts that found the journal full (or behind older such starts) wait here,
+# in arrival order, until a running turn has room. The SDK queues at most 9
+# steering starts, and these bounds keep the state well inside one item.
+_MAX_DEFERRED_STARTS = 16
+_MAX_DEFERRED_START_BYTES = 256 * 1024
 _READY_TIMEOUT_SECONDS = 15
 # A recovered lifetime numbers its events from recovery_count * stride, so a
 # replacement replica that lost the local replay file never reuses a cursor a
@@ -205,6 +210,11 @@ def _finalize_controls(
             for record in _input_journal(state)
             if inherited(record.get("invocation_id"), record.get("status"))
         ]
+        state["deferred_starts"] = [
+            record
+            for record in _deferred_starts(state)
+            if record.get("invocation_id") not in (None, invocation_id)
+        ]
         markers = _elicitations(state)
         for elicitation_id in [
             key
@@ -271,6 +281,43 @@ class ControlInterruptedError(SendInterruptedError):
     def __init__(self, message: str, receipt: dict[str, Any]) -> None:
         super().__init__(message)
         self.receipt = receipt
+
+
+def _journal_has_room(journal: list[dict[str, Any]], record: dict[str, Any]) -> bool:
+    """Whether *record* fits the journal's entry and byte bounds."""
+    unfinished = [entry for entry in journal if entry.get("status") != "covered"]
+    if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
+        return False
+    size = len(json.dumps([*journal, record], separators=(",", ":")).encode("utf-8"))
+    return size <= _MAX_INPUT_JOURNAL_BYTES
+
+
+def _deferred_starts(state: dict[str, Any]) -> list[dict[str, Any]]:
+    waiting = state.setdefault("deferred_starts", [])
+    if not isinstance(waiting, list) or not all(
+        isinstance(record, dict) for record in waiting
+    ):
+        raise ValueError("Durable deferred-start state is corrupt")
+    return waiting
+
+
+def _deferred_has_room(waiting: list[dict[str, Any]], record: dict[str, Any]) -> bool:
+    if len(waiting) >= _MAX_DEFERRED_STARTS:
+        return False
+    size = len(json.dumps([*waiting, record], separators=(",", ":")).encode("utf-8"))
+    return size <= _MAX_DEFERRED_START_BYTES
+
+
+def _admit_deferred_starts(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Move deferred starts, oldest first, into the journal while it has room."""
+    waiting = _deferred_starts(state)
+    journal = _input_journal(state)
+    admitted = []
+    while waiting and _journal_has_room(journal, {**waiting[0], "status": "accepted"}):
+        record = {**waiting.pop(0), "status": "accepted"}
+        journal.append(record)
+        admitted.append(record)
+    return admitted
 
 
 class _StartupStateConflict(Exception):
@@ -678,10 +725,11 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     break
 
                 journal = _input_journal(state)
+                waiting = _deferred_starts(state)
                 incoming_record = next(
                     (
                         record
-                        for record in journal
+                        for record in [*journal, *waiting]
                         if record.get("input_id") == incoming_input_id
                     ),
                     None,
@@ -693,17 +741,8 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     raise ValueError(
                         "input_id is already bound to a different prompt or mode"
                     )
+                changed = False
                 if incoming_record is None:
-                    unfinished = [
-                        record
-                        for record in journal
-                        if record.get("status") != "covered"
-                    ]
-                    if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
-                        raise RuntimeError(
-                            "Durable native-input journal is full; wait for the "
-                            "current Copilot turn to reach idle before retrying."
-                        )
                     incoming_record = {
                         "input_id": incoming_input_id,
                         "prompt": prompt,
@@ -711,17 +750,29 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                         "status": "accepted",
                         "invocation_id": inv_id,
                     }
-                    journal.append(incoming_record)
-                    journal_size = len(
-                        json.dumps(journal, separators=(",", ":")).encode("utf-8")
-                    )
-                    if journal_size > _MAX_INPUT_JOURNAL_BYTES:
-                        journal.pop()
+                    if not _journal_has_room([], incoming_record):
                         raise ValueError(
                             "Durable native-input journal would exceed 512 KiB; "
-                            "send a smaller input or wait for the current turn "
-                            "to reach idle."
+                            "send a smaller input."
                         )
+                    if waiting or not _journal_has_room(journal, incoming_record):
+                        # Inherited controls fill the journal (or older starts
+                        # already wait): only a running turn can drain them,
+                        # so this prompt waits, durably and in arrival order,
+                        # until one has room.
+                        incoming_record["status"] = "deferred"
+                        if not _deferred_has_room(waiting, incoming_record):
+                            raise RuntimeError(
+                                "Durable native-input journal is full; resend "
+                                "this input after the session's next turn has run."
+                            )
+                        waiting.append(incoming_record)
+                    else:
+                        journal.append(incoming_record)
+                    changed = True
+                if _admit_deferred_starts(state):
+                    changed = True
+                if changed:
                     await write_state(startup=True)
                 break
             except _StartupStateConflict:
@@ -849,6 +900,49 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     ),
                     None,
                 )
+                if record is None:
+                    waiting_record = next(
+                        (
+                            entry
+                            for entry in _deferred_starts(state)
+                            if entry.get("input_id") == request.input_id
+                        ),
+                        None,
+                    )
+                    if waiting_record is not None:
+                        # A retry of a start that is already durably waiting:
+                        # report it rather than refuse it.
+                        if (
+                            waiting_record.get("prompt") != request.prompt
+                            or waiting_record.get("mode") != request.mode
+                        ):
+                            error = InputRejectedError(
+                                "input_id is already bound to a different prompt or mode"
+                            )
+                            if not request.acknowledged.done():
+                                request.acknowledged.set_exception(error)
+                            return
+                        if not request.acknowledged.done():
+                            request.acknowledged.set_result(
+                                {
+                                    "status": "deferred",
+                                    "input_id": request.input_id,
+                                    "invocation_id": waiting_record.get("invocation_id"),
+                                    "task_id": task_id,
+                                    "deduplicated": True,
+                                }
+                            )
+                        return
+                if record is None and _deferred_starts(state):
+                    # Earlier starts wait for journal room; a later input must
+                    # not overtake them.
+                    error = InputRejectedError(
+                        "Durable native-input journal is full; wait for the "
+                        "current Copilot turn to reach idle before retrying."
+                    )
+                    if not request.acknowledged.done():
+                        request.acknowledged.set_exception(error)
+                    return
                 if record is not None and (
                     record.get("prompt") != request.prompt
                     or record.get("mode") != request.mode
@@ -1210,72 +1304,99 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 # Drain the stopping turn below.
                 pass
 
-            async for event in _events_until_stop_failure(harness.events(), watcher):
-                if ctx.cancel.is_set() or ctx.shutdown.is_set() or fenced.is_set():
-                    lease_lost()
-                    stop_seen = True
-                    stop_controls()
-                if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
-                    if slot.closing or not harness.claim_control(event):
+            while True:
+                async for event in _events_until_stop_failure(harness.events(), watcher):
+                    if ctx.cancel.is_set() or ctx.shutdown.is_set() or fenced.is_set():
+                        lease_lost()
+                        stop_seen = True
+                        stop_controls()
+                    if isinstance(event, (NativeInputRequest, ElicitationDecisionRequest)):
+                        if slot.closing or not harness.claim_control(event):
+                            continue
+                    if lease_lost() and isinstance(
+                        event,
+                        (
+                            TodoCheckpointRequest,
+                            TodoCheckpointDetectionFailure,
+                            ElicitationRequest,
+                        ),
+                    ):
+                        # The task's lease was lost: another execution may own the
+                        # snapshot and session state, so unblock the CLI without
+                        # writing or surfacing the request. The checkpoint is not
+                        # recorded and the question is answered "cancel"; the
+                        # owner's restored session raises it again.
+                        if not event.acknowledged.done():
+                            event.acknowledged.set_exception(
+                                HarnessClosingError("Copilot turn lost its task lease")
+                            )
                         continue
-                if lease_lost() and isinstance(
-                    event,
-                    (
-                        TodoCheckpointRequest,
-                        TodoCheckpointDetectionFailure,
-                        ElicitationRequest,
-                    ),
+                    if isinstance(event, TodoCheckpointRequest):
+                        try:
+                            await save_snapshot(live=True)
+                            state["todo_fingerprint"] = event.fingerprint
+                            await persist_state()
+                            await emit(
+                                {
+                                    "type": "todo_checkpoint",
+                                    "fingerprint": event.fingerprint,
+                                }
+                            )
+                        except _LeaseLostError as exc:
+                            if not event.acknowledged.done():
+                                event.acknowledged.set_exception(exc)
+                        except BaseException as exc:
+                            if not event.acknowledged.done():
+                                event.acknowledged.set_exception(exc)
+                            raise
+                        else:
+                            if not event.acknowledged.done():
+                                event.acknowledged.set_result(None)
+                        continue
+                    if isinstance(event, TodoCheckpointDetectionFailure):
+                        if not event.acknowledged.done():
+                            event.acknowledged.set_exception(event.error)
+                        raise event.error
+                    if isinstance(event, ElicitationRequest):
+                        try:
+                            await process_elicitation_request(event)
+                        except _LeaseLostError:
+                            pass  # its ack already carries the error
+                        continue
+                    if isinstance(event, NativeInputRequest):
+                        await process_native_input(event)
+                        continue
+                    if isinstance(event, ElicitationDecisionRequest):
+                        await process_elicitation(event)
+                        continue
+                    await emit(_event_payload(event))
+                    _maybe_crash(seq, enabled=not recovered)
+                if (
+                    not _deferred_starts(state)
+                    or ctx.cancel.is_set()
+                    or ctx.shutdown.is_set()
+                    or ctx.timeout_exceeded
+                    or fenced.is_set()
                 ):
-                    # The task's lease was lost: another execution may own the
-                    # snapshot and session state, so unblock the CLI without
-                    # writing or surfacing the request. The checkpoint is not
-                    # recorded and the question is answered "cancel"; the
-                    # owner's restored session raises it again.
-                    if not event.acknowledged.done():
-                        event.acknowledged.set_exception(
-                            HarnessClosingError("Copilot turn lost its task lease")
+                    break
+                # The backlog reached its idle, which covers it: retire it, then
+                # admit the waiting starts (oldest first) and drain again.
+                _finalize_controls(state, "completed", invocation_id=inv_id)
+                admitted = _admit_deferred_starts(state)
+                if not admitted:
+                    raise RuntimeError(
+                        "Durable native-input journal is still full after its "
+                        "backlog was delivered; resend the waiting inputs later."
+                    )
+                await persist_state()
+                try:
+                    for record in admitted:
+                        await harness.send(
+                            record["prompt"], mode=record["mode"], causal_idle=True
                         )
-                    continue
-                if isinstance(event, TodoCheckpointRequest):
-                    try:
-                        await save_snapshot(live=True)
-                        state["todo_fingerprint"] = event.fingerprint
-                        await persist_state()
-                        await emit(
-                            {
-                                "type": "todo_checkpoint",
-                                "fingerprint": event.fingerprint,
-                            }
-                        )
-                    except _LeaseLostError as exc:
-                        if not event.acknowledged.done():
-                            event.acknowledged.set_exception(exc)
-                    except BaseException as exc:
-                        if not event.acknowledged.done():
-                            event.acknowledged.set_exception(exc)
-                        raise
-                    else:
-                        if not event.acknowledged.done():
-                            event.acknowledged.set_result(None)
-                    continue
-                if isinstance(event, TodoCheckpointDetectionFailure):
-                    if not event.acknowledged.done():
-                        event.acknowledged.set_exception(event.error)
-                    raise event.error
-                if isinstance(event, ElicitationRequest):
-                    try:
-                        await process_elicitation_request(event)
-                    except _LeaseLostError:
-                        pass  # its ack already carries the error
-                    continue
-                if isinstance(event, NativeInputRequest):
-                    await process_native_input(event)
-                    continue
-                if isinstance(event, ElicitationDecisionRequest):
-                    await process_elicitation(event)
-                    continue
-                await emit(_event_payload(event))
-                _maybe_crash(seq, enabled=not recovered)
+                        await persist_input_delivery(record)
+                except SendInterruptedError:
+                    pass  # they stay journaled as accepted; the outcome decides
 
         # Classify how the turn ended. A signal already raised when the drain
         # ended stopped this turn even if the watcher had not run yet; nothing

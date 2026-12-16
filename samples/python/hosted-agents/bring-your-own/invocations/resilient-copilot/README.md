@@ -117,7 +117,9 @@ generated only when the field is absent; explicit empty or non-string values
 are rejected. Reusing an ID with a different prompt or mode is rejected even
 while the original input is still accepted but not delivered. The unfinished-input
 journal is bounded to 32 entries and 512 KiB of JSON; wait for work to finish before
-submitting more when that bound is reached.
+submitting more when that bound is reached. A start that finds the journal full is
+not lost: it waits, in arrival order, until a running turn has drained the backlog,
+and a retry of it returns a `deferred` receipt.
 
 The initial input is journaled before the harness becomes ready. Copilot creates
 its workspace database lazily, so an early delivery receipt is not a session
