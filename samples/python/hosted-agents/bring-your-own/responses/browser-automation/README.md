@@ -85,6 +85,8 @@ Both browser automation samples publish `browser-automation-tools` as the defaul
 
 If you reuse an existing model deployment, set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to its deployment name so the agent uses that deployment at runtime.
 
+For container-mode and BYO-AKS deployments, initialize with `azd ai agent init --deploy-mode container -t ./browser-automation/azure.yaml`. If your chat model deployment lives on a separate Azure OpenAI or Foundry resource outside the BYO-AKS Foundry account, set `azd env set AZURE_OPENAI_ENDPOINT "https://<external-openai>.openai.azure.com"` and grant **Cognitive Services OpenAI User** on that external resource to the hosted agent's runtime identity; the agent routes Responses calls to `AZURE_OPENAI_ENDPOINT` while keeping `ToolboxClient` bound to `FOUNDRY_PROJECT_ENDPOINT`.
+
 ## Option 2: VS Code
 
 Install the Foundry Toolkit and Python extensions. After initialization, select the generated virtual environment and press **F5** to run the agent and open Agent Inspector.

@@ -52,6 +52,7 @@ services:
     env:
       PYTHONNOUSERSITE: "1"
       AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}
       OPTIMIZATION_LOCAL_DIR: .agent_configs
     container:
       resources:

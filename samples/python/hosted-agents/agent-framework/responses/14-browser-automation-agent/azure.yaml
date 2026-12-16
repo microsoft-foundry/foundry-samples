@@ -44,6 +44,7 @@ services:
     env:
       PYTHONNOUSERSITE: "1"
       AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME=gpt-6-sol}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}
       TOOLBOX_NAME: browser-automation-tools
     container:
       resources:
