@@ -19,38 +19,44 @@ a concierge system prompt. The LLM decides when to call the delegation tool. See
 ### Delegation over A2A (the key part)
 
 Delegation tools are loaded at startup from a Foundry **Toolbox** over MCP using
-[`langchain-mcp-adapters`](https://github.com/langchain-ai/langchain-mcp-adapters):
+`langchain_azure_ai.tools.AzureAIProjectToolbox` (backed by
+[`langchain-mcp-adapters`](https://github.com/langchain-ai/langchain-mcp-adapters)):
 
 ```python
-client = MultiServerMCPClient({
-    "a2a-delegation": {
-        "transport": "streamable_http",
-        "url": f"{project_endpoint}/toolboxes/{toolbox_name}/mcp?api-version=v1",
-        "auth": _ToolboxAuth(token_provider),  # fresh Entra token per request
-    }
-})
-tools = await client.get_tools()
+async with AzureAIProjectToolbox(
+    project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+    toolbox_name=os.environ["TOOLBOX_NAME"],
+    credential=credential,
+) as toolbox:
+    tools = await toolbox.get_tools()
 ```
 
 The toolbox itself is declared **declaratively** in
 [azure.yaml](azure.yaml), not in code:
 
 ```yaml
-resources:
-  - kind: connection
-    name: math-expert-a2a
+services:
+  math-expert-a2a:
+    host: azure.ai.connection
+    uses:
+      - ai-project
     category: RemoteA2A
+    target: '${a2a_executor_endpoint}'   # the executor's A2A endpoint
     authType: UserEntraToken
     audience: https://ai.azure.com
-    target: "{{ a2a_executor_endpoint }}"   # the executor's A2A endpoint
     metadata:
       AgentCardPath: /agentCard/v1.0
-  - kind: toolbox
-    name: a2a-delegation-tools
+  a2a-delegation-tools:
+    host: azure.ai.toolbox
+    uses:
+      - ai-project
+      - math-expert-a2a
+    description: Toolbox exposing the math-expert A2A executor agent.
     tools:
       - type: a2a_preview
         name: math_expert
-        project_connection_id: math-expert-a2a
+        description: Delegates arithmetic and math questions to the math-expert A2A agent.
+        connection: math-expert-a2a
         agent_card_path: agentCard/v1.0
 ```
 

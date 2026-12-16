@@ -17,14 +17,14 @@ It shows how one hosted agent can call another.
 
 - **Executor (incoming A2A)** — the agent *code* is a plain LangGraph Responses
   agent. A2A is added **declaratively** in
-  [`a2a-executor/azure.yaml`](a2a-executor/azure.yaml) via `agent_endpoint`
-  (adds the `a2a` protocol) + `agent_card` (the discovery document). `azd deploy`
+  [`a2a-executor/azure.yaml`](a2a-executor/azure.yaml) via `agentEndpoint`
+  (adds the `a2a` protocol) + `agentCard` (the discovery document). `azd deploy`
   applies both at agent create time — no setup script.
 - **Caller (outgoing A2A)** — declares a `RemoteA2A` **connection** pointing at
   the executor's A2A endpoint plus a **toolbox** with an `a2a_preview` tool, both
   in [`a2a-caller/azure.yaml`](a2a-caller/azure.yaml). At
-  runtime the container loads the toolbox over MCP
-  (`langchain-mcp-adapters` → `MultiServerMCPClient`) and hands the
+  runtime the container loads the toolbox over MCP via
+  `AzureAIProjectToolbox` (backed by `langchain-mcp-adapters`) and hands the
   `math_expert` tool to LangGraph.
 
 ## Scaffolding into an azd project
@@ -114,15 +114,15 @@ Invoke-RestMethod -Uri "$ep/agents/math-expert/endpoint/protocols/a2a/agentCard/
 
 ## Requirements
 
-- azd `azure.ai.agents` extension **>= 0.1.30** (declarative `agent_endpoint` /
-  `agent_card`). Validated with **0.1.37-preview**.
+- `azd` **>= 1.27.1** and the `azure.ai.agents` extension **>= 1.0.0-beta.9**
+  (declarative `agentEndpoint` / `agentCard`).
 - A region with Foundry hosted agents + Responses (e.g. `northcentralus`).
 
 ## A2A protocol version
 
 Foundry serves both A2A **v1.0** (recommended) and **v0.3** on the same base
 path (`…/endpoint/protocols/a2a`); the agent card you fetch selects the version.
-The executor authors its `agent_card` once and Foundry projects it into both the
+The executor authors its `agentCard` once and Foundry projects it into both the
 v1.0 and v0.3 card shapes. This sample's caller targets **v1.0** — its connection
 `AgentCardPath` and toolbox `agent_card_path` point at `agentCard/v1.0`, so the
 delegation tool negotiates v1.0 end to end. To target v0.3 instead, change both
