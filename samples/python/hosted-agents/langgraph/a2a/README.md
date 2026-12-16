@@ -103,8 +103,8 @@ stores that value in the active `azd` environment while `azure.yaml` retains
 
 ```bash
 # Enter the scaffolded project, remove the template's v1.0 AgentCardPath / agent_card_path
-# overrides for Foundry auto-discovery (and adjust connection auth if non-Foundry) in azure.yaml,
-# then provision and deploy the caller
+# overrides in azure.yaml by default (set an explicit path only for custom card locations;
+# adjust connection auth if non-Foundry), then provision and deploy the caller
 cd concierge
 azd up
 

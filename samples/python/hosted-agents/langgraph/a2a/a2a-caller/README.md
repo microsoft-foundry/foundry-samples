@@ -91,10 +91,11 @@ pair is migrated to native A2A v1.0).
 
 ### Compatible target prerequisites
 
-Because `a2a-caller/azure.yaml` configures the `RemoteA2A` connection with
+By default, `a2a-caller/azure.yaml` configures the `RemoteA2A` connection with
 `authType: UserEntraToken` and `audience: https://ai.azure.com` alongside
-`type: a2a_preview` (A2A v0.3), your target must accept delegated Microsoft
-Entra ID tokens for `https://ai.azure.com` and support A2A **v0.3**. One
+`type: a2a_preview` (A2A v0.3), so using the manifest's default auth requires
+an A2A **v0.3** target that accepts delegated Microsoft Entra ID tokens for
+`https://ai.azure.com`. One
 concrete compatible target is a **non-hosted Microsoft Foundry agent** (for
 example, a Foundry prompt agent) with
 [incoming A2A enabled](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/enable-agent-to-agent-endpoint):
@@ -118,11 +119,15 @@ example, a Foundry prompt agent) with
   the manifest template currently sets prototype v1.0 overrides
   (`metadata.AgentCardPath: /agentCard/v1.0` and `agent_card_path: agentCard/v1.0`)
   alongside `type: a2a_preview` (v0.3), remove those explicit card-path
-  overrides in your scaffolded `azure.yaml` before running `azd up` when
-  targeting a non-hosted Foundry agent (you can verify the target's v0.3 card
-  directly at `<target-base-url>/agentCard/v0.3`). Specify an explicit card
-  path only when targeting an external A2A v0.3 server whose card is hosted at
-  a custom path.
+  overrides in your scaffolded `azure.yaml` by default before running `azd up`
+  (this applies to both non-hosted Foundry targets — whose v0.3 card you can
+  verify directly at `<target-base-url>/agentCard/v0.3` — and external A2A v0.3
+  servers serving the standard `/.well-known/agent-card.json` path). Specify an
+  explicit card path only when targeting an external A2A v0.3 server whose card
+  is hosted at a custom (non-default) location. If an external target requires
+  authentication to read its agent card, also set
+  `send_credentials_for_agent_card: true` on the `a2a_preview` tool (see
+  [Credentials for the agent card request](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-to-agent-authentication#credentials-for-the-agent-card-request)).
 
 From an empty directory (or a sibling directory outside any existing `azd`
 project):
@@ -131,8 +136,8 @@ project):
 # Scaffold the caller; paste your compatible A2A v0.3 target base URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
-# Remove the template's v1.0 AgentCardPath / agent_card_path overrides for Foundry auto-discovery
-# (and adjust connection auth if non-Foundry) in azure.yaml before deploying
+# Remove the template's v1.0 AgentCardPath / agent_card_path overrides in azure.yaml by default
+# (set an explicit path only for custom card locations; adjust connection auth if non-Foundry)
 azd up
 ```
 
@@ -142,8 +147,8 @@ Or in PowerShell:
 # Scaffold the caller; paste your compatible A2A v0.3 target base URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
-# Remove the template's v1.0 AgentCardPath / agent_card_path overrides for Foundry auto-discovery
-# (and adjust connection auth if non-Foundry) in azure.yaml before deploying
+# Remove the template's v1.0 AgentCardPath / agent_card_path overrides in azure.yaml by default
+# (set an explicit path only for custom card locations; adjust connection auth if non-Foundry)
 azd up
 ```
 
@@ -151,10 +156,11 @@ The caller manifest references `${a2a_executor_endpoint}` in the connection
 `target`. During `azd ai agent init`, `azd` prompts for `a2a_executor_endpoint`
 and stores your value in the active `azd` environment while `azure.yaml`
 retains `${a2a_executor_endpoint}` — enter the URL of your independently
-provisioned A2A v0.3 target agent (and remove the template's v1.0
-`AgentCardPath` / `agent_card_path` overrides for Foundry automatic card
-discovery, or configure the custom card path required by an external A2A v0.3
-server).
+provisioned A2A v0.3 target agent, remove the template's v1.0 `AgentCardPath` /
+`agent_card_path` overrides in `azure.yaml` by default (for both Foundry
+automatic card discovery and standard `/.well-known/agent-card.json` external
+targets), and specify an explicit card path only for an external server with a
+custom card location.
 
 ## Try it
 
