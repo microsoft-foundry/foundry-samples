@@ -37,8 +37,9 @@ if (-not $env:AZURE_SEARCH_ENDPOINT) {
 }
 
 # Derive the Azure OpenAI endpoint from the Foundry project endpoint when unset.
-if (-not $env:AZURE_OPENAI_ENDPOINT -and $env:FOUNDRY_PROJECT_ENDPOINT) {
-    $env:AZURE_OPENAI_ENDPOINT = ($env:FOUNDRY_PROJECT_ENDPOINT -replace '/api/projects/.*$', '')
+$projectEndpoint = if ($env:FOUNDRY_PROJECT_ENDPOINT) { $env:FOUNDRY_PROJECT_ENDPOINT } else { $env:AZURE_AI_PROJECT_ENDPOINT }
+if (-not $env:AZURE_OPENAI_ENDPOINT -and $projectEndpoint) {
+    $env:AZURE_OPENAI_ENDPOINT = (($projectEndpoint -replace '\.services\.ai\.azure\.com(/api/projects/.*)?/*$', '.openai.azure.com') -replace '/api/projects/.*$', '')
 }
 
 Write-Host "Provisioning the Foundry IQ knowledge base..."

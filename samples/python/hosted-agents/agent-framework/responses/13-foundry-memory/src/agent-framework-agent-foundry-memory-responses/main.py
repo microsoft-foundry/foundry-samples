@@ -68,10 +68,14 @@ async def main() -> None:
         memory_provider = FoundryMemoryProvider(
             project_client=client.project_client,
             memory_store_name=memory_store_name,
-            # Scope memories by user id, so each user that interacts with the agent
-            # has their own isolated memories in the store (assuming those users are
-            # granted access). `{{userId}}` is a special placeholder that the hosting
-            # infrastructure will replace with the actual user id at runtime.
+            # Start memory extraction immediately after each turn (instead of the
+            # default 300-second debounce) so follow-up sessions recall new facts promptly.
+            update_delay=0,
+            # Note: `/memory_stores` resolves `{{$userId}}` from the Bearer token on the
+            # store request (`<oid>_<tid>`). Locally under user credentials this isolates
+            # per developer; inside a hosted container using ManagedIdentityCredential it
+            # resolves to the agent's instance identity unless per-request `x-agent-user-id`
+            # scoping is configured.
             scope="{{$userId}}",
         )
         context_providers.append(memory_provider)

@@ -30,8 +30,9 @@ if [ -z "$AZURE_SEARCH_ENDPOINT" ]; then
 fi
 
 # Derive the Azure OpenAI endpoint from the Foundry project endpoint when unset.
-if [ -z "$AZURE_OPENAI_ENDPOINT" ] && [ -n "$FOUNDRY_PROJECT_ENDPOINT" ]; then
-  export AZURE_OPENAI_ENDPOINT="$(printf '%s' "$FOUNDRY_PROJECT_ENDPOINT" | sed -E 's#/api/projects/.*$##')"
+PROJECT_ENDPOINT="${FOUNDRY_PROJECT_ENDPOINT:-$AZURE_AI_PROJECT_ENDPOINT}"
+if [ -z "$AZURE_OPENAI_ENDPOINT" ] && [ -n "$PROJECT_ENDPOINT" ]; then
+  export AZURE_OPENAI_ENDPOINT="$(printf '%s' "$PROJECT_ENDPOINT" | sed -E 's#\.services\.ai\.azure\.com(/api/projects/.*)?/*$#.openai.azure.com#; s#/api/projects/.*$##')"
 fi
 
 echo "Provisioning the Foundry IQ knowledge base..."

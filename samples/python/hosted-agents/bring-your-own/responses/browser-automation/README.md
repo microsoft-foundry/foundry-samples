@@ -81,6 +81,10 @@ azd ai agent invoke --new-session "Open https://example.com and report the page 
 
 The `postdeploy` hook assigns the browser role required by the configured project or hosted-agent identity.
 
+Both browser automation samples publish `browser-automation-tools` as the default version for that toolbox name and share the `browserautomation` project connection name. When testing both samples, use a dedicated test project or reuse only a connection and toolbox version that you verified belong to this test.
+
+If you reuse an existing model deployment, set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to its deployment name so the agent uses that deployment at runtime.
+
 ## Option 2: VS Code
 
 Install the Foundry Toolkit and Python extensions. After initialization, select the generated virtual environment and press **F5** to run the agent and open Agent Inspector.

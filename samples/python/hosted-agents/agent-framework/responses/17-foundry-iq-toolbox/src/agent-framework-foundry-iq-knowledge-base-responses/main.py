@@ -34,9 +34,12 @@ async def main():
         client=client,
         instructions=(
             "You are a helpful assistant. Use the knowledge base tool to answer "
-            "user questions. If the knowledge base doesn't contain the answer, "
-            "respond with 'I don't know'. When you use information from the "
-            "knowledge base, include citations to the retrieved sources."
+            "user questions. Answer only when the knowledge base tool output "
+            "includes retrieved source references; if no matching source citations "
+            "are returned or the sources don't answer the question, respond with "
+            "'I don't know' and do not answer from general model knowledge. When "
+            "you use information from the knowledge base, include citations to "
+            "the retrieved sources."
         ),
         tools=toolbox,
         # History will be managed by the hosting infrastructure, thus there

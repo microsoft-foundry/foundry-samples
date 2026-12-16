@@ -77,6 +77,10 @@ azd deploy
 
 On Linux or macOS, make the generated hook scripts executable before provisioning. The `postprovision` hook creates the Playwright connection and toolbox; the `postdeploy` hook assigns browser access to the configured project Identity or hosted agent identity.
 
+Both browser automation samples publish `browser-automation-tools` as the default version for that toolbox name and share the `browserautomation` project connection name. When testing both samples, use a dedicated test project or reuse only a connection and toolbox version that you verified belong to this test.
+
+If you reuse an existing model deployment, set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to its deployment name so the agent uses that deployment at runtime.
+
 ## Browser lifecycle
 
 Agent Framework discovers the browser tools through MCP `tools/list`. The agent uses the discovered tools to create and close sessions, reusing the returned `browserSessionId` for follow-up work. Live-view URLs are emitted by application code so their signed fragments are not changed by the model.
