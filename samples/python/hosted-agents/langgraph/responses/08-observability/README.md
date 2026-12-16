@@ -1,6 +1,6 @@
 # What this sample demonstrates
 
-An **instrumented** [LangGraph](https://langchain-ai.github.io/langgraph/) agent hosted on Foundry over the **Responses protocol** using [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting). It demonstrates how the hosted Responses server automatically emits [GenAI OpenTelemetry](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans for agent runs, model calls, and tool executions (including LLM GenAI events), alongside host-configured metrics and application logging—both locally and when deployed to Foundry—without custom tracing boilerplate.
+An **instrumented** [LangGraph](https://langchain-ai.github.io/langgraph/) agent hosted on Foundry over the **Responses protocol** using [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting). It demonstrates how the hosted Responses server automatically emits [GenAI OpenTelemetry](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans for agent runs, model calls, and tool executions, alongside host-configured metrics and standard Python application logging—both locally and when deployed to Foundry—without custom tracing boilerplate.
 
 ## How It Works
 
@@ -32,9 +32,11 @@ The sample calls `logging.basicConfig(level=logging.INFO)` for standard applicat
 | Variable | Default | Purpose |
 |---|---|---|
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Injected when hosted; unset locally | Export traces, metrics, and logs to Azure Monitor / Application Insights. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Unset | Export telemetry to an OTLP HTTP collector during local runs (when neither Azure Monitor nor OTLP is configured locally, the host exports spans to the terminal). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Unset | Export traces and metrics to an OTLP HTTP collector during local runs (standard Python application logs continue to appear in the terminal; when neither Azure Monitor nor OTLP is configured locally, the host exports spans to the terminal). |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `true` | Capture prompts, completions, and tool arguments/results on spans. Set to `false` in production (`azure.yaml` `env` for deployed runs or `.env` for local runs) to keep spans while omitting message/tool content. |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable OpenTelemetry entirely. |
+
+> **Note on LLM GenAI events:** In the pinned telemetry stack, GenAI LLM events are disabled by default (when enabled, they are emitted as separate OpenTelemetry log records rather than span attributes).
 
 The `APPLICATIONINSIGHTS_CONNECTION_STRING` environment variable is injected automatically when the agent is deployed to Foundry, so no extra setup is needed in hosted mode. To ship telemetry from a **local** run to Application Insights, set `APPLICATIONINSIGHTS_CONNECTION_STRING` in `src/langgraph-observability-responses/.env` (for `uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses`) or via `azd env set` (for `azd ai agent run`). For a local OTLP collector, set `OTEL_EXPORTER_OTLP_ENDPOINT` in `src/langgraph-observability-responses/.env` or your shell environment (note that `azd ai agent run` forwards `APPLICATIONINSIGHTS_CONNECTION_STRING` and the service `env` map, so to pass `OTEL_EXPORTER_OTLP_ENDPOINT` from `azd env`, map `OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT}` under the service `env` in `azure.yaml`).
 

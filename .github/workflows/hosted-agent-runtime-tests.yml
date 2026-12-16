@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'samples/python/hosted-agents/langgraph/invocations/04-custom-host/src/**'
+      - 'samples/python/hosted-agents/langgraph/responses/05-workflows/src/**'
       - 'samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/src/**'
       - '.github/scripts/runtime-tests/test_langgraph_sample_lifecycle.py'
       - '.github/workflows/hosted-agent-runtime-tests.yml'

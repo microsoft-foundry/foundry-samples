@@ -100,8 +100,10 @@ keep graph checkpoints in Foundry State Store.
 
 ## Prerequisites
 
-- An existing Microsoft Foundry project with a deployed chat model. This
-  sample reuses that project and model; it does not provision them.
+- An existing Microsoft Foundry project with a deployed chat model. The
+  walkthrough below reuses that project and deployment (`azure.yaml` also
+  declares a `gpt-5.4-mini` deployment for `azd provision` if you provision a
+  new project instead).
 - **Python 3.13** and **[uv 0.11.7](https://docs.astral.sh/uv/getting-started/installation/)**,
   matching the hosted runtime and dependency-policy tooling.
 - The project's HTTPS endpoint, its full ARM resource ID for deployment, and
