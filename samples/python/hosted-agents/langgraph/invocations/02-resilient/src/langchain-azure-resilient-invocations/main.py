@@ -45,23 +45,23 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import signal
 from typing import Annotated, Any, TypedDict
 
 from azure.ai.agentserver.responses import ResponsesServerOptions
-from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain_azure_ai.agents.hosting import (
     FoundryCheckpointSaver,
     InvocationsHostServer,
 )
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
@@ -94,7 +94,6 @@ def _install_otel_langgraph_callback_compatibility() -> None:
             )
 
 
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 _SENSITIVE_TOOLS = {"book_trip"}
 _SYSTEM_PROMPT = """You are a concise trip-planning assistant.
 For a trip request, first call search_flights and search_hotels to gather options.
@@ -115,18 +114,13 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 
 
-def build_real_model() -> BaseChatModel:
-    deployment = os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"]
-    credential = DefaultAzureCredential()
-    project = AIProjectClient(
-        endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"].rstrip("/"),
-        credential=credential,
-    )
-    openai_client = project.get_openai_client()
-    return ChatOpenAI(
-        model=deployment,
-        base_url=str(openai_client.base_url),
-        api_key=get_bearer_token_provider(credential, _AZURE_AI_SCOPE),
+def build_real_model(
+    credential: DefaultAzureCredential | None = None,
+) -> AzureAIOpenAIApiChatModel:
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        credential=credential or DefaultAzureCredential(),
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "gpt-5.4-mini",
         streaming=True,
         use_responses_api=True,
         output_version="responses/v1",
@@ -311,15 +305,22 @@ def build_graph(checkpointer, model: BaseChatModel):
 async def amain() -> None:
     # Resilient handlers are re-invoked after a crash. Keep durable workflow
     # data in graph state and make every node's external effects idempotent.
+    logging.basicConfig(level=logging.INFO)
     _install_otel_langgraph_callback_compatibility()
     options = ResponsesServerOptions(
         resilient_background=True,
         steerable_conversations=env_bool("STEERABLE_CONVERSATIONS"),
     )
-    checkpointer = FoundryCheckpointSaver(user_isolation=True)
-    graph = build_graph(checkpointer, build_real_model())
-    server = InvocationsHostServer(graph, options=options)
-    await server.run_async(port=int(os.environ.get("PORT", "8088")))
+    with DefaultAzureCredential() as credential:
+        model = build_real_model(credential)
+        with model.root_client:
+            async with (
+                model.root_async_client,
+                FoundryCheckpointSaver(user_isolation=True) as checkpointer,
+            ):
+                graph = build_graph(checkpointer, model)
+                server = InvocationsHostServer(graph, options=options)
+                await server.run_async(port=int(os.environ.get("PORT", "8088")))
 
 
 if __name__ == "__main__":

@@ -167,13 +167,7 @@ azd ai agent invoke "Read the quarterly report I just uploaded and summarize the
 
 ### Azure OpenAI Permission Denied (401)
 
-If you see an error like:
-
-```
-Error calling Azure OpenAI: Error code: 401 - {'error': {'code': 'PermissionDenied', 'message': 'The principal <principal-id> lacks the required data action Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action to perform POST /openai/deployments/{deployment-id}/chat/completions operation.'}}
-```
-
-This sample uses its own LangChain (`ChatOpenAI`) client to call the project's Chat Completions endpoint directly, so the agent's managed identity needs the **Foundry User** role on the project — an ["Agent access beyond defaults"](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-permissions#agent-access-beyond-defaults) case:
+If you see a `401` `PermissionDenied` error indicating that `<principal-id>` lacks the required data action to call the project's OpenAI/Responses endpoint, this sample uses `AzureAIOpenAIApiChatModel` to call the project's OpenAI/Responses endpoint directly, so the agent's managed identity needs the **Foundry User** role on the project — an ["Agent access beyond defaults"](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-permissions#agent-access-beyond-defaults) case:
 
 - **Foundry User**
 

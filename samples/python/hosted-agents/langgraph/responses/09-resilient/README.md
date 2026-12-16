@@ -79,7 +79,7 @@ Create `src/langchain-azure-resilient-responses/.env`:
 
 ```dotenv
 FOUNDRY_PROJECT_ENDPOINT="https://<account>.services.ai.azure.com/api/projects/<project>"
-AZURE_AI_MODEL_DEPLOYMENT_NAME="gpt-4.1-mini"
+AZURE_AI_MODEL_DEPLOYMENT_NAME="gpt-5.4-mini"
 ```
 
 ### Start the host
@@ -297,8 +297,8 @@ Local checkpoints remain beneath `${AGENTSERVER_STATE_ROOT}/state_stores`.
 
 See the [parent deployment guide](../../README.md#deploying-the-agent-to-foundry)
 for the common hosted-agent workflow. This directory is an independent `azd`
-project. Its [azure.yaml](azure.yaml) defines both regular and steerable
-Responses services.
+project. Its [azure.yaml](azure.yaml) defines a single steerable Responses
+service (`langchain-azure-resilient-responses-steerable`).
 
 Install `azd` and authenticate:
 
@@ -309,12 +309,13 @@ azd auth login
 Create a local deployment configuration from the committed template:
 
 ```powershell
-Copy-Item .\src\langchain-azure-resilient-responses\.env.example .\.env
+Copy-Item .\src\langchain-azure-resilient-responses\.env.example .\src\langchain-azure-resilient-responses\.env
 ```
 
-Replace the placeholders in `.env`. To use an existing Foundry project,
-uncomment and set `FOUNDRY_PROJECT_ENDPOINT` and `AZURE_AI_PROJECT_ID`; its
-configured model deployment must already exist.
+Replace the placeholders in `src\langchain-azure-resilient-responses\.env`.
+To use an existing Foundry project, uncomment and set
+`FOUNDRY_PROJECT_ENDPOINT` and `AZURE_AI_PROJECT_ID`; its configured model
+deployment must already exist.
 
 Create and select a new `azd` environment:
 
@@ -330,7 +331,8 @@ azd env list
 azd env select <environment-name>
 ```
 
-Import `.env` into the selected `azd` environment:
+Import `src\langchain-azure-resilient-responses\.env` into the selected `azd`
+environment:
 
 ```powershell
 azd env set --file .\src\langchain-azure-resilient-responses\.env
@@ -344,9 +346,9 @@ azd provision
 azd deploy
 ```
 
-If `.env` targets an existing Foundry project, do not run `azd provision`.
-The project and selected model deployment must already exist; deploy the agents
-directly:
+If `src\langchain-azure-resilient-responses\.env` targets an existing Foundry
+project, do not run `azd provision`. The project and selected model deployment
+must already exist; deploy the agent directly:
 
 ```powershell
 azd deploy
