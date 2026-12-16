@@ -9,8 +9,9 @@ over the Responses protocol, using
 Delegation tools are loaded at startup from a Foundry **Toolbox** over MCP via
 `langchain_azure_ai.tools.AzureAIProjectToolbox`. The toolbox (declared in
 azure.yaml) exposes an `a2a_preview` tool that proxies calls to a
-remote A2A-compatible agent — the sibling `a2a-executor` math expert — through a
-`RemoteA2A` connection. The LLM decides when to delegate.
+remote A2A-compatible agent through a `RemoteA2A` connection (the sibling
+`a2a-executor` is the intended target once migrated to Foundry's native A2A
+protocol). The LLM decides when to delegate.
 
 Conversation state is managed server-side by the platform via
 `previous_response_id` — no application-side session storage is needed.

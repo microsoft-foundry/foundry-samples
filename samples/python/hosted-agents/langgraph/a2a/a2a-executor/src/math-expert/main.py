@@ -8,7 +8,7 @@ over the Responses protocol, using
 
 This container serves the Responses protocol (`/responses`) only and does not
 implement native A2A passthrough routes (`POST /a2a` or
-`/.well-known/agent-card.json`). Its pre-existing `azure.yaml` declares
+`GET /a2a/.well-known/agent-card.json`). Its pre-existing `azure.yaml` declares
 `agentEndpoint` (`responses`, `a2a`) and `agentCard`; migrating the executor to
 Foundry's native A2A v1.0 passthrough contract is tracked separately from this
 LangGraph SDK alignment.

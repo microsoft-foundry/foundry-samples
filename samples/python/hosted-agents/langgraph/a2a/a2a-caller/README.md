@@ -14,7 +14,11 @@ This is the **caller** half of the A2A pair.
 > manifest declares `type: a2a_preview` (documented by Foundry as A2A **v0.3** —
 > see [Agent-to-Agent tool](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/agent-to-agent))
 > with `agentCard/v1.0` metadata, and `a2a-executor` hosts a Responses-only
-> container without native A2A passthrough routes (`POST /a2a`). See the
+> container without native A2A passthrough routes (`POST /a2a`,
+> `GET /a2a/.well-known/agent-card.json`). To run `concierge` end to end today,
+> point it at an **independently provisioned A2A v0.3 target** whose card path
+> matches your connection and toolbox configuration (and adjust
+> `AgentCardPath` / `agent_card_path` if needed). See the
 > [parent README](../README.md#a2a-protocol-version) for the current hosted A2A
 > contract.
 
@@ -81,24 +85,13 @@ managed server-side by the platform via `previous_response_id`.
 
 ## Scaffolding into an azd project
 
-The caller depends on the executor's *live* A2A endpoint, so the executor is
-provisioned **first**, then the caller is pointed at the real endpoint. This
-keeps everything within documented azd behavior — no placeholder, no two-phase
-re-provision, no hook. Full steps are in the [parent README](../README.md);
-in short:
+The caller depends on an already-provisioned **A2A v0.3** target endpoint (do
+**not** wire it to the Responses-only sibling `math-expert` endpoint until the
+pair is migrated to native A2A v1.0). From an empty directory (or a sibling
+directory outside any existing `azd` project):
 
 ```bash
-# 1. Scaffold + deploy the executor
-azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-executor/azure.yaml
-cd math-expert
-azd up
-
-# 2. Capture its real A2A endpoint
-endpoint=$(azd env get-value FOUNDRY_PROJECT_ENDPOINT)
-echo "$endpoint/agents/math-expert/endpoint/protocols/a2a/"
-
-# 3. Scaffold + deploy the caller in a sibling directory (select the existing Foundry project and paste the value above at the a2a_executor_endpoint prompt)
-cd ..
+# Scaffold + deploy the caller; paste your independently provisioned A2A v0.3 target URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
 azd up
@@ -107,17 +100,7 @@ azd up
 Or in PowerShell:
 
 ```powershell
-# 1. Scaffold + deploy the executor
-azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-executor/azure.yaml
-cd math-expert
-azd up
-
-# 2. Capture its real A2A endpoint
-$endpoint = azd env get-value FOUNDRY_PROJECT_ENDPOINT
-"$endpoint/agents/math-expert/endpoint/protocols/a2a/"
-
-# 3. Scaffold + deploy the caller in a sibling directory (select the existing Foundry project and paste the value above at the a2a_executor_endpoint prompt)
-cd ..
+# Scaffold + deploy the caller; paste your independently provisioned A2A v0.3 target URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
 azd up
@@ -126,18 +109,13 @@ azd up
 The caller manifest references `${a2a_executor_endpoint}` in the connection
 `target`. During `azd ai agent init`, `azd` prompts for `a2a_executor_endpoint`
 and stores your value in the active `azd` environment while `azure.yaml`
-retains `${a2a_executor_endpoint}` — so paste the target agent's
-*already-provisioned* A2A endpoint (Step 2).
-
-> **Why provision-first?** The executor's A2A endpoint contains the Foundry
-> account name, a non-deterministic resource token that does not exist until the
-> project is provisioned. Standing the target agent up first gives you a real
-> URL to enter during `azd ai agent init`, so no placeholder or two-phase
-> environment update is needed.
+retains `${a2a_executor_endpoint}` — enter the URL of your independently
+provisioned A2A v0.3 target agent (and align `AgentCardPath` /
+`agent_card_path` in `azure.yaml` with that target's agent card path).
 
 ## Try it
 
-After `azd up` completes with a compatible A2A target endpoint, from the
+After `azd up` completes against a compatible A2A v0.3 target endpoint, from the
 `concierge/` directory:
 
 ```bash
