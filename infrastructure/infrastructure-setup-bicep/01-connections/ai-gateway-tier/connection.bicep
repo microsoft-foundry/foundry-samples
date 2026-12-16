@@ -13,7 +13,7 @@
   once from the hub (it is intentionally NOT emitted as a deployment output):
 
     az rest --method post \
-      --url "https://management.azure.com<hub-gateway-resource-id>/apiKeys/default/listSecrets?api-version=2026-09-01-preview" \
+      --url "https://management.azure.com<hub-gateway-resource-id>/apiKeys/default/listSecrets?api-version=2026-11-01" \
       --query primaryKey -o tsv
 
   Verified against the same connection shape as the all-in-one AI Gateway tier

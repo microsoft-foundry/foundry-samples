@@ -7,13 +7,13 @@
 # ============================================================================
 
 data "azapi_resource" "gateway" {
-  type                   = "Microsoft.ApiManagement/aigateways@2025-09-01-preview"
+  type                   = "Microsoft.ApiManagement/aigateways@2026-11-01"
   resource_id            = var.gateway_id
   response_export_values = ["properties.frontend.defaultHostname"]
 }
 
 ephemeral "azapi_resource_action" "gateway_key" {
-  type                   = "Microsoft.ApiManagement/aigateways/apiKeys@2025-09-01-preview"
+  type                   = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
   resource_id            = "${var.gateway_id}/apiKeys/${var.api_key_name}"
   action                 = "listSecrets"
   method                 = "POST"

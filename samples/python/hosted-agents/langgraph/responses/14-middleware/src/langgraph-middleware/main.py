@@ -15,14 +15,6 @@ from langchain_azure_ai.agents.hosting import (
     ResponsesHostServer,
 )
 from langchain_openai import ChatOpenAI
-from langgraph.graph.state import CompiledStateGraph
-
-
-def _create_host(graph: CompiledStateGraph) -> ResponsesHostServer:
-    """Use the stock host as the sole LangChain instrumentation owner."""
-    os.environ.setdefault("AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED", "false")
-    os.environ.setdefault("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "false")
-    return ResponsesHostServer(graph)
 
 
 async def main() -> None:
@@ -54,7 +46,7 @@ async def main() -> None:
                 FoundryCheckpointSaver() as checkpointer,
             ):
                 graph = build_agent(model, checkpointer)
-                await _create_host(graph).run_async(
+                await ResponsesHostServer(graph).run_async(
                     port=int(os.environ.get("PORT", "8088"))
                 )
 

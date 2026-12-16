@@ -196,7 +196,7 @@ module "ai_gateway" {
 ## the agent's project to the gateway.
 ##
 ephemeral "azapi_resource_action" "gateway_key" {
-  type                   = "Microsoft.ApiManagement/aigateways/apiKeys@2025-09-01-preview"
+  type                   = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
   resource_id            = module.ai_gateway.api_key_id
   action                 = "listSecrets"
   method                 = "POST"
