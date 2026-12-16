@@ -18,7 +18,7 @@ from langchain_azure_ai.agents.hosting import ResponsesHostServer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite import AsyncSqliteStore
 from langmem import create_manage_memory_tool, create_search_memory_tool
-from model import build_chat_model
+from model import build_chat_model, get_api_key
 from sqlite_conversation_chain_store import SqliteConversationChainStore
 from sqlite_response_store import SqliteResponseStore
 
@@ -48,7 +48,7 @@ async def main() -> None:
     async with AsyncExitStack() as stack:
         credential = (
             None
-            if os.environ.get("AZURE_AI_API_KEY")
+            if get_api_key()
             else stack.enter_context(DefaultAzureCredential())
         )
         model = build_chat_model(credential)
