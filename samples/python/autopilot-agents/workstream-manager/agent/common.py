@@ -110,7 +110,9 @@ async def _save_meeting_changes(
     turn: WorkstreamTurnState,
     before: WorkstreamState,
     after: WorkstreamState,
-) -> bool:
+    *,
+    write: bool = True,
+) -> WorkstreamState | None:
     occurrence_updates = {
         key: value.model_copy(deep=True)
         for key, value in after.occurrences.items()
@@ -125,7 +127,7 @@ async def _save_meeting_changes(
         )
     }
     if not occurrence_updates and not evidence_updates:
-        return False
+        return None
     async with _state_lock:
         await turn.instance.load(context, force=True)
         current = load_workstream_state(turn)
@@ -162,5 +164,6 @@ async def _save_meeting_changes(
             if key not in dropped:
                 current.meeting_evidence.setdefault(key, evidence)
         trim_meeting_state(current)
-        await _write_state(context, turn, current)
-    return True
+        if write:
+            await _write_state(context, turn, current)
+    return current

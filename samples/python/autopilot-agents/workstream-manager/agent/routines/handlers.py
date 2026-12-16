@@ -147,7 +147,7 @@ async def handle_routine(
             logger.warning("Ignoring report event without an enabled owned schedule.")
             return
         report = await _prepare_report(
-            context, state, model, meetings=meetings,
+            context, turn, before, state, model, meetings=meetings,
             window=window, focus=schedule.focus,
         )
     await _save_meeting_changes(context, turn, before, state)

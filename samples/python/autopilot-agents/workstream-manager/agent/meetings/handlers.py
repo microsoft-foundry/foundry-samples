@@ -135,6 +135,8 @@ class MeetingHandlers:
 
 async def _prepare_report(
     context: TurnContext,
+    turn: WorkstreamTurnState,
+    before: WorkstreamState,
     state: WorkstreamState,
     model: AsyncOpenAI,
     *,
@@ -156,6 +158,14 @@ async def _prepare_report(
                 workiq,
                 MeetingEvidenceExtractor(model, _settings()[1]),
             ).refresh_pending(pending)
-    return await ReportBuilder(model, _settings()[1]).build(
-        state, window=window, focus=focus,
-    )
+    builder = ReportBuilder(model, _settings()[1])
+    report = await builder.build(state, window=window, focus=focus)
+    saved = await _save_meeting_changes(context, turn, before, state, write=False)
+    # Send only evidence the saved notes will keep; the caller saves after this.
+    if saved is not None and any(
+        saved.meeting_evidence.get(key) != item
+        for key, item in state.meeting_evidence.items()
+        if window.start <= item.ended_at < window.end
+    ):
+        report = await builder.build(saved, window=window, focus=focus)
+    return report

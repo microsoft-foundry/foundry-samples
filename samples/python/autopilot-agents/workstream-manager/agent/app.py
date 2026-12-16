@@ -455,7 +455,7 @@ async def handle_direct_message(
         try:
             async with project_clients() as (_, model):
                 report = await _prepare_report(
-                    context, state, model, meetings=meetings,
+                    context, turn, before, state, model, meetings=meetings,
                     window=window, focus=intent.focus,
                 )
         except RateLimitError:
