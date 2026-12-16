@@ -55,7 +55,7 @@ services:
     uses:
       - ai-project
     category: RemoteA2A
-    target: '${a2a_executor_endpoint}'   # the executor's A2A endpoint
+    target: '${a2a_executor_endpoint}'   # independently provisioned target's A2A base URL
     authType: UserEntraToken
     audience: https://ai.azure.com
     metadata:
@@ -87,22 +87,52 @@ managed server-side by the platform via `previous_response_id`.
 
 The caller depends on an already-provisioned **A2A v0.3** target endpoint (do
 **not** wire it to the Responses-only sibling `math-expert` endpoint until the
-pair is migrated to native A2A v1.0). From an empty directory (or a sibling
-directory outside any existing `azd` project):
+pair is migrated to native A2A v1.0).
+
+### Compatible target prerequisites
+
+Because `a2a-caller/azure.yaml` configures the `RemoteA2A` connection with
+`authType: UserEntraToken` and `audience: https://ai.azure.com` alongside
+`type: a2a_preview` (A2A v0.3), your target must accept delegated Microsoft
+Entra ID tokens for `https://ai.azure.com` and support A2A **v0.3**. One
+concrete compatible target is a **non-hosted Microsoft Foundry agent** (for
+example, a Foundry prompt agent) with
+[incoming A2A enabled](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/enable-agent-to-agent-endpoint):
+
+- **Target URL (`a2a_executor_endpoint`):** Use the target agent's A2A base
+  path:
+  `https://{account}.services.ai.azure.com/api/projects/{project}/agents/{agent}/endpoint/protocols/a2a`.
+- **Authentication:** Ensure the delegated Microsoft Entra calling identity has
+  permission to invoke the target Foundry agent (for example, the **Foundry
+  Agent Consumer** or **Foundry User** role on the target project). If you
+  target a non-Foundry A2A v0.3 server with a different auth mechanism (such as
+  API key or OAuth), update `authType` and `audience` in `azure.yaml` to match
+  — see [Agent2Agent (A2A) authentication](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-to-agent-authentication)
+  and [Create an A2A connection](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/agent-to-agent#create-an-a2a-connection).
+- **Agent card discovery:** The manifest template currently sets
+  `metadata.AgentCardPath: /agentCard/v1.0` and `agent_card_path: agentCard/v1.0`.
+  Before running `azd up`, update those values in your scaffolded `azure.yaml`
+  to match your target's A2A v0.3 card path (for a non-hosted Foundry agent,
+  `/agentCard/v0.3` and `agentCard/v0.3`).
+
+From an empty directory (or a sibling directory outside any existing `azd`
+project):
 
 ```bash
-# Scaffold + deploy the caller; paste your independently provisioned A2A v0.3 target URL at the a2a_executor_endpoint prompt
+# Scaffold the caller; paste your compatible A2A v0.3 target base URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
+# Update AgentCardPath / agent_card_path (and authType/audience if non-Foundry) in azure.yaml before deploying
 azd up
 ```
 
 Or in PowerShell:
 
 ```powershell
-# Scaffold + deploy the caller; paste your independently provisioned A2A v0.3 target URL at the a2a_executor_endpoint prompt
+# Scaffold the caller; paste your compatible A2A v0.3 target base URL at the a2a_executor_endpoint prompt
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 cd concierge
+# Update AgentCardPath / agent_card_path (and authType/audience if non-Foundry) in azure.yaml before deploying
 azd up
 ```
 

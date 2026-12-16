@@ -74,15 +74,25 @@ azd ai agent invoke math-expert "What is 15 multiplied by 23?"
 
 ### Caller (`a2a-caller`) — Scaffold and deploy against a compatible A2A v0.3 target
 
-Ensure you already have an independently provisioned **A2A v0.3** target
-endpoint whose card path matches the caller's `RemoteA2A` connection and
-`a2a_preview` tool configuration (do **not** point `concierge` at the
-Responses-only `math-expert` endpoint above). From a parent workspace directory
-(outside `math-expert/`, because adopting a unified `azure.yaml` creates a
-dedicated `concierge/` directory):
+Ensure you already have a compatible **A2A v0.3** target endpoint (do **not**
+point `concierge` at the Responses-only `math-expert` endpoint above). Because
+`a2a-caller/azure.yaml` uses `authType: UserEntraToken` with
+`audience: https://ai.azure.com` and `type: a2a_preview` (A2A v0.3), one
+concrete compatible target is a **non-hosted Foundry agent** (such as a prompt
+agent) with [incoming A2A enabled](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/enable-agent-to-agent-endpoint)
+and access granted to the delegated calling identity (for example, **Foundry
+Agent Consumer** or **Foundry User**), using its A2A base path
+`https://{account}.services.ai.azure.com/api/projects/{project}/agents/{agent}/endpoint/protocols/a2a`.
+See [`a2a-caller/README.md`](a2a-caller/README.md#compatible-target-prerequisites)
+for authentication and `AgentCardPath` / `agent_card_path` (`/agentCard/v0.3`)
+alignment details before deploying.
+
+From a parent workspace directory outside `math-expert/` (if you just ran the
+executor walkthrough above and are still inside `math-expert/`, run `cd ..`
+first — adopting a unified `azure.yaml` creates a dedicated `concierge/`
+directory):
 
 ```bash
-cd ..
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 ```
 
@@ -92,7 +102,8 @@ stores that value in the active `azd` environment while `azure.yaml` retains
 `${a2a_executor_endpoint}`).
 
 ```bash
-# Provision the RemoteA2A connection + toolbox and deploy the caller
+# Enter the scaffolded project, align AgentCardPath / agent_card_path (e.g. /agentCard/v0.3)
+# and connection auth in azure.yaml if needed, then provision and deploy the caller
 cd concierge
 azd up
 
