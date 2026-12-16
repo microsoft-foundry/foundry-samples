@@ -16,7 +16,8 @@ Optional environment variables:
 
     PORT               optional, defaults to 8088
     FOUNDRY_PROJECT_ENDPOINT required project endpoint for the model.
-    AZURE_AI_MODEL_DEPLOYMENT_NAME required model deployment name.
+    AZURE_AI_MODEL_DEPLOYMENT_NAME optional model deployment name
+                                   (defaults to gpt-5.4-mini when unset or empty).
 
 ``FoundryCheckpointSaver`` persists LangGraph checkpoints in Foundry State Store
 when hosted and automatically uses a local file-backed store otherwise.

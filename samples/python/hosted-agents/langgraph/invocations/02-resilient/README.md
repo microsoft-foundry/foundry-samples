@@ -289,7 +289,7 @@ and use durable stores for any additional application state.
 | `AGENTSERVER_STATE_ROOT`         | `~/.agentserver` | Local durable task, invocation, protocol-event, and LangGraph checkpoint state.   |
 | `STEERABLE_CONVERSATIONS`        | `false`          | Enable server-side active-turn steering support.                                  |
 | `FOUNDRY_PROJECT_ENDPOINT`       | None             | Required Foundry project endpoint.                                                |
-| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | None             | Required Foundry model deployment name.                                           |
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | `gpt-5.4-mini`   | Foundry model deployment name (defaults to `gpt-5.4-mini` when unset or empty; set it if your deployment uses another name). |
 
 Hosted checkpoint items use Foundry State Store's default 30-day sliding TTL.
 Local checkpoints remain beneath `${AGENTSERVER_STATE_ROOT}/state_stores`.
@@ -307,10 +307,12 @@ Install `azd` and authenticate:
 azd auth login
 ```
 
-Create a local deployment configuration from the committed template:
+Create a local deployment configuration from the committed template if you do not already have `src\langchain-azure-resilient-invocations\.env` (if you already created it for local runs, reuse that file and add any missing deployment values):
 
 ```powershell
-Copy-Item .\src\langchain-azure-resilient-invocations\.env.example .\src\langchain-azure-resilient-invocations\.env
+if (-not (Test-Path .\src\langchain-azure-resilient-invocations\.env)) {
+  Copy-Item .\src\langchain-azure-resilient-invocations\.env.example .\src\langchain-azure-resilient-invocations\.env
+}
 ```
 
 Replace the placeholders in `src\langchain-azure-resilient-invocations\.env`.
@@ -329,7 +331,7 @@ how you switch away from another currently selected environment:
 
 ```powershell
 azd env list
-azd env select <environment-name>
+azd env select '<environment-name>'
 ```
 
 Import `src\langchain-azure-resilient-invocations\.env` into the selected `azd`

@@ -13,6 +13,7 @@ and keyed by ``agent_session_id`` (wired by the host into
 from __future__ import annotations
 
 import ast
+import math
 import operator
 import os
 from datetime import datetime, timezone
@@ -40,26 +41,53 @@ _UNARY_OPS = {
     ast.UAdd: operator.pos,
     ast.USub: operator.neg,
 }
+_MAX_EXPRESSION_LENGTH = 256
+_MAX_AST_NODES = 64
+_MAX_RESULT_DIGITS = 100
+_MAX_ABS_VALUE = 10**_MAX_RESULT_DIGITS
 _MAX_EXPONENT = 1000
+
+
+def _validate_number(value: object) -> int | float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
+        raise ValueError("Result must be a finite real number")
+    if abs(value) > _MAX_ABS_VALUE:
+        raise ValueError("Numeric value exceeds limit")
+    return value
 
 
 def _eval_math_node(node: ast.AST) -> int | float:
     if isinstance(node, ast.Expression):
         return _eval_math_node(node.body)
-    if (
-        isinstance(node, ast.Constant)
-        and isinstance(node.value, (int, float))
-        and not isinstance(node.value, bool)
-    ):
-        return node.value
+    if isinstance(node, ast.Constant):
+        return _validate_number(node.value)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
-        return _UNARY_OPS[type(node.op)](_eval_math_node(node.operand))
+        return _validate_number(_UNARY_OPS[type(node.op)](_eval_math_node(node.operand)))
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
         left = _eval_math_node(node.left)
         right = _eval_math_node(node.right)
-        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
-            raise ValueError("Exponent too large")
-        return _BINARY_OPS[type(node.op)](left, right)
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > _MAX_EXPONENT:
+                raise ValueError("Exponent too large")
+            if left < 0 and isinstance(right, float) and not right.is_integer():
+                raise ValueError("Complex results are not supported")
+            if left == 0 and right < 0:
+                raise ZeroDivisionError("0.0 cannot be raised to a negative power")
+            if left != 0 and right * math.log10(abs(left)) > _MAX_RESULT_DIGITS + 1:
+                raise ValueError("Power result exceeds limit")
+        elif isinstance(node.op, ast.Mult):
+            if (
+                left != 0
+                and right != 0
+                and math.log10(abs(left)) + math.log10(abs(right))
+                > _MAX_RESULT_DIGITS + 1
+            ):
+                raise ValueError("Multiplication result exceeds limit")
+        return _validate_number(_BINARY_OPS[type(node.op)](left, right))
     raise ValueError(f"Unsupported expression element: {type(node).__name__}")
 
 
@@ -76,7 +104,14 @@ def calculator(
 ) -> str:
     """Evaluate a simple math expression and return the result."""
     try:
-        tree = ast.parse(expression, mode="eval")
+        cleaned = expression.strip()
+        if not cleaned:
+            raise ValueError("Expression cannot be empty")
+        if len(cleaned) > _MAX_EXPRESSION_LENGTH:
+            raise ValueError("Expression too long")
+        tree = ast.parse(cleaned, mode="eval")
+        if sum(1 for _ in ast.walk(tree)) > _MAX_AST_NODES:
+            raise ValueError("Expression too complex")
         return str(_eval_math_node(tree))
     except Exception as exc:
         return f"Error: {exc}"
