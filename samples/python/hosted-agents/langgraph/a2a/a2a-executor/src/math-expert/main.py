@@ -1,16 +1,17 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-"""LangGraph math-expert agent with incoming A2A (Responses protocol).
+"""LangGraph math-expert agent (Responses protocol).
 
 Hosts a LangGraph agent built with `langchain.agents.create_agent` on Foundry
 over the Responses protocol, using
 `langchain_azure_ai.agents.hosting.ResponsesHostServer`.
 
-Incoming A2A is declared in azure.yaml via `agentEndpoint` + `agentCard`, so
-`azd deploy` exposes this agent over A2A (in addition to Responses). Other
-Foundry agents (e.g. the sibling `a2a-caller`) can then reach it through
-Foundry's A2A endpoint. The agent code itself stays a plain Responses agent —
-A2A is added declaratively by the platform, not in code.
+This container serves the Responses protocol (`/responses`) only and does not
+implement native A2A passthrough routes (`POST /a2a` or
+`/.well-known/agent-card.json`). Its pre-existing `azure.yaml` declares
+`agentEndpoint` (`responses`, `a2a`) and `agentCard`; migrating the executor to
+Foundry's native A2A v1.0 passthrough contract is tracked separately from this
+LangGraph SDK alignment.
 
 Conversation state is managed server-side by the platform via
 `previous_response_id` — no application-side session storage is needed.

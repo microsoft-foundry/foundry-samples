@@ -3,10 +3,20 @@
 A [LangGraph](https://langchain-ai.github.io/langgraph/) concierge agent hosted
 on Foundry over the **Responses protocol** using
 [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting),
-that **delegates specialist questions to a remote A2A agent** — the sibling
-[`a2a-executor`](../a2a-executor/README.md) math expert.
+showing how to load a Foundry Toolbox over MCP via `AzureAIProjectToolbox` to
+delegate specialist questions to a remote A2A agent.
 
 This is the **caller** half of the A2A pair.
+
+> [!IMPORTANT]
+> Deployed end-to-end A2A delegation against the sibling
+> [`a2a-executor`](../a2a-executor/README.md) is currently **unverified**: this
+> manifest declares `type: a2a_preview` (documented by Foundry as A2A **v0.3** —
+> see [Agent-to-Agent tool](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/agent-to-agent))
+> with `agentCard/v1.0` metadata, and `a2a-executor` hosts a Responses-only
+> container without native A2A passthrough routes (`POST /a2a`). See the
+> [parent README](../README.md#a2a-protocol-version) for the current hosted A2A
+> contract.
 
 ## How it works
 
@@ -113,22 +123,23 @@ cd concierge
 azd up
 ```
 
-The caller manifest declares an `a2a_executor_endpoint` parameter. At init,
-`azd ai agent init` writes whatever you type into the connection `target` in
-`azure.yaml` **verbatim** — so paste the executor's *already-provisioned*
-endpoint (Step 2). Because it already exists, it is a real, working URL.
+The caller manifest references `${a2a_executor_endpoint}` in the connection
+`target`. During `azd ai agent init`, `azd` prompts for `a2a_executor_endpoint`
+and stores your value in the active `azd` environment while `azure.yaml`
+retains `${a2a_executor_endpoint}` — so paste the target agent's
+*already-provisioned* A2A endpoint (Step 2).
 
 > **Why provision-first?** The executor's A2A endpoint contains the Foundry
 > account name, a non-deterministic resource token that does not exist until the
-> project is provisioned. azd also does **not** expand `${...}` inside
-> `config.connections.target`. Standing the executor up first means the value
-> you paste is real, so no placeholder or two-phase patch is needed.
+> project is provisioned. Standing the target agent up first gives you a real
+> URL to enter during `azd ai agent init`, so no placeholder or two-phase
+> environment update is needed.
 
 ## Try it
 
-After both `azd up` runs complete, from the `concierge/` directory:
+After `azd up` completes with a compatible A2A target endpoint, from the
+`concierge/` directory:
 
 ```bash
 azd ai agent invoke concierge "What is 15 multiplied by 23?"
-# -> "15 multiplied by 23 is 345." (computed by the remote math expert)
 ```
