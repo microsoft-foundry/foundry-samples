@@ -93,7 +93,7 @@ def _build_chat_model(
     return AzureAIOpenAIApiChatModel(
         project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
         credential=credential,
-        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "gpt-5.4-mini"),
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "gpt-5.4-mini",
         use_responses_api=True,
         output_version="responses/v1",
         # LangGraph manages message history instead of the model service.
