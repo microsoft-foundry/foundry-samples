@@ -83,6 +83,13 @@ class BlobCredentialTests(unittest.IsolatedAsyncioTestCase):
                 checkpointer = checkpoint_scope.__aenter__.return_value
                 tools = [MagicMock()]
                 model = MagicMock()
+                model.root_client = MagicMock()
+                model.root_client.__exit__.return_value = False
+                model.root_async_client = MagicMock()
+                model.root_async_client.__aenter__ = AsyncMock(
+                    return_value=model.root_async_client
+                )
+                model.root_async_client.__aexit__ = AsyncMock(return_value=False)
                 graph = MagicMock()
                 export_tool = MagicMock()
                 host = MagicMock()
@@ -97,9 +104,13 @@ class BlobCredentialTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     patch.object(
                         main, "FoundryCheckpointSaver", return_value=checkpoint_scope
-                    ),
-                    patch.object(main, "load_tools", new=AsyncMock(return_value=tools)),
-                    patch.object(main, "build_chat_model", return_value=model),
+                    ) as checkpoint_factory,
+                    patch.object(
+                        main, "load_tools", new=AsyncMock(return_value=tools)
+                    ) as load_tools_mock,
+                    patch.object(
+                        main, "build_chat_model", return_value=model
+                    ) as build_model,
                     patch.object(
                         main, "create_report_export_tool", return_value=export_tool
                     ) as create_export,
@@ -113,12 +124,17 @@ class BlobCredentialTests(unittest.IsolatedAsyncioTestCase):
                             await main.main()
                     else:
                         await main.main()
+                    checkpoint_factory.assert_called_once_with(user_isolation=True)
+                    load_tools_mock.assert_awaited_once_with(credential)
+                    build_model.assert_called_once_with(credential)
                     main_host.assert_called_once_with(graph)
                     create_export.assert_called_once_with(credential)
                     build.assert_called_once_with(
                         model, checkpointer, tools, export_tool
                     )
                     host.run_async.assert_awaited_once_with(port=8091)
+                    model.root_client.__exit__.assert_called_once()
+                    model.root_async_client.__aexit__.assert_awaited_once()
                     credential_scope.__exit__.assert_called_once()
                     checkpoint_scope.__aexit__.assert_awaited_once()
 
