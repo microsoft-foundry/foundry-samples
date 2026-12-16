@@ -50,7 +50,8 @@ so each manifest is scaffolded into its own `azd` project directory with
 `azd ai agent init -m <manifest>`. Because of the protocol mismatch noted above,
 exercise the Responses-only `math-expert` executor directly, and point
 `concierge` at an **independently provisioned A2A v0.3 target endpoint** with
-matching agent-card metadata until the pair is migrated to native A2A v1.0.
+compatible authentication and card discovery settings until the pair is
+migrated to native A2A v1.0.
 
 ### Executor (`a2a-executor`) — Scaffold, deploy, and invoke over Responses
 
@@ -84,8 +85,7 @@ and access granted to the delegated calling identity (for example, **Foundry
 Agent Consumer** or **Foundry User**), using its A2A base path
 `https://{account}.services.ai.azure.com/api/projects/{project}/agents/{agent}/endpoint/protocols/a2a`.
 See [`a2a-caller/README.md`](a2a-caller/README.md#compatible-target-prerequisites)
-for authentication and `AgentCardPath` / `agent_card_path` (`/agentCard/v0.3`)
-alignment details before deploying.
+for authentication and automatic card discovery details before deploying.
 
 From a parent workspace directory outside `math-expert/` (if you just ran the
 executor walkthrough above and are still inside `math-expert/`, run `cd ..`
@@ -102,8 +102,9 @@ stores that value in the active `azd` environment while `azure.yaml` retains
 `${a2a_executor_endpoint}`).
 
 ```bash
-# Enter the scaffolded project, align AgentCardPath / agent_card_path (e.g. /agentCard/v0.3)
-# and connection auth in azure.yaml if needed, then provision and deploy the caller
+# Enter the scaffolded project, remove the template's v1.0 AgentCardPath / agent_card_path
+# overrides for Foundry auto-discovery (and adjust connection auth if non-Foundry) in azure.yaml,
+# then provision and deploy the caller
 cd concierge
 azd up
 
