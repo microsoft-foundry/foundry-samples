@@ -39,7 +39,7 @@ services:
     kind: hosted
     name: langgraph-observability-responses
     displayName: LangGraph Observability (Responses)
-    description: Instrumented LangGraph agent hosted on Foundry over the Responses protocol. Emits GenAI OpenTelemetry spans, metrics, and logs for agent runs, model calls, and tool executions into the project's managed Application Insights workspace.
+    description: Instrumented LangGraph agent hosted on Foundry over the Responses protocol. Emits GenAI OpenTelemetry spans for agent runs, model calls, and tool executions alongside host metrics and application logs into the project's managed Application Insights workspace.
     protocols:
       - protocol: responses
         version: 2.0.0

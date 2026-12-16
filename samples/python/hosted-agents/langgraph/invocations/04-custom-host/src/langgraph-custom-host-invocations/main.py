@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -70,10 +71,14 @@ def _parse_location(item: dict[str, Any]) -> Location:
         or not isinstance(latitude, (int, float))
         or isinstance(longitude, bool)
         or not isinstance(longitude, (int, float))
+        or (isinstance(latitude, float) and not math.isfinite(latitude))
+        or (isinstance(longitude, float) and not math.isfinite(longitude))
+        or not (-90 <= latitude <= 90)
+        or not (-180 <= longitude <= 180)
     ):
         raise ValueError(
-            "Location object must include non-empty string 'label' and numeric "
-            "'latitude' and 'longitude'."
+            "Location object must include non-empty string 'label' and finite "
+            "numeric 'latitude' in [-90, 90] and 'longitude' in [-180, 180]."
         )
     return {
         "label": label,
@@ -92,14 +97,21 @@ def _message_text(item: dict[str, Any]) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(
-            part["text"]
-            for part in content
-            if isinstance(part, dict)
-            and part.get("type") == "input_text"
-            and isinstance(part.get("text"), str)
-        )
-    return ""
+        parts: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                raise ValueError("Message content parts must be JSON objects.")
+            if part.get("type") == "input_text":
+                text = part.get("text")
+                if not isinstance(text, str):
+                    raise ValueError(
+                        "'input_text' content parts must include a string 'text' field."
+                    )
+                parts.append(text)
+        return "".join(parts)
+    raise ValueError(
+        "User message 'content' must be a string or a list of content parts."
+    )
 
 
 @tool
@@ -255,11 +267,14 @@ class LocationAwareInvocationsHostServer(
             message, stream = await super().parse_request(request)
             _request_location.set(None)
         elif isinstance(raw_message, list):
-            dict_items = [item for item in raw_message if isinstance(item, dict)]
+            if not all(isinstance(item, dict) for item in raw_message):
+                raise ValueError(
+                    "Each item in list 'message' must be a JSON object."
+                )
             location_item = next(
                 (
                     item
-                    for item in dict_items
+                    for item in raw_message
                     if item.get("message_type") == "location"
                 ),
                 None,
@@ -267,7 +282,7 @@ class LocationAwareInvocationsHostServer(
             user_message = next(
                 (
                     item
-                    for item in dict_items
+                    for item in raw_message
                     if item.get("type") == "message" and item.get("role") == "user"
                 ),
                 None,
