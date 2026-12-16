@@ -1568,20 +1568,22 @@ class AgentTaskTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(duplicate["deduplicated"])
             self.assertEqual(duplicate["invocation_id"], "invocation")
             self.assertEqual(duplicate["task_id"], "copilot-session")
-            with self.assertRaisesRegex(ValueError, "different prompt"):
+            with self.assertRaisesRegex(agent.InputRejectedError, "different prompt"):
                 await agent.submit_native_input(
                     "session", "input-1", "different", "immediate"
                 )
-            with self.assertRaisesRegex(ValueError, "different prompt or mode"):
+            with self.assertRaisesRegex(
+                agent.InputRejectedError, "different prompt or mode"
+            ):
                 await agent.submit_native_input(
                     "session", "input-1", "follow up", "enqueue"
                 )
-            with self.assertRaisesRegex(ValueError, "exceed 512 KiB"):
+            with self.assertRaisesRegex(agent.InputRejectedError, "exceed 512 KiB"):
                 await agent.submit_native_input(
                     "session", "too-large", "x" * (513 * 1024), "enqueue"
                 )
             with patch.object(agent, "_MAX_INPUT_JOURNAL_ENTRIES", 0), self.assertRaisesRegex(
-                ValueError, "journal is full"
+                agent.InputRejectedError, "journal is full"
             ):
                 await agent.submit_native_input(
                     "session", "over-capacity", "later", "enqueue"
@@ -2695,8 +2697,11 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
             return response, "invocation" in self.invocation_store.claims
 
         busy = AsyncMock(side_effect=agent.HarnessStartingError("starting"))
-        rejected = AsyncMock(side_effect=ValueError("journal is full"))
+        rejected = AsyncMock(side_effect=agent.InputRejectedError("journal is full"))
         delivered = AsyncMock(return_value={"status": "delivered", "input_id": "x"})
+        # A failure after harness.send (e.g. the post-send snapshot) is not a
+        # rejection, even though SnapshotTooLargeError is also a ValueError.
+        sent_then_failed = AsyncMock(side_effect=SnapshotTooLargeError("too large"))
         stream_failed = AsyncMock(side_effect=OSError("stream failed"))
         start_failed = AsyncMock(side_effect=RuntimeError("start failed"))
 
@@ -2714,11 +2719,12 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsInstance(response, status)
                 self.assertFalse(claimed)
 
-        # Delivered, started, or a start whose outcome is unknown: keep it.
+        # Delivered, started, or an outcome that is unknown: keep it.
         for name, kwargs, status in (
             ("delivered", {"submit": delivered}, 202),
             ("started", {}, 202),
             ("start failed", {"start": start_failed}, RuntimeError),
+            ("failed after send", {"submit": sent_then_failed}, SnapshotTooLargeError),
         ):
             with self.subTest(name):
                 response, claimed = await outcome(**kwargs)
@@ -2727,6 +2733,37 @@ class HttpValidationTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertIsInstance(response, status)
                 self.assertTrue(claimed)
+
+    async def test_disconnect_while_consumer_delivers_keeps_invocation_claimed(self):
+        consumer_claimed = asyncio.Event()
+        never_acknowledged = asyncio.get_running_loop().create_future()
+
+        async def submit(*_args):
+            # The task consumer owns the input and may still deliver it.
+            consumer_claimed.set()
+            return await never_acknowledged
+
+        with patch.object(main, "submit_native_input", side_effect=submit) as submitted, patch.object(
+            main.copilot_agent, "start", AsyncMock()
+        ) as start:
+            request = asyncio.create_task(
+                main.handle_invoke(self.request({"input": "follow up"}))
+            )
+            await asyncio.wait_for(consumer_claimed.wait(), 2)
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+            self.assertIn("invocation", self.invocation_store.claims)
+
+            # Retrying the same id (no explicit input_id) cannot deliver twice.
+            retry = await asyncio.wait_for(
+                main.handle_invoke(self.request({"input": "follow up"})), 2
+            )
+        never_acknowledged.cancel()
+        self.assertEqual(retry.status_code, 409)
+        self.assertEqual(json.loads(retry.body)["error"], "invocation_id_conflict")
+        self.assertEqual(submitted.await_count, 1)
+        start.assert_not_awaited()
 
     async def test_local_invocation_claims_are_atomic_and_releasable(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(

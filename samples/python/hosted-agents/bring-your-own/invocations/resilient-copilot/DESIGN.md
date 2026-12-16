@@ -68,10 +68,16 @@ There are three distinct persistence boundaries:
    returns 404 and the client polls for status. Each request claims its
    invocation id with an atomic create in a separate State Store (an exclusive
    file locally) before any stream or status exists, so concurrent requests
-   can't share an id across sessions or replicas. The claim is kept once the
-   request delivered an input or started a turn, and released otherwise so a
-   retry can reuse the id. A crash before that point, or a `task.start()` call
-   whose outcome is unknown, also leaves the id claimed (30-day retention);
+   can't share an id across sessions or replicas. The claim is released only
+   when the request knows nothing was delivered or started: a busy response,
+   a rejection before sending (journal full or oversized, or an `input_id`
+   conflict), or a failure looking up the status record or creating the
+   replay stream. Every other outcome keeps the id claimed (30-day
+   retention), including any other failure or disconnect while the input is
+   being routed. That covers a client disconnect while the task consumer may
+   still be delivering the input, a failure after sending, a crash, and a
+   `task.start()` call whose outcome is unknown. A retry
+   with the same id therefore gets `409` instead of delivering the input twice;
    clients should send a new invocation id for each new request. A
    non-recovered entry that finds another framework input's record also
    leaves that record and stream untouched.

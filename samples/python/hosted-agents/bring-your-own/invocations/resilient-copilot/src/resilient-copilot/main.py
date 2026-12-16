@@ -63,6 +63,7 @@ from azure.ai.agentserver.invocations import InvocationAgentServerHost
 try:
     from .agent import (
         HarnessStartingError,
+        InputRejectedError,
         InvocationIdConflictError,
         claim_harness_start,
         claim_invocation,
@@ -79,6 +80,7 @@ try:
 except ImportError:  # allow `python main.py` from inside this directory
     from agent import (
         HarnessStartingError,
+        InputRejectedError,
         InvocationIdConflictError,
         claim_harness_start,
         claim_invocation,
@@ -239,20 +241,25 @@ async def handle_invoke(request: Request) -> Response:
     )
     # Claim the id atomically before any stream or status exists, so concurrent
     # requests cannot share one id's replay stream or status record, even
-    # across sessions and replicas. The claim is kept once this request has
-    # delivered an input or started a turn, and released otherwise so a retry
-    # can reuse the id.
+    # across sessions and replicas. The claim is released only when this
+    # request knows nothing was delivered or started, so a retry can reuse the
+    # id. Any other outcome, including a client disconnect while the task
+    # consumer may already be delivering the input, keeps it claimed.
     try:
         await claim_invocation(
             invocation_id, {"session_id": session_id, "input_id": input_id}
         )
     except InvocationIdConflictError:
         return conflict
-    claim_consumed = False
+    release_claim = False
     try:
-        if await get_invocation_status(invocation_id) is not None:
+        try:
+            existing = await get_invocation_status(invocation_id)
+        except BaseException:
+            release_claim = True
+            raise
+        if existing is not None:
             # A record written before this request; the id stays claimed.
-            claim_consumed = True
             return conflict
 
         # The live task consumer durably journals the input before native
@@ -267,13 +274,14 @@ async def handle_invoke(request: Request) -> Response:
                     session_id, input_id, prompt, mode or "enqueue"
                 )
             except HarnessStartingError as exc:
+                release_claim = True
                 return _busy_response(exc)
-            except ValueError as exc:
+            except InputRejectedError as exc:
+                release_claim = True
                 return JSONResponse(
                     {"error": "input_rejected", "message": str(exc)}, status_code=409
                 )
             if delivered is not None:
-                claim_consumed = True
                 return JSONResponse(
                     {
                         **delivered,
@@ -282,10 +290,12 @@ async def handle_invoke(request: Request) -> Response:
                     },
                     status_code=202,
                 )
+            # None: no usable harness took the input, so nothing was sent.
             slot = claim_harness_start(session_id)
             if slot is not None:
                 break
         if slot is None:
+            release_claim = True
             return _busy_response(
                 HarnessStartingError(
                     "The Copilot session is still starting; retry shortly."
@@ -299,6 +309,7 @@ async def handle_invoke(request: Request) -> Response:
         except BaseException as exc:
             # The start was never attempted, so a waiting request may take it over.
             fail_harness_start(session_id, exc, slot)
+            release_claim = True
             raise
 
         # Once requested, a start may take effect even if this request is
@@ -306,7 +317,6 @@ async def handle_invoke(request: Request) -> Response:
         # failure releases the reservation. Releasing it on a client disconnect
         # would let another request start a second turn that cancels this one.
         # For the same reason the invocation id stays claimed from here on.
-        claim_consumed = True
         start = asyncio.ensure_future(
             copilot_agent.start(
                 task_id=task_id,
@@ -334,7 +344,7 @@ async def handle_invoke(request: Request) -> Response:
         start.add_done_callback(_release_failed_start)
         await asyncio.shield(start)
     finally:
-        if not claim_consumed:
+        if release_claim:
             try:
                 await release_invocation_claim(invocation_id)
             except Exception:  # pylint: disable=broad-except

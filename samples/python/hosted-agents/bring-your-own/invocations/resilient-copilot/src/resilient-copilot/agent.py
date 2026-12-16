@@ -204,6 +204,10 @@ class HarnessStartingError(RuntimeError):
     """The live Copilot harness is still starting; the caller should retry."""
 
 
+class InputRejectedError(ValueError):
+    """The task consumer refused a native input before sending it to Copilot."""
+
+
 async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
     """Return one invocation's durable polling record."""
     return await _INVOCATION_STORE.get(invocation_id)
@@ -610,7 +614,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     record.get("prompt") != request.prompt
                     or record.get("mode") != request.mode
                 ):
-                    error = ValueError(
+                    error = InputRejectedError(
                         "input_id is already bound to a different prompt or mode"
                     )
                     if not request.acknowledged.done():
@@ -637,7 +641,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                             if entry.get("status") != "covered"
                         ]
                         if len(unfinished) >= _MAX_INPUT_JOURNAL_ENTRIES:
-                            error = ValueError(
+                            error = InputRejectedError(
                                 "Durable native-input journal is full; wait for the "
                                 "current Copilot turn to reach idle before retrying."
                             )
@@ -656,7 +660,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                         )
                         if journal_size > _MAX_INPUT_JOURNAL_BYTES:
                             journal.pop()
-                            error = ValueError(
+                            error = InputRejectedError(
                                 "Durable native-input journal would exceed 512 KiB; "
                                 "send a smaller input or wait for the current turn "
                                 "to reach idle."
