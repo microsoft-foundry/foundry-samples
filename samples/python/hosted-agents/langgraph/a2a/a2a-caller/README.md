@@ -87,8 +87,10 @@ azd up
 endpoint=$(azd env get-value FOUNDRY_PROJECT_ENDPOINT)
 echo "$endpoint/agents/math-expert/endpoint/protocols/a2a/"
 
-# 3. Add the caller; paste the value above at the a2a_executor_endpoint prompt
+# 3. Scaffold + deploy the caller in a sibling directory (select the existing Foundry project and paste the value above at the a2a_executor_endpoint prompt)
+cd ..
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
+cd concierge
 azd up
 ```
 
@@ -104,8 +106,10 @@ azd up
 $endpoint = azd env get-value FOUNDRY_PROJECT_ENDPOINT
 "$endpoint/agents/math-expert/endpoint/protocols/a2a/"
 
-# 3. Add the caller; paste the value above at the a2a_executor_endpoint prompt
+# 3. Scaffold + deploy the caller in a sibling directory (select the existing Foundry project and paste the value above at the a2a_executor_endpoint prompt)
+cd ..
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
+cd concierge
 azd up
 ```
 
@@ -122,9 +126,9 @@ endpoint (Step 2). Because it already exists, it is a real, working URL.
 
 ## Try it
 
-After both `azd up` runs complete:
+After both `azd up` runs complete, from the `concierge/` directory:
 
 ```bash
-azd ai agent invoke concierge '{"input":"What is 15 multiplied by 23?"}'
+azd ai agent invoke concierge "What is 15 multiplied by 23?"
 # -> "15 multiplied by 23 is 345." (computed by the remote math expert)
 ```
