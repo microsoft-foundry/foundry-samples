@@ -9,3 +9,6 @@ samples/python/hosted-agents/bring-your-own/responses/browser-automation
 
 # Existing code-mode exclusion.
 samples/python/hosted-agents/agent-framework/responses/09-declarative-customer-support
+
+# Needs the Codex CLI binary installed by its Dockerfile; code deployment has no Codex CLI.
+samples/python/hosted-agents/bring-your-own/responses/codex-cli
