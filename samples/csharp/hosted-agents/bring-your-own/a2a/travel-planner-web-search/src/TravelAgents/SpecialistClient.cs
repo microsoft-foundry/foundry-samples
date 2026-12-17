@@ -40,9 +40,9 @@ public sealed class SpecialistClient : IDisposable
         var advertised = card.SupportedInterfaces.FirstOrDefault(item =>
             item.ProtocolBinding == "JSONRPC" && item.ProtocolVersion == "1.0");
         if (string.IsNullOrWhiteSpace(card.Name) || card.Skills.Count == 0 || advertised is null)
-            throw new InvalidOperationException("Specialist card must advertise a name, skills and JSONRPC A2A 1.0.");
+            throw new SampleException("Specialist card must advertise a name, skills and JSONRPC A2A 1.0.");
         var selected = Settings.ValidateAgentUrl(advertised.Url, _project, _hosted);
-        if (selected.Scheme != endpoint.Scheme) throw new InvalidOperationException("Agent Card changed transport scheme.");
+        if (selected.Scheme != endpoint.Scheme) throw new SampleException("Agent Card changed transport scheme.");
         if (selected.Scheme == "https" && selected.Query.Length == 0)
             selected = new UriBuilder(selected) { Query = "api-version=v1" }.Uri;
         return (card, selected);
@@ -63,7 +63,7 @@ public sealed class SpecialistClient : IDisposable
             }
         }, cancellationToken);
         if (response.Task is not { } task || string.IsNullOrEmpty(task.Id))
-            throw new InvalidOperationException($"{card.Name} did not return a completed A2A Task.");
+            throw new SampleException($"{card.Name} did not return a completed A2A Task.");
         if (task.Status.State != TaskState.Completed)
         {
             string evidence = string.Join("\n", (task.Artifacts ?? []).SelectMany(artifact => artifact.Parts)
@@ -75,7 +75,7 @@ public sealed class SpecialistClient : IDisposable
         string answer = string.Join("\n", (task.Artifacts ?? []).Where(artifact => artifact.Name == "answer")
             .SelectMany(artifact => artifact.Parts)
             .Where(part => part.Text is not null).Select(part => part.Text));
-        if (string.IsNullOrWhiteSpace(answer)) throw new InvalidOperationException($"{card.Name} returned no answer.");
+        if (string.IsNullOrWhiteSpace(answer)) throw new SampleException($"{card.Name} returned no answer.");
         return new(card.Name, task.Id, answer);
     }
 

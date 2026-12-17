@@ -11,7 +11,7 @@ public static class Settings
 {
     public static string Required(string name) =>
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
-            ? value : throw new InvalidOperationException($"Set {name} before starting this sample.");
+            ? value : throw new SampleException($"Set {name} before starting this sample.");
 
     public static bool IsHosted => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FOUNDRY_HOSTING_ENVIRONMENT"));
 

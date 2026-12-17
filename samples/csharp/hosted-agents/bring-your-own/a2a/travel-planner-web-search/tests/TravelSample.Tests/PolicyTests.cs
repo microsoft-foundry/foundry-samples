@@ -71,6 +71,24 @@ public class PolicyTests
     }
 
     [Test]
+    public void SourceUrlsReadsMarkdownLinksWhoseLabelIsTheUrl()
+    {
+        const string answer = "[https://airline.example/fares](https://airline.example/fares) and [Hotel](https://hotel.example/rooms).";
+        Assert.That(ResearchRuntime.SourceUrls(answer), Is.EqualTo(new[] { "https://airline.example/fares", "https://hotel.example/rooms" }));
+        SearchReceipt[] searches = [new("search-1", true, ["https://airline.example/fares", "https://hotel.example/rooms"])];
+        Assert.DoesNotThrow(() => ResearchRuntime.ValidateResearch(answer, searches));
+    }
+
+    [Test]
+    public void ErrorsKeepSafeDetailsForKnownFailuresAndStayGenericOtherwise()
+    {
+        Assert.That(SafeError.Describe(new SampleException("Set FLIGHT_AGENT_ENDPOINT before starting this sample.")),
+            Is.EqualTo("SampleException: Set FLIGHT_AGENT_ENDPOINT before starting this sample."));
+        Assert.That(SafeError.Describe(new KeyNotFoundException("Plan not found in this user's partition.")), Does.Contain("Plan not found"));
+        Assert.That(SafeError.Describe(new HttpRequestException("secret https://internal.example/token?key=abc")), Is.EqualTo("HttpRequestException"));
+    }
+
+    [Test]
     public void PlanKeysPreserveUserIsolationAndOpaqueIdentity()
     {
         string id = Guid.NewGuid().ToString("N");

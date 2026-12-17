@@ -4,8 +4,10 @@
 
 The .NET counterpart to [samples PR #1144](https://github.com/microsoft-foundry/foundry-samples/pull/1144):
 
-- A Copilot SDK planner discovers Flight and Hotel Agent Cards and delegates
-  directly through native A2A 1.0 clients, not Toolbox A2A or direct model HTTP.
+- A Copilot SDK planner discovers Flight and Hotel Agent Cards, when it first
+  consults a specialist, and delegates directly through native A2A 1.0 clients,
+  not Toolbox A2A or direct model HTTP. Reading or labelling a saved plan does
+  not need the specialists to be online.
 - Specialists use Copilot's native MCP integration for Foundry Toolbox
   `web_search`, with at most two searches per invocation.
 - Successful answers must cite actual search source URLs. Failed and source-less
@@ -186,6 +188,11 @@ user identity, plan IDs, saved metadata, credentials or secrets.
 ## Troubleshooting and limits
 
 - No successful cited search: the Task fails explicitly; no invented result.
+- Failures you can act on name the problem in the `error` artifact and in each
+  failed `trip-state` receipt, for example a missing setting such as
+  `FLIGHT_AGENT_ENDPOINT` or a plan version conflict with the current version.
+  Unexpected errors (HTTP, SDK or model failures) are reported by type only, so
+  details of the platform or endpoints are not returned to callers.
 - A specialist Task that fails or is not completed fails the planner Task, and
   the specialist's real Task ID, state and failure receipts stay in the
   `specialist-calls` artifact so you can locate its evidence.

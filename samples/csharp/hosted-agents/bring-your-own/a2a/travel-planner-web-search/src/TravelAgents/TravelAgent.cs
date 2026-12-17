@@ -50,7 +50,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
                 answer = result.Answer;
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(result.Searches))], name: "web-search", cancellationToken: ct);
             }
-            else throw new InvalidOperationException("AGENT_ROLE must be planner, flights or hotels.");
+            else throw new SampleException("AGENT_ROLE must be planner, flights or hotels.");
             await updater.AddArtifactAsync([Part.FromText(answer)], name: "answer", cancellationToken: ct);
             await updater.CompleteAsync(cancellationToken: ct);
         }
@@ -60,7 +60,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         }
         catch (Exception error)
         {
-            logger.LogError("TRAVEL_FAILED task_id={TaskId} error_type={ErrorType}", context.TaskId, error.GetType().Name);
+            logger.LogError("TRAVEL_FAILED task_id={TaskId} error={Error}", context.TaskId, SafeError.Describe(error));
             if (error is ResearchException researchFailure)
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(researchFailure.Searches))], name: "web-search", cancellationToken: ct);
             if (_role == "planner")
@@ -68,7 +68,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(plannerOperations))], name: "trip-state", cancellationToken: ct);
                 await updater.AddArtifactAsync([Part.FromText(JsonSerializer.Serialize(plannerCalls))], name: "specialist-calls", cancellationToken: ct);
             }
-            await updater.AddArtifactAsync([Part.FromText($"Travel research failed ({error.GetType().Name}); no booking or fallback recommendation was made.")],
+            await updater.AddArtifactAsync([Part.FromText($"Travel research failed ({SafeError.Describe(error)}); no booking or fallback recommendation was made.")],
                 name: "error", cancellationToken: ct);
             await updater.FailAsync(cancellationToken: ct);
         }
@@ -78,7 +78,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         List<SpecialistAnswer> calls, List<object> operations, CancellationToken ct)
     {
         if (Settings.IsHosted && (string.IsNullOrEmpty(request.UserId) || string.IsNullOrEmpty(request.CallId)))
-            throw new InvalidOperationException("Hosted trip storage requires caller identity and Foundry call context.");
+            throw new SampleException("Hosted trip storage requires caller identity and Foundry call context.");
         var store = await FoundryStateStore.GetOrCreateAsync(
             Environment.GetEnvironmentVariable("TRAVEL_PLAN_STORE_NAME") ?? "travel-web-research-dotnet",
             Settings.Credential(), userIsolation: Settings.IsHosted, itemTtlSeconds: 30 * 24 * 60 * 60,
@@ -87,11 +87,19 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         var trips = new TripStore(store, request.UserId ?? "local-anonymous", request.CallId);
         using var client = new SpecialistClient(Settings.Required("FOUNDRY_PROJECT_ENDPOINT"), Settings.IsHosted,
             Settings.Credential(), request.CallId, activity);
-        var specialists = await Task.WhenAll(
-            client.DiscoverAsync(Settings.Required("FLIGHT_AGENT_ENDPOINT"), ct),
-            client.DiscoverAsync(Settings.Required("HOTEL_AGENT_ENDPOINT"), ct));
-        if (specialists[0].Endpoint == specialists[1].Endpoint || specialists[0].Card.Name == specialists[1].Card.Name)
-            throw new InvalidOperationException("Configure two distinct Flight and Hotel specialists.");
+        // Specialists are discovered from their Agent Cards the first time one is consulted, so reading or
+        // labelling a saved plan does not depend on both specialists being online.
+        Task<(AgentCard Card, Uri Endpoint)[]>? discovery = null;
+        Task<(AgentCard Card, Uri Endpoint)[]> Specialists() => discovery ??= DiscoverSpecialistsAsync();
+        async Task<(AgentCard Card, Uri Endpoint)[]> DiscoverSpecialistsAsync()
+        {
+            var found = await Task.WhenAll(
+                client.DiscoverAsync(Settings.Required("FLIGHT_AGENT_ENDPOINT"), ct),
+                client.DiscoverAsync(Settings.Required("HOTEL_AGENT_ENDPOINT"), ct));
+            if (found[0].Endpoint == found[1].Endpoint || found[0].Card.Name == found[1].Card.Name)
+                throw new SampleException("Configure two distinct Flight and Hotel specialists.");
+            return found;
+        }
         using var gate = new SemaphoreSlim(1);
         TripPlan? selected = null;
         var evidence = new Dictionary<int, (string PlanId, int Version, SpecialistAnswer Answer)>();
@@ -125,8 +133,8 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
             catch (Exception error)
             {
                 failures.Add(error.GetType().Name);
-                operations.Add(new { action = "failed", errorType = error.GetType().Name });
-                logger.LogError("PLANNER_TOOL_FAILED error_type={ErrorType}", error.GetType().Name);
+                operations.Add(new { action = "failed", errorType = error.GetType().Name, detail = SafeError.Describe(error) });
+                logger.LogError("PLANNER_TOOL_FAILED error={Error}", SafeError.Describe(error));
                 throw;
             }
             finally { Activity.Current = previous; gate.Release(); }
@@ -161,17 +169,18 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
                     evidence.Clear();
                     return updated;
                 }), "update_plan", "Replace requirements or metadata with version protection. Changed requirements need fresh specialist research."));
-        for (int i = 0; i < specialists.Length; i++)
+        string[] specialistNames = ["Flight Agent", "Hotel Agent"];
+        for (int i = 0; i < specialistNames.Length; i++)
         {
             int index = i;
-            var specialist = specialists[index];
             tools.Add(AIFunctionFactory.Create(() => Guard(async () =>
             {
-                var plan = selected ?? throw new InvalidOperationException("Create or read a plan before delegation.");
+                var plan = selected ?? throw new SampleException("Create or read a plan before delegation.");
+                var (card, endpoint) = (await Specialists())[index];
                 SpecialistAnswer answer;
                 try
                 {
-                    answer = await client.ConsultAsync(specialist.Card, specialist.Endpoint, plan.Requirements, ct);
+                    answer = await client.ConsultAsync(card, endpoint, plan.Requirements, ct);
                 }
                 catch (SpecialistTaskException failed)
                 {
@@ -182,20 +191,15 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
                 evidence[index] = (plan.PlanId, plan.Version, answer);
                 calls.Add(answer);
                 return answer;
-            }), $"consult_agent_{i + 1}", JsonSerializer.Serialize(new
-            {
-                agent = specialist.Card.Name,
-                specialist.Card.Description,
-                specialist.Card.Skills,
-                instructions = "Send the current plan's public requirements only; returns the actual native A2A Task ID."
-            })));
+            }), $"consult_agent_{i + 1}", $"Consult the {specialistNames[index]}. Its native Agent Card is discovered the first time a specialist is used. " +
+                "Send the current plan's public requirements only; returns the actual native A2A Task ID."));
         }
         tools.Add(AIFunctionFactory.Create(([Description("Cited synthesis labelled unverified, never a booking or guaranteed quote.")] string answer) =>
             Guard(async () =>
             {
-                var plan = selected ?? throw new InvalidOperationException("No selected plan.");
+                var plan = selected ?? throw new SampleException("No selected plan.");
                 if (evidence.Count != 2 || evidence.Values.Any(call => call.PlanId != plan.PlanId || call.Version != plan.Version))
-                    throw new InvalidOperationException("Saving research requires both specialist results for this exact plan version.");
+                    throw new SampleException("Saving research requires both specialist results for this exact plan version.");
                 selected = await trips.SaveAsync(plan.PlanId, plan.Version, answer, evidence.OrderBy(call => call.Key).Select(call => call.Value.Answer).ToArray(), ct);
                 Receipt("save", selected);
                 return selected;
@@ -203,7 +207,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
 
         string text = await runtime.AskAsync(PlannerInstructions, prompt, tools, request.CallId, activity, ct);
         if (failures.Count > 0 || (researchRequired && selected?.Status == "needs-research"))
-            throw new InvalidOperationException("Research is incomplete or a tool failed; no successful itinerary can be claimed.");
+            throw new SampleException("Research is incomplete or a tool failed; no successful itinerary can be claimed.");
         return new(text, calls, operations, selected);
     }
 
@@ -241,7 +245,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         """;
 
     private const string PlannerInstructions = """
-        You are a travel research planner, not a booking service. Use card-derived specialist descriptions to choose tools.
+        You are a travel research planner, not a booking service. The two consult tools reach the Flight and Hotel specialists over native A2A.
         For a new trip clarify missing origin/destination, dates, travelers, full arrival deadline with UTC offset,
         public office landmark, maximum distance in km, USD budget and refundability. Never request private addresses.
         Create/read a saved plan before consulting specialists. Changed requirements require BOTH specialists in THIS request.

@@ -84,6 +84,9 @@ public static class EchoValidation
         return task.GetProperty("id").GetString() ?? throw new InvalidDataException("Task ID is missing.");
     }
 
+    public static string ArtifactId(JsonElement task) => task.GetProperty("artifacts")[0].GetProperty("artifactId").GetString()
+        ?? throw new InvalidDataException("Artifact ID is missing.");
+
     public static StreamSummary ValidateStream(IReadOnlyList<ReceivedEvent> events, string expected, double minimumChunkGapMs = 250)
     {
         if (!double.IsFinite(minimumChunkGapMs) || minimumChunkGapMs <= 0)

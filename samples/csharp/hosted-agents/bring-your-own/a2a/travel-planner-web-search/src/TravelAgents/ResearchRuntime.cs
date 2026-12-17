@@ -24,7 +24,7 @@ public sealed class SearchBudget
 public class ResearchRuntime(ILogger<ResearchRuntime> logger)
 {
     public static string[] SourceUrls(string text) =>
-        Regex.Matches(text, @"https?://[^\s<>""\\)]+").Select(match => match.Value.TrimEnd('.', ',', ';'))
+        Regex.Matches(text, @"https?://[^\s<>""\\)\[\]]+").Select(match => match.Value.TrimEnd('.', ',', ';'))
             .Where(url => Uri.TryCreate(url, UriKind.Absolute, out _)).Distinct().ToArray();
 
     public static void ValidateResearch(string answer, IReadOnlyList<SearchReceipt> searches)
@@ -46,7 +46,7 @@ public class ResearchRuntime(ILogger<ResearchRuntime> logger)
             instructions, tools, callId, activity, cancellationToken), cancellationToken);
         var answer = await session.SendAndWaitAsync(prompt, TimeSpan.FromMinutes(10), cancellationToken);
         return answer?.Data.Content is { Length: > 0 } content
-            ? content : throw new InvalidOperationException("Copilot returned no answer.");
+            ? content : throw new SampleException("Copilot returned no answer.");
     }
 
     public virtual async Task<ResearchAnswer> SearchAsync(
@@ -119,7 +119,7 @@ public class ResearchRuntime(ILogger<ResearchRuntime> logger)
         Activity? activity, CancellationToken cancellationToken)
     {
         var project = new Uri(Settings.Required("FOUNDRY_PROJECT_ENDPOINT"));
-        if (project.Scheme != "https") throw new InvalidOperationException("FOUNDRY_PROJECT_ENDPOINT must use HTTPS.");
+        if (project.Scheme != "https") throw new SampleException("FOUNDRY_PROJECT_ENDPOINT must use HTTPS.");
         var token = await Settings.Credential().GetTokenAsync(
             new Azure.Core.TokenRequestContext(["https://ai.azure.com/.default"]), cancellationToken);
         return new SessionConfig

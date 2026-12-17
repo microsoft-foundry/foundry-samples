@@ -190,6 +190,57 @@ public class ProtocolTests
             Is.EqualTo("TASK_STATE_COMPLETED"), body);
     }
 
+    [Test]
+    public async Task StoredPlanOperationsDoNotNeedTheSpecialistsOnline()
+    {
+        // Nothing listens on these loopback ports: specialist discovery would fail if it ran.
+        Environment.SetEnvironmentVariable("FLIGHT_AGENT_ENDPOINT", "http://127.0.0.1:9/a2a");
+        Environment.SetEnvironmentVariable("HOTEL_AGENT_ENDPOINT", "http://127.0.0.1:9/a2a");
+        string planId = await CreatePendingPlanAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("get_plan", new() { ["planId"] = planId });
+            return "The saved plan is available.";
+        }));
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("show me my saved plan"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Completed));
+    }
+
+    [Test]
+    public async Task MissingSpecialistSettingIsNamedInTheFailure()
+    {
+        Environment.SetEnvironmentVariable("FLIGHT_AGENT_ENDPOINT", null);
+        Environment.SetEnvironmentVariable("HOTEL_AGENT_ENDPOINT", null);
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime());
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("research a trip"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Failed));
+        Assert.That(Text(response.Task, "error"), Does.Contain("FLIGHT_AGENT_ENDPOINT"));
+    }
+
+    [Test]
+    public async Task PlanVersionConflictReportsTheCurrentVersion()
+    {
+        await using var specialists = await StartSpecialistsAsync();
+        string planId = await CreatePendingPlanAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("update_plan", new()
+            {
+                ["planId"] = planId,
+                ["expectedVersion"] = 99,
+                ["requirements"] = JsonSerializer.SerializeToElement(StorageTests.Requirements),
+                ["metadata"] = null,
+            });
+            return "Updated.";
+        }));
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("update my plan"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Failed));
+        Assert.That(Text(response.Task, "error"), Does.Contain("current 1"));
+    }
+
     private static async Task<IAsyncDisposable> StartSpecialistsAsync()
     {
         var flights = await Host.StartAsync("flights", new OfflineRuntime());

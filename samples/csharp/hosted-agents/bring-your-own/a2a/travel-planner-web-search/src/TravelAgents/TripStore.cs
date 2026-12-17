@@ -125,6 +125,6 @@ public sealed class TripStore(FoundryStateStore store, string owner, string? cal
     public static void RequireVersion(TripPlan plan, int expected)
     {
         if (plan.Version != expected)
-            throw new InvalidOperationException($"Plan version conflict: expected {expected}, current {plan.Version}. Read the current plan before retrying.");
+            throw new SampleException($"Plan version conflict: expected {expected}, current {plan.Version}. Read the current plan before retrying.");
     }
 }

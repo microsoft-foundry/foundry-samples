@@ -155,6 +155,17 @@ public class EchoTests
     }
 
     [Test]
+    public void ClientComparesTheUnaryArtifactIdOnGetTask()
+    {
+        using var original = JsonDocument.Parse("""{"id":"task-1","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"artifactId":"artifact-A","parts":[{"text":"Echo: hi"}]}]}""");
+        using var swapped = JsonDocument.Parse("""{"id":"task-1","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"artifactId":"artifact-B","parts":[{"text":"Echo: hi"}]}]}""");
+        string artifactId = EchoValidation.ArtifactId(original.RootElement);
+        Assert.That(artifactId, Is.EqualTo("artifact-A"));
+        Assert.DoesNotThrow(() => EchoValidation.ValidateTask(original.RootElement, "Echo: hi", artifactId));
+        Assert.Throws<InvalidDataException>(() => EchoValidation.ValidateTask(swapped.RootElement, "Echo: hi", artifactId));
+    }
+
+    [Test]
     public void SseReadStopsAtTheDeadlineWhenTheServerStalls()
     {
         using var stalled = new StalledStream();

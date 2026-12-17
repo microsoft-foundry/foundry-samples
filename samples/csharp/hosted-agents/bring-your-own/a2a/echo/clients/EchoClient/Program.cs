@@ -136,7 +136,9 @@ try
     {
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
         evidence["response"] = json.RootElement.Clone();
-        taskId = EchoValidation.ValidateTask(EchoValidation.Result(json.RootElement, requestId).GetProperty("task"), expected);
+        var task = EchoValidation.Result(json.RootElement, requestId).GetProperty("task");
+        taskId = EchoValidation.ValidateTask(task, expected);
+        artifactId = EchoValidation.ArtifactId(task);
     }
 
     string getRequestId = Guid.NewGuid().ToString("N");

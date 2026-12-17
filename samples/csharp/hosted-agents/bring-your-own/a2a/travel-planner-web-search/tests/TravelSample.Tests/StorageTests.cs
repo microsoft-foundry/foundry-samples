@@ -60,7 +60,7 @@ public class StorageTests
         var plan = await _store.CreateAsync(Requirements, default);
         var revised = await _store.UpdateAsync(plan.PlanId, 1, Requirements with { BudgetUsd = 4000 }, null, default);
         Assert.That(revised.RequirementsRevision, Is.EqualTo(2));
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await _store.SaveAsync(plan.PlanId, 1,
+        Assert.ThrowsAsync<SampleException>(async () => await _store.SaveAsync(plan.PlanId, 1,
             "Unverified https://airline.example/", [new("flight", "f", "https://airline.example/"), new("hotel", "h", "https://hotel.example/")], default));
         var current = await _store.GetAsync(plan.PlanId, default);
         Assert.That(current.Status, Is.EqualTo("needs-research"));

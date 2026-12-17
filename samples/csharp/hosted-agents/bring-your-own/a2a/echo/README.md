@@ -62,7 +62,8 @@ dotnet run --project .\clients\EchoClient -- `
   --output .test-results\local-stream.json
 ```
 
-The client prints `PASS` only after validating output and GetTask. Streaming
+The client prints `PASS` only after validating output and GetTask, including that
+`GetTask` returns the same artifact ID as the original response. Streaming
 rejects unary fallback and buffered delivery: every pair of consecutive chunks
 must arrive at least 250 ms apart. Use a multiline message with `--message` and
 `--stream`. Every call, including body reads, shares one 180-second deadline;
