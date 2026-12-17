@@ -29,7 +29,7 @@ policy checker with `--resolve`. Preserve existing versions during unrelated wor
 ## Branching behavior
 
 Keep `enable_response_branching=True` and a history-preserving checkpointer.
-Local runs use `MemorySaver`; hosted runs use `FoundryCheckpointSaver`.
+Both local and hosted runs use `FoundryCheckpointSaver(user_isolation=True)`.
 The client sends only new input and `previous_response_id`, with `store=True`.
 Preserve the documented branch relationships and expected remembered numbers.
 

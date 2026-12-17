@@ -75,8 +75,15 @@ response ID, not the full conversation history or LangGraph checkpoint IDs.
 
 Both local and Foundry-hosted runs use
 `FoundryCheckpointSaver(user_isolation=True)`. Local runs persist graph
-checkpoints in `~/.agentserver/state_stores` (or `AGENTSERVER_STATE_ROOT`
-when set), while hosted runs keep graph checkpoints in Foundry State Store.
+checkpoints under `$AGENTSERVER_STATE_ROOT/state_stores` (defaulting to
+`~/.agentserver/state_stores`). Hosted runs persist graph checkpoints in
+Foundry State Store and partition newly created stores by the caller identity
+resolved by Foundry (existing hosted stores retain their original isolation
+setting). Callers invoking a newly created user-isolated hosted store must
+authenticate with an identity Foundry resolves (for example, via `--azure`
+with an Entra user or service principal); unauthenticated or app-only calls
+without a resolved caller identity are not supported when
+`user_isolation=True`.
 
 ### Requirements and limits
 
@@ -84,10 +91,12 @@ when set), while hosted runs keep graph checkpoints in Foundry State Store.
 - The parent response must be completed and have a readable saved
   checkpoint. Its graph must also have finished: branching from a paused
   graph or a pending human approval is not supported.
-- A response must be created with `store=true` (the default) to be reused
-  through `previous_response_id`. The client sets this explicitly; the curl
-  examples rely on the default. A response created with `store=false` cannot
-  be used as a later branch point.
+- Inbound requests must use `store=true` (the default). With
+  `enable_response_branching=True`, the host rejects inbound requests with
+  `store=false` (`HTTP 400`), including on the first turn. The client sets
+  `store=True` explicitly; the curl examples rely on the default. (This
+  inbound Responses contract is separate from `store=False` on outbound model
+  calls, where LangGraph manages message history.)
 - The checkpointer must preserve history and implement asynchronous
   `aget_tuple`, `aput`, and `aput_writes`. `FoundryCheckpointSaver` supports
   them.
@@ -346,9 +355,10 @@ events, including `response.output_text.delta` and `response.completed`.
   Python host/client and `azd auth login` for deployment, using identities
   with the permissions required for that operation.
 - **A local parent response cannot be found:** verify `AGENTSERVER_STATE_ROOT`
-  points to the same state directory (defaults to `~/.agentserver`) used when
-  the parent response was created, or run the number example again to create
-  a fresh root response.
+  points to the same state root (checkpoints live under
+  `$AGENTSERVER_STATE_ROOT/state_stores`, defaulting to
+  `~/.agentserver/state_stores`) used when the parent response was created, or
+  run the number example again to create a fresh root response.
 
 ## Next steps
 
