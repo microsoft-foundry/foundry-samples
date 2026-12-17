@@ -115,12 +115,13 @@ Use `--new-conversation --new-session` when you want a clean research task.
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
-   uv sync --frozen
+  cd src/agent-framework-harness-research-responses
+  uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-harness-research-responses/.venv`.
 
 ### Run and debug the agent
 

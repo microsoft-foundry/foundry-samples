@@ -111,12 +111,13 @@ Use `--new-conversation --new-session` to reset the conversation and filesystem 
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
-   uv sync --frozen
+  cd src/agent-framework-harness-data-processing-responses
+  uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-harness-data-processing-responses/.venv`.
 
 ### Run and debug the agent
 

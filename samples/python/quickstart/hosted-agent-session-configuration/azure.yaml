@@ -38,8 +38,8 @@ services:
     protocols:
       - protocol: responses
         version: 2.0.0
-    # Controls how long a session stays alive after the last user interaction
-    # before it is automatically terminated.
+    # Controls how long a session's compute keeps running after the last user
+    # interaction before the platform releases it and saves the session state. The next request resumes the session.
     #   Minimum: 120  (2 minutes)
     #   Default: 900  (15 minutes)
     #   Maximum: 14400 (4 hours)

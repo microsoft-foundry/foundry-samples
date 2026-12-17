@@ -168,6 +168,7 @@ what is TARGET? it is the target of an ApiKey connection.
 1. Sign in to Azure with the Azure CLI (`az login`) and build:
 
    ```bash
+   cd src/env-vars-agent-dotnet-responses
    dotnet build
    ```
 

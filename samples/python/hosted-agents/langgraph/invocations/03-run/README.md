@@ -99,7 +99,7 @@ In a separate terminal, invoke the running agent:
 azd ai agent invoke --local '{"message": "Hello!"}'
 ```
 
-Or invoke directly with curl. The returned `x-agent-session-id` header is used for multi-turn conversations:
+Or invoke directly with curl. To continue the same conversation, pass the returned `x-agent-session-id` value as the `agent_session_id` query parameter on the next request (for example, `http://localhost:8088/invocations?agent_session_id=<session-id>`). Sending it back as a request header starts a new session:
 
 ```bash
 curl -i -X POST http://localhost:8088/invocations \
@@ -139,6 +139,8 @@ azd deploy
 
 - In VS Code, select `src/langgraph-run-invocations/.venv` as the Python interpreter.
 ### Run locally
+
+From the sample root:
 
 ```bash
 cd src/langgraph-run-invocations

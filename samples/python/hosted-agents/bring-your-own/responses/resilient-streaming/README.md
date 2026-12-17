@@ -83,7 +83,7 @@ SIMULATE_CRASH_AFTER_STAGE=0 azd ai agent run
 #   -> status "completed" with all 3 stages (analyze reused from checkpoint; generate + refine resumed).
 ```
 
-> **Note on local crash testing.** `SIMULATE_CRASH_AFTER_STAGE` uses a hard `os._exit(1)` — a real crash that exercises the framework's lease-based recovery (the correct mechanism; a *simulated graceful shutdown* via `context.shutdown` does not set the underlying task shutdown, so `exit_for_recovery` would reject it). Crash recovery is fully exercised on **Linux / WSL2 / a container** (which is also the hosted runtime). On native Windows, the file-backed stream lock is a best-effort lock-file that a hard crash leaves stale, so you must delete the `*.jsonl.lock` under `${AGENTSERVER_STATE_ROOT}/streams/` between the crash and the restart (Linux's `fcntl` lock is released automatically by the kernel).
+> **Note on local crash testing.** `SIMULATE_CRASH_AFTER_STAGE` uses a hard `os._exit(1)` — a real crash that exercises the framework's lease-based recovery (the correct mechanism; a *simulated graceful shutdown* via `context.shutdown` does not set the underlying task shutdown, so `exit_for_recovery` would reject it). Crash recovery is fully exercised on **Linux / WSL2 / a container** (which is also the hosted runtime). On native Windows, the file-backed stream lock is a best-effort lock-file that a hard crash leaves stale, so you must delete the `*.jsonl.lock` under `${AGENTSERVER_STATE_ROOT}/streams/` (default `~/.agentserver/streams/`) between the crash and the restart (Linux's `fcntl` lock is released automatically by the kernel).
 
 ### Deploy to Foundry
 

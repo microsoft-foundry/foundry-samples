@@ -186,12 +186,13 @@ curl -X POST http://localhost:8088/responses -H "Content-Type: application/json"
 
 **Set up the Python virtual environment**
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
+  cd src/agent-framework-agent-downstream-azure-responses
   uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-downstream-azure-responses/.venv`.
 
 **Run and debug the agent**
 

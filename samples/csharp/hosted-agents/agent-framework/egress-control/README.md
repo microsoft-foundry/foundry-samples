@@ -1,6 +1,6 @@
 # Egress Control Test Agent (.NET, Responses Protocol)
 
-An [Agent Framework](https://github.com/microsoft/agent-framework) C# agent for testing **managed egress proxy policies** on Microsoft Foundry hosted agents. It is the .NET counterpart to the [Python egress-control sample](../../../../../python/hosted-agents/agent-framework/responses/18-egress-control/README.md).
+An [Agent Framework](https://github.com/microsoft/agent-framework) C# agent for testing **managed egress proxy policies** on Microsoft Foundry hosted agents. It is the .NET counterpart to the [Python egress-control sample](../../../../python/hosted-agents/agent-framework/responses/18-egress-control/README.md).
 
 ## Administrator policy authoring (control plane)
 
@@ -116,7 +116,7 @@ Run `azd up` from the sample root. This provisions the Foundry and egress layers
 
 Edit `infra/egress/main.bicep` to change `defaultAction` or add first-match rules. An RAI policy can combine content filters with one `egressPolicy` containing multiple rules; the agent binds to one RAI policy resource.
 
-For complete Allow, Deny, Transform, Rewrite, Audit, and managed-identity policy examples, see the [Python counterpart's policy catalog](../../../../../python/hosted-agents/agent-framework/responses/18-egress-control/infra/egress/main.bicep) and this sample's [scenario guide](scenarios/README.md). The scenarios deploy policies and agent versions against this .NET agent.
+For complete Allow, Deny, Transform, Rewrite, Audit, and managed-identity policy examples, see the [Python counterpart's policy catalog](../../../../python/hosted-agents/agent-framework/responses/18-egress-control/infra/egress/main.bicep) and this sample's [scenario guide](scenarios/README.md). The scenarios deploy policies and agent versions against this .NET agent.
 
 ## Troubleshooting
 
