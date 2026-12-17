@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import logging
 import math
 import operator
 import os
@@ -35,8 +34,6 @@ from langchain_azure_ai.agents.hosting import ResponsesHostServer
 from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 
 load_dotenv()
-
-logging.basicConfig(level=logging.INFO)
 
 _BINARY_OPS = {
     ast.Add: operator.add,

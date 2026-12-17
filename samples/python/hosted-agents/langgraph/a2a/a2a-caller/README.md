@@ -23,12 +23,12 @@ Delegation tools are loaded at startup from a Foundry **Toolbox** over MCP using
 [`langchain-mcp-adapters`](https://github.com/langchain-ai/langchain-mcp-adapters)):
 
 ```python
-async with AzureAIProjectToolbox(
+toolbox = AzureAIProjectToolbox(
     project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
     toolbox_name=os.environ["TOOLBOX_NAME"],
     credential=credential,
-) as toolbox:
-    tools = await toolbox.get_tools()
+)
+tools = await toolbox.get_tools()
 ```
 
 The toolbox itself is declared **declaratively** in

@@ -66,29 +66,29 @@ async def main() -> None:
     port = int(os.environ.get("PORT", "8088"))
 
     with DefaultAzureCredential() as credential:
-        async with AzureAIProjectToolbox(
+        toolbox = AzureAIProjectToolbox(
             project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
             toolbox_name=toolbox_name,
             credential=credential,
-        ) as toolbox:
-            tools = await toolbox.get_tools()
-            logger.info(
-                "Loaded %d tool(s) from Foundry Toolbox '%s' for A2A delegation:",
-                len(tools),
-                toolbox_name,
-            )
-            for tool in tools:
-                logger.info("Loaded delegation tool: %s", tool.name)
+        )
+        tools = await toolbox.get_tools()
+        logger.info(
+            "Loaded %d tool(s) from Foundry Toolbox '%s' for A2A delegation:",
+            len(tools),
+            toolbox_name,
+        )
+        for tool in tools:
+            logger.info("Loaded delegation tool: %s", tool.name)
 
-            model = _build_chat_model(credential)
-            with model.root_client:
-                async with model.root_async_client:
-                    graph = create_agent(
-                        model,
-                        tools=tools,
-                        system_prompt=_INSTRUCTIONS,
-                    )
-                    await ResponsesHostServer(graph).run_async(port=port)
+        model = _build_chat_model(credential)
+        with model.root_client:
+            async with model.root_async_client:
+                graph = create_agent(
+                    model,
+                    tools=tools,
+                    system_prompt=_INSTRUCTIONS,
+                )
+                await ResponsesHostServer(graph).run_async(port=port)
 
 
 if __name__ == "__main__":
