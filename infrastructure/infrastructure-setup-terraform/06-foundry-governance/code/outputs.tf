@@ -19,9 +19,9 @@ output "assignments" {
   )
 }
 
-output "initiative_id" {
-  description = "Custom initiative ID, when initiative.enabled is true."
-  value       = local.use_initiative ? azurerm_policy_set_definition.governance[0].id : null
+output "initiative_ids" {
+  description = "Custom initiative IDs, one per target scope, when initiative.enabled is true."
+  value       = { for s, d in azurerm_policy_set_definition.governance : s => d.id }
 }
 
 output "direct_controls" {

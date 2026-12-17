@@ -135,7 +135,9 @@ type initiativeOptions = {
   @description('Default: false (assign each policy separately).')
   enabled: bool?
 
-  @description('Initiative (policy set definition) name. Default: <assignmentPrefix>-foundry-governance-<hash of the target scope>, so rollouts to different scopes never share a definition. If you set it, use a distinct name per scope and configuration: the definition stores the effects and lists. The assignment is always named <assignmentPrefix>-initiative.')
+  @description('Base name of the initiative (policy set definition). Default: <assignmentPrefix>-foundry-governance. Each target scope gets its own definition, <name>-<hash of that scope and assignmentPrefix>, so rollouts never share one and adding a Foundry resource leaves the others untouched. The assignment is always named <assignmentPrefix>-initiative.')
+  @minLength(1)
+  @maxLength(50)
   name: string?
 
   @description('Initiative display name. Default: "Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)".')
@@ -440,8 +442,17 @@ var listsWithBlanks = map(filter(items(listInputs), kv => !empty(filter(kv.value
 // Azure compares resource IDs case-insensitively; a repeated Foundry resource would get the same assignments twice.
 var duplicateFoundryResources = length(union(map(foundryResourceIds, id => toLower(id)), [])) != length(foundryResourceIds)
 
+// Same input rules as the Terraform version: these forms never match, so under Deny they would
+// silently allow (a denied pattern) or block everything (a permitted destination).
+var mcpPatterns = concat(listOrEmpty(tools.?approvedMcpEndpoints), listOrEmpty(tools.?deniedMcpEndpoints))
+var badMcpPatterns = filter(mcpPatterns, e => length(split(e, '*')) > 2)
+var egressDestinations = concat(listOrEmpty(egress.?permittedDestinations), listOrEmpty(egress.?deniedDestinations))
+var badEgressDestinations = filter(egressDestinations, d => contains(d, ':') || contains(d, '?') || contains(d, '#') || contains(d, '@') || contains(d, ' '))
+
 var inputErrors = concat(
   empty(listsWithBlanks) ? [] : ['these lists contain empty or whitespace-only entries: ${join(listsWithBlanks, ', ')}'],
+  empty(badMcpPatterns) ? [] : ['MCP endpoint patterns support at most one "*" wildcard: ${join(badMcpPatterns, ', ')}'],
+  empty(badEgressDestinations) ? [] : ['egress destinations are host, host/path or host/path/* (no schemes, ports, queries, fragments or spaces): ${join(badEgressDestinations, ', ')}'],
   duplicateFoundryResources ? ['foundryResourceIds contains the same Foundry resource more than once (IDs are case-insensitive)'] : []
 )
 
@@ -461,9 +472,10 @@ var directOnlyKeys = [
 ]
 var initiativeMembers = filter(plan, a => !contains(directOnlyKeys, a.key))
 var useInitiative = (initiative.?enabled ?? false) && !empty(initiativeMembers)
-// The definition stores the effects and lists, so the default name is unique per target scope:
-// a rollout to another scope can't silently change this one's definition.
-var initiativeName = initiative.?name ?? '${assignmentPrefix}-foundry-governance-${uniqueString(join(sort(map(scopeIds, x => toLower(x)), (x, y) => x < y), ','))}'
+// One initiative definition per target scope, named from that scope only. The definition stores the
+// effects and lists, so rollouts never share one, and adding or removing a Foundry resource adds or
+// removes only that resource's definition and assignment; the others stay untouched.
+var initiativeNames = [for s in scopeIds: '${initiative.?name ?? '${assignmentPrefix}-foundry-governance'}-${uniqueString(toLower(s), assignmentPrefix)}']
 var initiativeAssignmentName = '${assignmentPrefix}-initiative'
 var directPlan = useInitiative && !(initiative.?assignIndividually ?? false)
   ? filter(plan, a => contains(directOnlyKeys, a.key))
@@ -471,8 +483,8 @@ var directPlan = useInitiative && !(initiative.?assignIndividually ?? false)
 var initiativeDisplayName = initiative.?displayName ?? 'Initiative: Foundry agents, models, tools and egress (${displayNamePrefix})'
 
 // Members keep their own parameter values, so the initiative is self-contained.
-resource governanceInitiative 'Microsoft.Authorization/policySetDefinitions@2025-03-01' = if (useInitiative) {
-  name: initiativeName
+resource governanceInitiatives 'Microsoft.Authorization/policySetDefinitions@2025-03-01' = [for (s, i) in (useInitiative ? scopeIds : []): {
+  name: initiativeNames[i]
   properties: {
     policyType: 'Custom'
     displayName: initiativeDisplayName
@@ -490,7 +502,7 @@ resource governanceInitiative 'Microsoft.Authorization/policySetDefinitions@2025
       }
     ]
   }
-}
+}]
 
 var individualAssignments = [
   for a in directPlan: {
@@ -509,24 +521,32 @@ var individualAssignments = [
   }
 ]
 
-var initiativeAssignment = !useInitiative
-  ? []
-  : [
-      {
-        name: initiativeAssignmentName
-        properties: {
-          displayName: initiativeDisplayName
-          description: 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).'
-          policyDefinitionId: subscriptionResourceId('Microsoft.Authorization/policySetDefinitions', initiativeName)
-          enforcementMode: enforcementMode
-          metadata: {
-            source: 'foundry-samples/06-foundry-governance'
-          }
-        }
-      }
-    ]
+var initiativeAssignmentProperties = {
+  displayName: initiativeDisplayName
+  description: 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).'
+  enforcementMode: enforcementMode
+  metadata: {
+    source: 'foundry-samples/06-foundry-governance'
+  }
+}
 
-var assignmentDefinitions = concat(individualAssignments, initiativeAssignment)
+// Assignments per target scope (same order as scopeIds): the direct controls, plus the initiative
+// assignment pointing at that scope's own definition.
+var assignmentsByScope = [
+  for (s, i) in scopeIds: concat(
+    individualAssignments,
+    useInitiative
+      ? [
+          {
+            name: initiativeAssignmentName
+            properties: union(initiativeAssignmentProperties, {
+              policyDefinitionId: subscriptionResourceId('Microsoft.Authorization/policySetDefinitions', initiativeNames[i])
+            })
+          }
+        ]
+      : []
+  )
+]
 
 // Narrowest scope wins: Foundry resources, then a resource group, then the subscription.
 var scopeKind = !empty(foundryResourceIds) ? 'foundryResource' : (!empty(resourceGroupName) ? 'resourceGroup' : 'subscription')
@@ -545,11 +565,11 @@ var checkedNotScopes = empty(strayNotScopes)
 // ---------------------------------------------------------------------------
 
 resource subscriptionAssignments 'Microsoft.Authorization/policyAssignments@2024-04-01' = [
-  for a in (scopeKind == 'subscription' ? assignmentDefinitions : []): {
+  for a in (scopeKind == 'subscription' ? assignmentsByScope[0] : []): {
     name: a.name
     properties: union(a.properties, { notScopes: checkedNotScopes })
     dependsOn: [
-      governanceInitiative
+      governanceInitiatives
     ]
   }
 ]
@@ -559,11 +579,11 @@ module resourceGroupAssignments 'modules/assign-to-resource-group.bicep' = if (s
   name: '${assignmentPrefix}-foundry-governance'
   scope: resourceGroup(empty(resourceGroupName) ? 'unused' : resourceGroupName)
   params: {
-    assignments: assignmentDefinitions
+    assignments: assignmentsByScope[0]
     notScopes: checkedNotScopes
   }
   dependsOn: [
-    governanceInitiative
+    governanceInitiatives
   ]
 }
 
@@ -580,13 +600,22 @@ module foundryResourceAssignments 'modules/assign-to-foundry-resource.bicep' = [
     )
     params: {
       foundryResourceName: last(split(id, '/'))
-      assignments: assignmentDefinitions
+      assignments: assignmentsByScope[i]
       notScopes: filter(checkedNotScopes, ns => isBelow(ns, id))
     }
     dependsOn: [
-      governanceInitiative
+      governanceInitiatives
     ]
   }
+]
+
+var assignmentSummaries = [
+  for (s, i) in scopeIds: map(assignmentsByScope[i], a => {
+    scope: s
+    name: a.name
+    displayName: a.properties.displayName
+    policyDefinitionId: a.properties.policyDefinitionId
+  })
 ]
 
 // ---------------------------------------------------------------------------
@@ -596,8 +625,8 @@ module foundryResourceAssignments 'modules/assign-to-foundry-resource.bicep' = [
 @description('Scopes the policies were assigned to.')
 output scopes string[] = scopeIds
 
-@description('Custom initiative resource ID, when initiative.enabled is true.')
-output initiativeId string = useInitiative ? governanceInitiative.id : ''
+@description('Custom initiative resource IDs, one per target scope, when initiative.enabled is true.')
+output initiativeIds string[] = [for (s, i) in (useInitiative ? scopeIds : []): governanceInitiatives[i].id]
 
 @description('Controls assigned directly.')
 output directControls array = [for a in directPlan: a.key]
@@ -606,10 +635,4 @@ output directControls array = [for a in directPlan: a.key]
 output initiativeControls array = useInitiative ? map(initiativeMembers, a => a.key) : []
 
 @description('Assignments that were created or updated.')
-output assignments array = [
-  for a in assignmentDefinitions: {
-    name: a.name
-    displayName: a.properties.displayName
-    policyDefinitionId: a.properties.policyDefinitionId
-  }
-]
+output assignments array = flatten(assignmentSummaries)

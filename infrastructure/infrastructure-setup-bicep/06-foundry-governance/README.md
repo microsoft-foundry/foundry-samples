@@ -114,7 +114,7 @@ Prerequisites:
 | `tools` | `{}` | `effect`, `approvedToolTypes`, `approvedMcpEndpoints`, `approvedMcpConnectors`, `deniedToolTypes`, `deniedMcpEndpoints`, `deniedMcpConnectors` |
 | `safety` | `{}` | `enabled` (`false`), `effect` (`Audit`), `filterName` (`Jailbreak`), `entityKinds` (`["prompt", "hosted"]`) |
 | `egress` | `{}` | `effect`, `enabled` (default: `true` when `permittedDestinations` is set), `permittedDestinations` and `deniedDestinations` (up to 100 each), `allowedActionTypes` (all four), `raiPolicyControls` (`true`) |
-| `initiative` | `{}` | `enabled` (`false`), `name` (`<prefix>-foundry-governance-<hash of the scope>`; assignment `<prefix>-initiative`), `displayName` (`Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)`), `assignIndividually` (`false`: also assign every control on its own) |
+| `initiative` | `{}` | `enabled` (`false`), `name` (base name, default `<prefix>-foundry-governance`; each target scope gets `<name>-<hash of that scope and prefix>`; assignment `<prefix>-initiative`), `displayName` (`Initiative: Foundry agents, models, tools and egress (<displayNamePrefix>)`), `assignIndividually` (`false`: also assign every control on its own) |
 
 Every `effect` defaults to `Audit`. **An empty list means the policy isn't assigned** — the template never assigns an allow-list with an empty list, because with Deny that blocks everything. The one exception is egress: set `egress.enabled: true` with an empty `permittedDestinations` to require hosted agents to have no traffic-permitting egress rules at all — for egress an empty list never means unrestricted.
 
@@ -179,7 +179,7 @@ Every `effect` defaults to `Audit`. **An empty list means the policy isn't assig
 
 ### One initiative instead of separate assignments
 
-`initiative: { enabled: true, name: 'contoso-foundry-governance', displayName: 'Contoso Foundry governance' }` creates a custom initiative at subscription scope containing every planned control (with its parameter values) and assigns it once. Agent-kind policies stay separate assignments (see [Things to know](#things-to-know)). Add `assignIndividually: true` to keep every control as its own assignment as well, so each one shows up separately in Foundry **Manage › Govern**. The initiative definition stores the effects and lists, so its default name is unique per target scope (`<prefix>-foundry-governance-<hash>`): two rollouts that shared a definition would change each other's enforcement. If you set `name`, use a distinct one per scope and configuration. The initiative's assignment is always `<prefix>-initiative`, so it can't collide with a direct assignment. Combine it with built-in initiatives such as **[Preview]: Guardrail for Cognitive Services Deployments** [5207647b-3e83-4e28-b836-c382cb5e2a2e][p-guardrail-initiative], **EU AI Act 2024/1689** or **NIST AI RMF v1.0**.
+`initiative: { enabled: true, name: 'contoso-foundry-governance', displayName: 'Contoso Foundry governance' }` creates a custom initiative containing every planned control (with its parameter values) and assigns it once per target scope. Agent-kind policies stay separate assignments (see [Things to know](#things-to-know)). Add `assignIndividually: true` to keep every control as its own assignment as well, so each one shows up separately in Foundry **Manage › Govern**. Each target scope (each Foundry resource, or the resource group or subscription) gets its **own** initiative definition, named `<name>-<hash of that scope and prefix>` (`<name>` defaults to `<prefix>-foundry-governance`). The definition stores the effects and lists, so two rollouts never share one, and adding a Foundry resource adds only that resource's definition and assignment, without touching the others. Removing a Foundry resource from `foundryResourceIds` deletes nothing (deployments are incremental): its assignments and definition stay in place, possibly still enforcing, so [clean them up](#clean-up) first or use a deployment stack. The definitions live at subscription scope. The initiative's assignment is always `<prefix>-initiative`, so it can't collide with a direct assignment. Combine it with built-in initiatives such as **[Preview]: Guardrail for Cognitive Services Deployments** [5207647b-3e83-4e28-b836-c382cb5e2a2e][p-guardrail-initiative], **EU AI Act 2024/1689** or **NIST AI RMF v1.0**.
 
 ## Runtime tool access: project tool controls
 
@@ -263,21 +263,18 @@ Delete exactly what the deployment created, using its outputs (`az deployment su
 ```bash
 OUT=$(az deployment sub show --name <deployment-name> --query properties.outputs -o json)
 
-# Assignments: every name in outputs.assignments, at every scope in outputs.scopes
-for scope in $(jq -r '.scopes.value[]' <<<"$OUT"); do
-  for name in $(jq -r '.assignments.value[].name' <<<"$OUT"); do
-    az policy assignment delete --name "$name" --scope "$scope"
-  done
+# Assignments: each entry in outputs.assignments has its scope and name
+jq -r '.assignments.value[] | "\(.scope) \(.name)"' <<<"$OUT" | while read -r scope name; do
+  az policy assignment delete --name "$name" --scope "$scope"
 done
 
-# Initiative mode: delete the definition only when no assignment references it any more
-INITIATIVE_ID=$(jq -r '.initiativeId.value' <<<"$OUT")
-if [ -n "$INITIATIVE_ID" ]; then
-  INITIATIVE=${INITIATIVE_ID##*/}
-  az policy assignment list --disable-scope-strict-match \
-    --query "[?ends_with(policyDefinitionId, '/$INITIATIVE')].id" -o tsv   # must print nothing
-  az policy set-definition delete --name "$INITIATIVE"
-fi
+# Initiative mode: delete each definition only when no assignment references it any more
+for id in $(jq -r '.initiativeIds.value[]' <<<"$OUT"); do
+  initiative=${id##*/}
+  in_use=$(az policy assignment list --disable-scope-strict-match \
+    --query "[?ends_with(policyDefinitionId, '/$initiative')].id" -o tsv)
+  if [ -z "$in_use" ]; then az policy set-definition delete --name "$initiative"; else echo "Still assigned: $initiative"; fi
+done
 ```
 
 Before you change the scope, prefix or initiative setting of an existing rollout, run this clean-up (or save the outputs), or deploy the new settings under a different `--name`; otherwise the old assignments stay in place, possibly still enforcing, and the new deployment's outputs no longer list them. If the outputs are already overwritten, find every assignment this template created from the `metadata.source` it stamps on each one:

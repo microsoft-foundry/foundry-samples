@@ -184,15 +184,19 @@ locals {
   direct_only_keys   = ["agent-kinds-allow", "agent-kinds-deny"]
   initiative_members = [for a in local.planned : a if !contains(local.direct_only_keys, a.key)]
   use_initiative     = var.initiative.enabled && length(local.initiative_members) > 0
-  # The definition stores the effects and lists, so the default name is unique per target scope:
-  # a rollout to another scope can't silently change this one's definition.
-  scope_ids        = length(local.foundry_resource_ids) > 0 ? local.foundry_resource_ids : [lower(var.resource_group_name == null ? "/subscriptions/${var.subscription_id}" : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}")]
-  initiative_name  = coalesce(var.initiative.name, "${var.assignment_prefix}-foundry-governance-${substr(sha1(join(",", local.scope_ids)), 0, 13)}")
+  # Target scopes, narrowest wins: Foundry resources, then a resource group, then the subscription.
+  scope_ids = length(local.foundry_resource_ids) > 0 ? local.foundry_resource_ids : [lower(var.resource_group_name == null ? "/subscriptions/${var.subscription_id}" : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}")]
+  # One initiative definition per target scope, named from that scope only. The definition stores the
+  # effects and lists, so rollouts never share one, and adding or removing a Foundry resource adds or
+  # removes only that resource's definition and assignment; the others stay untouched.
+  initiative_names = local.use_initiative ? {
+    for s in local.scope_ids : s => "${coalesce(var.initiative.name, "${var.assignment_prefix}-foundry-governance")}-${substr(sha1("${lower(s)}|${var.assignment_prefix}"), 0, 13)}"
+  } : {}
   initiative_title = coalesce(var.initiative.display_name, "Initiative: Foundry agents, models, tools and egress (${var.display_name_prefix})")
   direct_plan      = local.use_initiative && !var.initiative.assign_individually ? [for a in local.planned : a if contains(local.direct_only_keys, a.key)] : local.planned
   direct           = { for a in local.direct_plan : a.key => merge(a, { initiative = false }) }
   # Reserved key: no control is called "initiative", so the initiative can't replace a direct assignment.
-  initiative_single = local.use_initiative ? { initiative = { key = "initiative", display_name = local.initiative_title, initiative = true, parameters = null } } : {}
+  initiative_single = local.use_initiative ? { initiative = { key = "initiative", display_name = local.initiative_title, initiative = true, parameters = null, policy_id = null } } : {}
 
   # One entry per assignment: direct controls plus, optionally, the initiative.
   assignments = merge(local.direct, local.initiative_single)
@@ -204,9 +208,9 @@ locals {
 ########## Members keep their own parameter values, so the initiative is self-contained.
 
 resource "azurerm_policy_set_definition" "governance" {
-  count = local.use_initiative ? 1 : 0
+  for_each = local.initiative_names
 
-  name         = local.initiative_name
+  name         = each.value
   policy_type  = "Custom"
   display_name = local.initiative_title
   description  = "Microsoft Foundry governance controls bundled by the 06-foundry-governance template."
@@ -224,10 +228,13 @@ resource "azurerm_policy_set_definition" "governance" {
 }
 
 locals {
+  # Policy (or initiative) each assignment points to, per target scope.
   assignment_policy_id = {
-    for k, a in local.assignments : k => (
-      a.initiative ? azurerm_policy_set_definition.governance[0].id : "${local.builtin}/${a.policy_id}"
-    )
+    for s in local.scope_ids : s => {
+      for k, a in local.assignments : k => (
+        a.initiative ? azurerm_policy_set_definition.governance[s].id : "${local.builtin}/${a.policy_id}"
+      )
+    }
   }
   assignment_display_name = {
     for k, a in local.assignments : k => (
@@ -244,6 +251,14 @@ locals {
 locals {
   scope_kind = length(local.foundry_resource_ids) > 0 ? "foundry_resource" : (var.resource_group_name == null ? "subscription" : "resource_group")
 
+  # Exclusions, decided once: which target scopes each one is below. Azure requires every exclusion to be
+  # below its assignment's scope, so each scope gets only its own, and an exclusion below none is an error.
+  not_scope_targets = { for ns in distinct(var.not_scopes) : ns => [for s in local.scope_ids : s if startswith(lower(ns), "${lower(s)}/")] }
+  not_scopes_by_scope = {
+    for s in local.scope_ids : s => [for ns, targets in local.not_scope_targets : ns if contains(targets, s)]
+  }
+  stray_not_scopes = [for ns, targets in local.not_scope_targets : ns if length(targets) == 0]
+
   # One entry per (Foundry resource, control).
   foundry_resource_assignments = {
     for pair in setproduct(local.foundry_resource_ids, keys(local.assignments)) :
@@ -251,7 +266,14 @@ locals {
   }
 }
 
-data "azurerm_subscription" "current" {}
+data "azurerm_subscription" "current" {
+  lifecycle {
+    precondition {
+      condition     = length(local.stray_not_scopes) == 0
+      error_message = "Every not_scopes entry must be below a target scope (${join(", ", local.scope_ids)}). Not below any: ${join(", ", local.stray_not_scopes)}."
+    }
+  }
+}
 
 data "azurerm_resource_group" "target" {
   count = local.scope_kind == "resource_group" ? 1 : 0
@@ -265,11 +287,11 @@ resource "azurerm_subscription_policy_assignment" "this" {
 
   name                 = local.assignment_name[each.key]
   subscription_id      = data.azurerm_subscription.current.id
-  policy_definition_id = local.assignment_policy_id[each.key]
+  policy_definition_id = local.assignment_policy_id[local.scope_ids[0]][each.key]
   display_name         = local.assignment_display_name[each.key]
   description          = local.description
   enforce              = var.enforce
-  not_scopes           = var.not_scopes
+  not_scopes           = local.not_scopes_by_scope[local.scope_ids[0]]
   parameters           = each.value.parameters
   metadata             = local.metadata
 }
@@ -281,11 +303,11 @@ resource "azurerm_resource_group_policy_assignment" "this" {
 
   name                 = local.assignment_name[each.key]
   resource_group_id    = data.azurerm_resource_group.target[0].id
-  policy_definition_id = local.assignment_policy_id[each.key]
+  policy_definition_id = local.assignment_policy_id[local.scope_ids[0]][each.key]
   display_name         = local.assignment_display_name[each.key]
   description          = local.description
   enforce              = var.enforce
-  not_scopes           = var.not_scopes
+  not_scopes           = local.not_scopes_by_scope[local.scope_ids[0]]
   parameters           = each.value.parameters
   metadata             = local.metadata
 }
@@ -297,11 +319,11 @@ resource "azurerm_resource_policy_assignment" "this" {
 
   name                 = local.assignment_name[each.value.key]
   resource_id          = each.value.resource_id
-  policy_definition_id = local.assignment_policy_id[each.value.key]
+  policy_definition_id = local.assignment_policy_id[each.value.resource_id][each.value.key]
   display_name         = local.assignment_display_name[each.value.key]
   description          = local.description
   enforce              = var.enforce
-  not_scopes           = [for ns in var.not_scopes : ns if startswith(lower(ns), "${lower(each.value.resource_id)}/")]
+  not_scopes           = local.not_scopes_by_scope[each.value.resource_id]
   parameters           = local.assignments[each.value.key].parameters
   metadata             = local.metadata
 }

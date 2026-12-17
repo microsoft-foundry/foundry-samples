@@ -52,20 +52,9 @@ variable "enforce" {
 }
 
 variable "not_scopes" {
-  description = "Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each one must be below a target scope; with foundry_resource_ids, each Foundry resource gets only the exclusions beneath it."
+  description = "Resource IDs inside the scope to exclude, for example a sandbox resource group, Foundry resource or project. Each one must be below a target scope (checked at plan time); with foundry_resource_ids, each Foundry resource gets only the exclusions beneath it."
   type        = list(string)
   default     = []
-
-  validation {
-    condition = alltrue([
-      for ns in var.not_scopes : (
-        length(var.foundry_resource_ids) > 0
-        ? anytrue([for id in var.foundry_resource_ids : startswith(lower(ns), "${lower(id)}/")])
-        : startswith(lower(ns), lower(var.resource_group_name == null ? "/subscriptions/${var.subscription_id}/" : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}/"))
-      )
-    ])
-    error_message = "Every not_scopes entry must be below a target scope: one of foundry_resource_ids, else resource_group_name, else the subscription."
-  }
 }
 
 variable "agents" {
@@ -206,7 +195,7 @@ variable "egress" {
 }
 
 variable "initiative" {
-  description = "Bundle the planned controls into one custom initiative (policy set definition) and assign that instead of separate policies (agent-kind policies stay direct). assign_individually = true also keeps every control as its own assignment. name defaults to <assignment_prefix>-foundry-governance-<hash of the target scope>; if you set it, use a distinct name per scope and configuration, because the definition stores the effects and lists. The assignment is always named <assignment_prefix>-initiative."
+  description = "Bundle the planned controls into one custom initiative (policy set definition) and assign that instead of separate policies (agent-kind policies stay direct). assign_individually = true also keeps every control as its own assignment. Each target scope gets its own definition, named <name>-<hash of that scope and assignment_prefix> (name defaults to <assignment_prefix>-foundry-governance), so rollouts never share one and adding a Foundry resource leaves the others untouched. The assignment is always named <assignment_prefix>-initiative."
   type = object({
     enabled             = optional(bool, false)
     name                = optional(string)
@@ -214,4 +203,9 @@ variable "initiative" {
     assign_individually = optional(bool, false)
   })
   default = {}
+
+  validation {
+    condition     = var.initiative.name == null ? true : length(var.initiative.name) >= 1 && length(var.initiative.name) <= 50
+    error_message = "initiative.name must be 1-50 characters; a 14-character scope suffix is added to it."
+  }
 }
