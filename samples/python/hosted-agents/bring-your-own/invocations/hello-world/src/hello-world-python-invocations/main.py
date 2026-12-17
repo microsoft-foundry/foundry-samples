@@ -89,7 +89,7 @@ app = InvocationAgentServerHost()
 
 # In-memory session store — keyed by agent_session_id.
 # WARNING: state is lost on restart. Use durable storage in production.
-_history: list[dict[str, str]] = []
+_sessions: dict[str, list[dict[str, str]]] = {}
 
 # ── Required handler ──────────────────────────────────────────────────────────
 # @app.invoke_handler is the only handler you must implement. It receives every
@@ -145,14 +145,15 @@ async def handle_invoke(request: Request):
     )
 
     # Retrieve or create conversation history for this session.
-    _history.append({"role": "user", "content": user_message})
+    history = _sessions.setdefault(session_id, [])
+    history.append({"role": "user", "content": user_message})
 
     async def event_generator():
         full_reply = ""
         async for event in await _openai_client.responses.create(
             model=_model,
             instructions="You are a helpful AI assistant.",
-            input=list(_history),
+            input=list(history),
             store=False,
             stream=True,
         ):
@@ -160,8 +161,8 @@ async def handle_invoke(request: Request):
                 full_reply += event.delta
                 yield f"data: {json.dumps({'type': 'token', 'content': event.delta})}\n\n"
 
-        yield f"data: {json.dumps({'type': 'done', 'full_text': full_reply})}\n\n"
-        _history.append({"role": "assistant", "content": full_reply})
+        yield f"data: {json.dumps({'type': 'done', 'full_text': full_reply, 'session_id': session_id})}\n\n"
+        history.append({"role": "assistant", "content": full_reply})
 
     return StreamingResponse(
         event_generator(),

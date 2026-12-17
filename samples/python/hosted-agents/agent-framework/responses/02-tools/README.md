@@ -84,12 +84,13 @@ azd ai agent invoke "What is the weather in Seattle?"
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
-   uv sync --frozen
+  cd src/agent-framework-agent-with-local-tools-responses
+  uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-with-local-tools-responses/.venv`.
 
 ### Run and debug the agent
 
@@ -97,8 +98,8 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ### Or run manually, then open the Inspector
 
-1. Set the required environment variables and sign in to Azure with the Azure CLI (`az login`).
-2. Start the agent: `uv run --no-sync python main.py` (listens on `http://localhost:8088`).
+1. In `src/agent-framework-agent-with-local-tools-responses`, copy `.env.example` to `.env` and set `FOUNDRY_PROJECT_ENDPOINT` and `AZURE_AI_MODEL_DEPLOYMENT_NAME` (the agent loads `.env` on startup). Sign in to Azure with the Azure CLI (`az login`).
+2. From the same folder, start the agent: `uv run --no-sync python main.py` (listens on `http://localhost:8088`).
 3. Command Palette (`Ctrl+Shift+P`) → **Foundry Toolkit: Open Agent Inspector**, then send a message to test.
 
 ### Deploy to Foundry
