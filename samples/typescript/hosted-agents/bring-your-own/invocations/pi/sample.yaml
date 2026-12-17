@@ -1,0 +1,4 @@
+name: Pi test-coverage hosted agent
+description: Write and run unit tests for one JavaScript module in a public GitHub repository with the Pi coding agent, and return them as a patch.
+build: "npm ci --no-audit --no-fund"
+validate: "npx --yes --package=node@26.4.0 -c 'npm run typecheck && npm test && npm run build'"
