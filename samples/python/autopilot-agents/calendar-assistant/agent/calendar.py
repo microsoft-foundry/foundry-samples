@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from enum import StrEnum
+from html.parser import HTMLParser
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
@@ -85,6 +86,9 @@ class WorkIQErrorOrigin(StrEnum):
 
 class WorkIQOperation(StrEnum):
     CREATE_EVENT = "create_event"
+    GET_EVENT = "get_event"
+    UPDATE_EVENT = "update_event"
+    CANCEL_EVENT = "cancel_event"
     GET_SCHEDULE = "get_schedule"
     READ_CALENDAR = "read_calendar"
     OTHER = "other"
@@ -424,6 +428,136 @@ class RawCreatedCalendarEvent(BaseModel):
     online_meeting: RawOnlineMeeting | None = Field(
         default=None, alias="onlineMeeting"
     )
+
+
+class RawEventAttendee(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    email_address: dict[str, Any] = Field(alias="emailAddress")
+    attendee_type: str = Field(alias="type", min_length=1, max_length=40)
+
+    @property
+    def address(self) -> str:
+        value = self.email_address.get("address")
+        return value.strip() if isinstance(value, str) else ""
+
+
+class RawEventBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    content_type: str = Field(alias="contentType", min_length=1, max_length=40)
+    content: str
+
+
+class RawRecurrencePattern(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    pattern_type: str = Field(alias="type", min_length=1, max_length=40)
+    interval: int = Field(default=1, ge=1)
+    days_of_week: list[str] | None = Field(
+        default=None,
+        alias="daysOfWeek",
+        max_length=7,
+    )
+
+
+class RawRecurrenceRange(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    range_type: str = Field(alias="type", min_length=1, max_length=40)
+    end_date: date | None = Field(default=None, alias="endDate")
+
+
+class RawPatternedRecurrence(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    pattern: RawRecurrencePattern
+    range: RawRecurrenceRange
+
+
+class RawMutableCalendarEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    event_id: str = Field(alias="id", min_length=1, max_length=512)
+    subject: str | None = Field(default=None, max_length=1000)
+    start: DateTimeZone
+    end: DateTimeZone
+    attendees: list[RawEventAttendee] = Field(max_length=100)
+    body: RawEventBody | None = None
+    location: Location | None = None
+    is_online_meeting: bool = Field(default=False, alias="isOnlineMeeting")
+    recurrence: RawPatternedRecurrence | None = None
+    is_organizer: bool = Field(alias="isOrganizer")
+    is_cancelled: bool = Field(default=False, alias="isCancelled")
+    event_type: str = Field(alias="type", min_length=1, max_length=40)
+    etag: str = Field(alias="@odata.etag", min_length=1, max_length=1000)
+
+
+class RawMeetingSearchEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    event_id: str = Field(alias="id", min_length=1, max_length=512)
+    subject: str | None = Field(default=None, max_length=1000)
+    start: DateTimeZone
+    end: DateTimeZone
+    is_organizer: bool = Field(alias="isOrganizer")
+    is_cancelled: bool = Field(default=False, alias="isCancelled")
+    event_type: str = Field(alias="type", min_length=1, max_length=40)
+
+
+@dataclass(frozen=True)
+class EventAttendee:
+    email_address: dict[str, Any]
+    attendee_type: str
+
+    @property
+    def address(self) -> str:
+        value = self.email_address.get("address")
+        return value.strip() if isinstance(value, str) else ""
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "emailAddress": dict(self.email_address),
+            "type": self.attendee_type,
+        }
+
+
+@dataclass(frozen=True)
+class MutableCalendarEvent:
+    event_id: str
+    subject: str
+    start: datetime
+    end: datetime
+    timezone_name: str
+    attendees: tuple[EventAttendee, ...]
+    is_organizer: bool
+    is_cancelled: bool
+    event_type: str
+    etag: str
+    description: str | None = None
+    location: str | None = None
+    teams_meeting: bool = False
+    recurrence_weekdays: tuple[str, ...] = ()
+    recurrence_end_date: date | None = None
+    recurrence_open_ended: bool = False
+    is_recurring: bool = False
+
+
+@dataclass(frozen=True)
+class MeetingSearchEvent:
+    event_id: str
+    subject: str
+    start: datetime
+    end: datetime
+    is_organizer: bool
+    is_cancelled: bool
+    event_type: str
+
+
+@dataclass(frozen=True)
+class MeetingSearchPage:
+    events: tuple[MeetingSearchEvent, ...]
+    incomplete: bool
 
 
 class RawCreateEntityResponse(BaseModel):
@@ -1388,6 +1522,83 @@ def _clean_text(value: str | None, fallback: str, limit: int = 200) -> str:
     return (cleaned or fallback)[:limit]
 
 
+class _EventBodyTextParser(HTMLParser):
+    _BLOCK_TAGS = frozenset({"br", "div", "li", "ol", "p", "ul"})
+    _IGNORED_TAGS = frozenset({"head", "script", "style"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._ignored_depth = 0
+        self._parts: list[str] = []
+
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        del attrs
+        if tag in self._IGNORED_TAGS:
+            self._ignored_depth += 1
+        elif self._ignored_depth == 0 and tag in self._BLOCK_TAGS:
+            self._parts.append(" ")
+
+    def handle_startendtag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        del attrs
+        if self._ignored_depth == 0 and tag in self._BLOCK_TAGS:
+            self._parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._IGNORED_TAGS and self._ignored_depth > 0:
+            self._ignored_depth -= 1
+        elif self._ignored_depth == 0 and tag in self._BLOCK_TAGS:
+            self._parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._ignored_depth == 0:
+            self._parts.append(data)
+
+    def text(self) -> str:
+        return "".join(self._parts)
+
+
+def _event_body_text(body: RawEventBody | None) -> str | None:
+    if body is None:
+        return None
+    content = body.content
+    if body.content_type.casefold() == "html":
+        parser = _EventBodyTextParser()
+        parser.feed(content)
+        parser.close()
+        content = parser.text()
+    return _clean_text(content, "", 2000) or None
+
+
+def _weekly_recurrence(
+    recurrence: RawPatternedRecurrence | None,
+) -> tuple[tuple[str, ...], date | None]:
+    if (
+        recurrence is None
+        or recurrence.pattern.pattern_type.casefold() != "weekly"
+        or recurrence.pattern.interval != 1
+    ):
+        return (), None
+    weekdays = tuple(
+        day.casefold()
+        for day in recurrence.pattern.days_of_week or ()
+        if day.casefold() in _WEEKDAY_NAMES
+    )
+    range_type = recurrence.range.range_type.casefold()
+    if range_type == "noend":
+        return weekdays, None
+    if range_type == "enddate" and recurrence.range.end_date != date.min:
+        return weekdays, recurrence.range.end_date
+    return (), None
+
+
 def _sanitize_event(raw: RawCalendarEvent, manager_zone: ZoneInfo) -> CalendarEvent:
     start = _parse_datetime(raw.start, manager_zone)
     end = _parse_datetime(raw.end, manager_zone)
@@ -1673,47 +1884,40 @@ class CalendarWorkIQ:
             raise WorkIQError(0, "ResponseTooLarge")
         return data
 
-    async def _call_create_entity(
+    async def _call_write_tool(
         self,
-        parent_url: str,
-        payload: dict[str, Any],
+        tool_name: str,
+        arguments: dict[str, Any],
+        operation: WorkIQOperation,
+        *,
+        accepted_statuses: frozenset[int] | None = None,
+        invalid_json_code: str = "InvalidResponse",
+        oversized_text_code: str = "ResponseTooLarge",
     ) -> dict[str, Any]:
         try:
-            result = await self.session.call_tool(
-                "create_entity",
-                {
-                    "parentUrl": parent_url,
-                    "jsonBody": json.dumps(
-                        payload,
-                        ensure_ascii=True,
-                        separators=(",", ":"),
-                    ),
-                },
-            )
+            result = await self.session.call_tool(tool_name, arguments)
         except McpError as error:
-            raise _mcp_failure(
-                error,
-                operation=WorkIQOperation.CREATE_EVENT,
-            ) from None
+            raise _mcp_failure(error, operation=operation) from None
         if result.isError:
-            raise _tool_error_failure(
-                result,
-                operation=WorkIQOperation.CREATE_EVENT,
-            )
-        conflicting = _successful_result_error(
-            result,
-            operation=WorkIQOperation.CREATE_EVENT,
-        )
+            raise _tool_error_failure(result, operation=operation)
+        conflicting = _successful_result_error(result, operation=operation)
         if conflicting is not None:
             raise conflicting
-        data = result.structuredContent
+        data: object = result.structuredContent
         if data is None:
             texts = [item.text for item in result.content if isinstance(item, TextContent)]
-            if len(texts) != 1 or len(texts[0].encode("utf-8")) > MAX_RESPONSE_BYTES:
+            if len(texts) != 1:
                 raise _response_validation_error(
                     0,
                     "InvalidResponse",
-                    operation=WorkIQOperation.CREATE_EVENT,
+                    operation=operation,
+                    evidence=None,
+                )
+            if len(texts[0].encode("utf-8")) > MAX_RESPONSE_BYTES:
+                raise _response_validation_error(
+                    0,
+                    oversized_text_code,
+                    operation=operation,
                     evidence=None,
                 )
             try:
@@ -1721,15 +1925,15 @@ class CalendarWorkIQ:
             except ValueError:
                 raise _response_validation_error(
                     0,
-                    "InvalidJson",
-                    operation=WorkIQOperation.CREATE_EVENT,
+                    invalid_json_code,
+                    operation=operation,
                     evidence=None,
                 ) from None
         if not isinstance(data, dict):
             raise _response_validation_error(
                 0,
                 "InvalidResponse",
-                operation=WorkIQOperation.CREATE_EVENT,
+                operation=operation,
                 evidence=data,
             )
         try:
@@ -1738,17 +1942,52 @@ class CalendarWorkIQ:
             raise _response_validation_error(
                 0,
                 "InvalidResponse",
-                operation=WorkIQOperation.CREATE_EVENT,
+                operation=operation,
                 evidence=data,
             ) from None
         if encoded_size > MAX_RESPONSE_BYTES:
             raise _response_validation_error(
                 0,
                 "ResponseTooLarge",
-                operation=WorkIQOperation.CREATE_EVENT,
+                operation=operation,
                 evidence=data,
             )
+        if accepted_statuses is not None:
+            status, code, diagnostic = _project_error_channels(
+                data,
+                [],
+                structured_channel="success-envelope",
+            )
+            if status not in accepted_statuses:
+                raise WorkIQError(
+                    status,
+                    code,
+                    origin=WorkIQErrorOrigin.RESPONSE_VALIDATION,
+                    operation=operation,
+                    exception_class=WorkIQExceptionClass.RESPONSE_VALIDATION,
+                    diagnostic=diagnostic,
+                )
         return data
+
+    async def _call_create_entity(
+        self,
+        parent_url: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return await self._call_write_tool(
+            "create_entity",
+            {
+                "parentUrl": parent_url,
+                "jsonBody": json.dumps(
+                    payload,
+                    ensure_ascii=True,
+                    separators=(",", ":"),
+                ),
+            },
+            WorkIQOperation.CREATE_EVENT,
+            invalid_json_code="InvalidJson",
+            oversized_text_code="InvalidResponse",
+        )
 
     async def _fetch_one(
         self,
@@ -2042,6 +2281,146 @@ class CalendarWorkIQ:
             is_organizer=created.data.is_organizer,
         )
 
+    async def get_event(
+        self,
+        owner: str,
+        event_id: str,
+        manager_zone: ZoneInfo,
+    ) -> MutableCalendarEvent:
+        if not _is_guid(owner) or not event_id or len(event_id) > 512:
+            raise _invalid_event_input()
+        fields = (
+            "id,subject,start,end,attendees,body,location,isOnlineMeeting,"
+            "recurrence,isOrganizer,isCancelled,type"
+        )
+        path = (
+            f"/users/{quote(owner, safe='')}/events/"
+            f"{quote(event_id, safe='')}?$select={quote(fields, safe=',@')}"
+        )
+        try:
+            raw = RawMutableCalendarEvent.model_validate(
+                await self._fetch_one(path, WorkIQOperation.GET_EVENT)
+            )
+            start = _parse_datetime(raw.start, manager_zone)
+            end = _parse_datetime(raw.end, manager_zone)
+        except WorkIQError:
+            raise
+        except (ValidationError, ValueError, ZoneInfoNotFoundError):
+            raise _response_validation_error(
+                200,
+                "InvalidCalendarEvent",
+                operation=WorkIQOperation.GET_EVENT,
+                evidence=None,
+            ) from None
+        attendees = tuple(
+            EventAttendee(
+                email_address=dict(attendee.email_address),
+                attendee_type=attendee.attendee_type,
+            )
+            for attendee in raw.attendees
+            if attendee.address
+        )
+        if len(attendees) != len(raw.attendees):
+            raise _response_validation_error(
+                200,
+                "InvalidCalendarEvent",
+                operation=WorkIQOperation.GET_EVENT,
+                evidence=None,
+            )
+        recurrence_weekdays, recurrence_end_date = _weekly_recurrence(
+            raw.recurrence
+        )
+        return MutableCalendarEvent(
+            event_id=raw.event_id,
+            subject=(raw.subject or "Untitled meeting").strip() or "Untitled meeting",
+            start=start,
+            end=end,
+            timezone_name=manager_zone.key,
+            attendees=attendees,
+            is_organizer=raw.is_organizer,
+            is_cancelled=raw.is_cancelled,
+            event_type=raw.event_type,
+            etag=raw.etag,
+            description=_event_body_text(raw.body),
+            location=_clean_text(
+                raw.location.display_name if raw.location else None,
+                "",
+                300,
+            )
+            or None,
+            teams_meeting=raw.is_online_meeting,
+            recurrence_weekdays=recurrence_weekdays,
+            recurrence_end_date=recurrence_end_date,
+            recurrence_open_ended=(
+                raw.recurrence is not None
+                and raw.recurrence.range.range_type.casefold() == "noend"
+            ),
+            is_recurring=(
+                raw.recurrence is not None
+                or raw.event_type != "singleInstance"
+            ),
+        )
+
+    async def update_event(
+        self,
+        owner: str,
+        event_id: str,
+        *,
+        etag: str,
+        payload: dict[str, Any],
+    ) -> None:
+        if (
+            not _is_guid(owner)
+            or not event_id
+            or len(event_id) > 512
+            or not etag
+            or len(etag) > 1000
+            or not payload
+        ):
+            raise _invalid_event_input()
+        path = f"/users/{quote(owner, safe='')}/events/{quote(event_id, safe='')}"
+        await self._call_write_tool(
+            "update_entity",
+            {
+                "entityUrl": path,
+                "jsonBody": json.dumps(payload, separators=(",", ":")),
+                "headers": {"If-Match": etag},
+            },
+            WorkIQOperation.UPDATE_EVENT,
+            accepted_statuses=frozenset({200}),
+        )
+
+    async def cancel_event(
+        self,
+        owner: str,
+        event_id: str,
+        *,
+        etag: str,
+    ) -> None:
+        if (
+            not _is_guid(owner)
+            or not event_id
+            or len(event_id) > 512
+            or not etag
+            or len(etag) > 1000
+        ):
+            raise _invalid_event_input()
+        path = (
+            f"/users/{quote(owner, safe='')}/events/"
+            f"{quote(event_id, safe='')}/cancel"
+        )
+        # Work IQ actions do not accept request headers. The caller binds the
+        # approval to this eTag and re-reads immediately before invoking cancel.
+        await self._call_write_tool(
+            "do_action",
+            {
+                "actionUrl": path,
+                "jsonBody": json.dumps({"Comment": ""}, separators=(",", ":")),
+            },
+            WorkIQOperation.CANCEL_EVENT,
+            accepted_statuses=frozenset({202}),
+        )
+
     async def calendar_view(
         self,
         owner: str,
@@ -2086,6 +2465,85 @@ class CalendarWorkIQ:
                 sorted(events, key=lambda event: (event.start_utc, event.end_utc))
             ),
             incomplete=bool(data.get("@odata.nextLink")) or len(values) == MAX_ITEMS,
+        )
+
+    async def upcoming_meetings(
+        self,
+        owner: str,
+        start: datetime,
+        end: datetime,
+        manager_zone: ZoneInfo,
+    ) -> MeetingSearchPage:
+        if not _is_guid(owner):
+            raise _invalid_event_input()
+        if start.tzinfo is None or end.tzinfo is None or not start < end:
+            raise ValueError("Calendar boundaries must be increasing aware datetimes.")
+        path = f"/users/{quote(owner, safe='')}/calendarView"
+        params = {
+            "startDateTime": start.isoformat(),
+            "endDateTime": end.isoformat(),
+            "$top": str(MAX_ITEMS),
+            "$select": "id,subject,start,end,isOrganizer,isCancelled,type",
+        }
+        data = await self._fetch_calendar_data(f"{path}?{urlencode(params)}")
+        values = data.get("value")
+        if not isinstance(values, list) or len(values) > MAX_ITEMS:
+            raise WorkIQError(200, "InvalidCollection")
+        events: list[MeetingSearchEvent] = []
+        skipped_invalid_event = False
+        for value in values:
+            try:
+                raw = RawMeetingSearchEvent.model_validate(value)
+                event_start = _parse_datetime(raw.start, manager_zone)
+                event_end = _parse_datetime(raw.end, manager_zone)
+                if event_end.astimezone(timezone.utc) <= event_start.astimezone(
+                    timezone.utc
+                ):
+                    raise ValueError("Calendar event interval is not increasing.")
+                events.append(
+                    MeetingSearchEvent(
+                        event_id=raw.event_id,
+                        subject=(
+                            (raw.subject or "Untitled meeting").strip()
+                            or "Untitled meeting"
+                        ),
+                        start=event_start,
+                        end=event_end,
+                        is_organizer=raw.is_organizer,
+                        is_cancelled=raw.is_cancelled,
+                        event_type=raw.event_type,
+                    )
+                )
+            except (
+                ValidationError,
+                ValueError,
+                ZoneInfoNotFoundError,
+                WorkIQError,
+            ):
+                skipped_invalid_event = True
+        start_utc = start.astimezone(timezone.utc)
+        end_utc = end.astimezone(timezone.utc)
+        eligible = tuple(
+            event
+            for event in events
+            if start_utc < event.end.astimezone(timezone.utc)
+            and event.start.astimezone(timezone.utc) < end_utc
+        )
+        return MeetingSearchPage(
+            events=tuple(
+                sorted(
+                    eligible,
+                    key=lambda event: (
+                        event.start.astimezone(timezone.utc),
+                        event.end.astimezone(timezone.utc),
+                    ),
+                )
+            ),
+            incomplete=(
+                skipped_invalid_event
+                or bool(data.get("@odata.nextLink"))
+                or len(values) == MAX_ITEMS
+            ),
         )
 
     async def availability_view(
