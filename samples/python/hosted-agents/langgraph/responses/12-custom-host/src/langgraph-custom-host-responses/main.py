@@ -48,11 +48,9 @@ _UNARY_OPS = {
     ast.UAdd: operator.pos,
     ast.USub: operator.neg,
 }
-_MAX_EXPRESSION_LENGTH = 256
-_MAX_AST_NODES = 64
-_MAX_RESULT_DIGITS = 100
-_MAX_ABS_VALUE = 10**_MAX_RESULT_DIGITS
-_MAX_EXPONENT = 1000
+_MAX_EXPRESSION_LENGTH = 100
+_MAX_VALUE = 10**15
+_MAX_EXPONENT = 100
 
 
 class Location(TypedDict):
@@ -82,47 +80,28 @@ def _temperature_unit(locale: str) -> Literal["celsius", "fahrenheit"]:
     return "fahrenheit" if region in {"US", "BS", "BZ", "KY", "PW"} else "celsius"
 
 
-def _validate_number(value: object) -> int | float:
+def _eval_math(node: ast.AST) -> int | float:
+    if isinstance(node, ast.Expression):
+        return _eval_math(node.body)
+    if isinstance(node, ast.Constant):
+        value = node.value
+    elif isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        value = _UNARY_OPS[type(node.op)](_eval_math(node.operand))
+    elif isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
+        left, right = _eval_math(node.left), _eval_math(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
+            raise ValueError("Exponent out of range")
+        value = _BINARY_OPS[type(node.op)](left, right)
+    else:
+        raise ValueError(f"Unsupported syntax: {type(node).__name__}")
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
         or (isinstance(value, float) and not math.isfinite(value))
+        or abs(value) > _MAX_VALUE
     ):
-        raise ValueError("Result must be a finite real number")
-    if abs(value) > _MAX_ABS_VALUE:
-        raise ValueError("Numeric value exceeds limit")
+        raise ValueError("Result must be a finite number within range")
     return value
-
-
-def _eval_math_node(node: ast.AST) -> int | float:
-    if isinstance(node, ast.Expression):
-        return _eval_math_node(node.body)
-    if isinstance(node, ast.Constant):
-        return _validate_number(node.value)
-    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
-        return _validate_number(_UNARY_OPS[type(node.op)](_eval_math_node(node.operand)))
-    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
-        left = _eval_math_node(node.left)
-        right = _eval_math_node(node.right)
-        if isinstance(node.op, ast.Pow):
-            if abs(right) > _MAX_EXPONENT:
-                raise ValueError("Exponent too large")
-            if left < 0 and isinstance(right, float) and not right.is_integer():
-                raise ValueError("Complex results are not supported")
-            if left == 0 and right < 0:
-                raise ZeroDivisionError("0.0 cannot be raised to a negative power")
-            if left != 0 and right * math.log10(abs(left)) > _MAX_RESULT_DIGITS + 1:
-                raise ValueError("Power result exceeds limit")
-        elif isinstance(node.op, ast.Mult):
-            if (
-                left != 0
-                and right != 0
-                and math.log10(abs(left)) + math.log10(abs(right))
-                > _MAX_RESULT_DIGITS + 1
-            ):
-                raise ValueError("Multiplication result exceeds limit")
-        return _validate_number(_BINARY_OPS[type(node.op)](left, right))
-    raise ValueError(f"Unsupported expression element: {type(node).__name__}")
 
 
 @tool
@@ -164,14 +143,9 @@ def calculator(
     """Evaluate a simple math expression and return the result."""
     try:
         cleaned = expression.strip()
-        if not cleaned:
-            raise ValueError("Expression cannot be empty")
-        if len(cleaned) > _MAX_EXPRESSION_LENGTH:
-            raise ValueError("Expression too long")
-        tree = ast.parse(cleaned, mode="eval")
-        if sum(1 for _ in ast.walk(tree)) > _MAX_AST_NODES:
-            raise ValueError("Expression too complex")
-        return str(_eval_math_node(tree))
+        if not cleaned or len(cleaned) > _MAX_EXPRESSION_LENGTH:
+            raise ValueError("Expression must be 1 to 100 characters")
+        return str(_eval_math(ast.parse(cleaned, mode="eval")))
     except Exception as exc:
         return f"Error: {exc}"
 
