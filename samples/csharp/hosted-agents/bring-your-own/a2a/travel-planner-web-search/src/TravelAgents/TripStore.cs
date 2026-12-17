@@ -36,6 +36,16 @@ public sealed record TripPlan(string PlanId, int Version, int RequirementsRevisi
 
 public sealed class TripStore(FoundryStateStore store, string owner, string? callId)
 {
+    // userIsolation is applied only when a store is created; an existing store is reused as-is,
+    // so a hosted run must confirm the isolation setting instead of assuming it.
+    public static async Task RequireUserIsolationAsync(FoundryStateStore store, bool hosted, CancellationToken ct)
+    {
+        if (!hosted) return;
+        var descriptor = await store.GetAsync(ct);
+        if (descriptor?.UserIsolation != true)
+            throw new UnauthorizedAccessException(
+                "The hosted trip store does not enforce user isolation. Use a new TRAVEL_PLAN_STORE_NAME or recreate the store.");
+    }
     public static string Key(string owner, string planId)
     {
         if (!Guid.TryParseExact(planId, "N", out _)) throw new ArgumentException("Plan ID must be a 32-character GUID.", nameof(planId));

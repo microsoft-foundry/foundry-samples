@@ -25,7 +25,7 @@ public class ResearchRuntime(ILogger<ResearchRuntime> logger)
 {
     public static string[] SourceUrls(string text) =>
         Regex.Matches(text, @"https?://[^\s<>""\\)]+").Select(match => match.Value.TrimEnd('.', ',', ';'))
-            .Where(url => Uri.TryCreate(url, UriKind.Absolute, out _)).Distinct().Take(6).ToArray();
+            .Where(url => Uri.TryCreate(url, UriKind.Absolute, out _)).Distinct().ToArray();
 
     public static void ValidateResearch(string answer, IReadOnlyList<SearchReceipt> searches)
     {

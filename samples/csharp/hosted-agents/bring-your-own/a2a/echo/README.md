@@ -63,8 +63,10 @@ dotnet run --project .\clients\EchoClient -- `
 ```
 
 The client prints `PASS` only after validating output and GetTask. Streaming
-rejects unary fallback and buffered delivery; use a multiline message with
-`--message` and `--stream`. Tokens are never written to its evidence files.
+rejects unary fallback and buffered delivery: every pair of consecutive chunks
+must arrive at least 250 ms apart. Use a multiline message with `--message` and
+`--stream`. Every call, including body reads, shares one 180-second deadline;
+change it with `--timeout-seconds`. Tokens are never written to its evidence files.
 
 ## Deploy with azd
 

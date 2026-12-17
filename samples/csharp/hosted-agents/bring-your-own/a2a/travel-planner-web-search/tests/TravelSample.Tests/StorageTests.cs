@@ -99,6 +99,38 @@ public class StorageTests
     }
 
     [Test]
+    public async Task SavedCitationsBeyondTheSixthUrlMustStillComeFromSpecialists()
+    {
+        var plan = await _store.CreateAsync(Requirements, default);
+        string[] real = Enumerable.Range(1, 6).Select(index => $"https://source{index}.example/").ToArray();
+        SpecialistAnswer[] specialists =
+            [new("Flight Agent", "flight-task", string.Join(" ", real[..3])), new("Hotel Agent", "hotel-task", string.Join(" ", real[3..]))];
+        Assert.ThrowsAsync<ArgumentException>(async () => await _store.SaveAsync(plan.PlanId, 1,
+            string.Join(" ", real) + " https://invented.example/", specialists, default));
+        var saved = await _store.SaveAsync(plan.PlanId, 1, string.Join(" ", real), specialists, default);
+        Assert.That(saved.Status, Is.EqualTo("unverified"));
+    }
+
+    [Test]
+    public async Task HostedStoreWithoutUserIsolationIsRejected()
+    {
+        var plain = await FoundryStateStore.GetOrCreateAsync("not-isolated", userIsolation: false);
+        Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await TripStore.RequireUserIsolationAsync(plain, hosted: true, default));
+        Assert.DoesNotThrowAsync(async () => await TripStore.RequireUserIsolationAsync(plain, hosted: false, default));
+    }
+
+    [Test]
+    public void HostedStoreWithUserIsolationIsAccepted() =>
+        Assert.DoesNotThrowAsync(async () => await TripStore.RequireUserIsolationAsync(new IsolatedStore(), hosted: true, default));
+
+    // The local fallback cannot create an isolated store, so fake the descriptor a hosted store reports.
+    private sealed class IsolatedStore : FoundryStateStore
+    {
+        public override Task<StateStore?> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<StateStore?>(AzureAIAgentServerCoreStorageModelFactory.StateStore(userIsolation: true));
+    }
+
+    [Test]
     public void InvalidRequirementsFailExplicitly()
     {
         Assert.Throws<ArgumentException>(() => (Requirements with { Travelers = 0 }).Validate());

@@ -54,6 +54,23 @@ public class PolicyTests
     }
 
     [Test]
+    public void SourceUrlsKeepsEveryDistinctCitation()
+    {
+        string text = string.Join(" ", Enumerable.Range(1, 8).Select(index => $"https://source{index}.example/"));
+        Assert.That(ResearchRuntime.SourceUrls(text), Has.Length.EqualTo(8));
+    }
+
+    [Test]
+    public void ResearchRejectsAnInventedCitationAfterTheSixthUrl()
+    {
+        string[] real = Enumerable.Range(1, 6).Select(index => $"https://source{index}.example/").ToArray();
+        SearchReceipt[] searches = [new("search-1", true, real)];
+        Assert.DoesNotThrow(() => ResearchRuntime.ValidateResearch(string.Join(" ", real), searches));
+        Assert.Throws<ResearchException>(() => ResearchRuntime.ValidateResearch(
+            string.Join(" ", real) + " https://invented.example/", searches));
+    }
+
+    [Test]
     public void PlanKeysPreserveUserIsolationAndOpaqueIdentity()
     {
         string id = Guid.NewGuid().ToString("N");

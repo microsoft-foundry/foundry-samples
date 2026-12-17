@@ -50,8 +50,12 @@ separate. Stored plans do not imply A2A Task persistence across restarts, replay
 durable subscriptions or interrupted-executor recovery.
 
 Hosted plans require a usable caller and Foundry call context and use
-server-side user isolation. Local storage uses per-user hashed keys only as a
-development partitioning convenience, not an authentication boundary.
+server-side user isolation. User isolation is applied only when a store is
+created, so the planner checks the store's descriptor on every hosted request and
+fails closed if isolation is off. If you reuse a name that already
+exists without isolation, set a new `TRAVEL_PLAN_STORE_NAME`. Local storage uses
+per-user hashed keys only as a development partitioning convenience, not an
+authentication boundary.
 
 The runtime forwards only Foundry call context and W3C trace headers to trusted
 project endpoints. It never forwards the inbound user identity header.
@@ -163,6 +167,9 @@ IDs and an `unverified` saved plan receipt. HTTP 200 alone is not success: nativ
 JSON-RPC errors and failed/incomplete Tasks must fail validation.
 To revise a trip, send its actual returned plan ID and current version with
 the changed criteria. Read by ID to inspect stored recommendation history.
+Reading a plan, or changing only its metadata, completes normally even when the
+plan is still `needs-research`; creating a plan or changing its requirements
+without finishing research fails the Task.
 Each specialist has a three-minute model/tool timeout. The planner has a
 ten-minute overall timeout to cover both specialist calls and synthesis; use a
 matching timeout in clients that send blocking requests.
@@ -179,6 +186,11 @@ user identity, plan IDs, saved metadata, credentials or secrets.
 ## Troubleshooting and limits
 
 - No successful cited search: the Task fails explicitly; no invented result.
+- A specialist Task that fails or is not completed fails the planner Task, and
+  the specialist's real Task ID, state and failure receipts stay in the
+  `specialist-calls` artifact so you can locate its evidence.
+- Every URL in a saved answer must appear in a specialist's results; there is no
+  cut-off after the first few citations.
 - More than two searches: the hook denies additional calls.
 - Plan version/ETag conflict: reread and research the new requirements, not an
   automatic retry that overwrites another request.

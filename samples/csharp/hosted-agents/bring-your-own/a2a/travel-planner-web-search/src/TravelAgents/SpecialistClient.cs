@@ -6,7 +6,13 @@ using Azure.Core;
 
 namespace TravelAgents;
 
-public sealed record SpecialistAnswer(string Agent, string TaskId, string Answer);
+public sealed record SpecialistAnswer(string Agent, string TaskId, string Answer, string State = "completed");
+
+// Raised when a specialist returns a Task that did not complete; keeps the real Task ID and its failure artifacts.
+public sealed class SpecialistTaskException(SpecialistAnswer call, string message) : InvalidOperationException(message)
+{
+    public SpecialistAnswer Call { get; } = call;
+}
 
 public sealed class SpecialistClient : IDisposable
 {
@@ -56,8 +62,16 @@ public sealed class SpecialistClient : IDisposable
                 Parts = [Part.FromText(System.Text.Json.JsonSerializer.Serialize(requirements))]
             }
         }, cancellationToken);
-        if (response.Task is not { } task || task.Status.State != TaskState.Completed || string.IsNullOrEmpty(task.Id))
+        if (response.Task is not { } task || string.IsNullOrEmpty(task.Id))
             throw new InvalidOperationException($"{card.Name} did not return a completed A2A Task.");
+        if (task.Status.State != TaskState.Completed)
+        {
+            string evidence = string.Join("\n", (task.Artifacts ?? []).SelectMany(artifact => artifact.Parts)
+                .Where(part => part.Text is not null).Select(part => part.Text));
+            if (evidence.Length > 4000) evidence = evidence[..4000];
+            throw new SpecialistTaskException(new(card.Name, task.Id, evidence, task.Status.State.ToString()),
+                $"{card.Name} did not return a completed A2A Task (Task {task.Id} is {task.Status.State}).");
+        }
         string answer = string.Join("\n", (task.Artifacts ?? []).Where(artifact => artifact.Name == "answer")
             .SelectMany(artifact => artifact.Parts)
             .Where(part => part.Text is not null).Select(part => part.Text));

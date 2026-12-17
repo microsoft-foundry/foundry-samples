@@ -83,6 +83,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
             Environment.GetEnvironmentVariable("TRAVEL_PLAN_STORE_NAME") ?? "travel-web-research-dotnet",
             Settings.Credential(), userIsolation: Settings.IsHosted, itemTtlSeconds: 30 * 24 * 60 * 60,
             userId: request.UserId, cancellationToken: ct);
+        await TripStore.RequireUserIsolationAsync(store, Settings.IsHosted, ct);
         var trips = new TripStore(store, request.UserId ?? "local-anonymous", request.CallId);
         using var client = new SpecialistClient(Settings.Required("FOUNDRY_PROJECT_ENDPOINT"), Settings.IsHosted,
             Settings.Credential(), request.CallId, activity);
@@ -96,6 +97,15 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         var evidence = new Dictionary<int, (string PlanId, int Version, SpecialistAnswer Answer)>();
         var failures = new List<string>();
         var tools = new List<AIFunctionDeclaration>();
+        // True only when this request created a plan or changed its requirements; reading or
+        // annotating a plan that is still waiting for research must not fail the Task.
+        bool researchRequired = false;
+        void Select(TripPlan plan, bool requiresResearch)
+        {
+            researchRequired = (selected?.PlanId == plan.PlanId && researchRequired) || requiresResearch;
+            selected = plan;
+        }
+
         void Receipt(string action, TripPlan plan) => operations.Add(new
         {
             action,
@@ -125,27 +135,31 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
         tools.Add(AIFunctionFactory.Create(
             (TripRequirements requirements) => Guard(async () =>
             {
-                selected = await trips.CreateAsync(requirements, ct);
-                Receipt("create", selected);
+                var created = await trips.CreateAsync(requirements, ct);
+                Select(created, true);
+                Receipt("create", created);
                 evidence.Clear();
-                return selected;
+                return created;
             }), "create_plan", "Create a plan only after collecting all public trip requirements. Returns plan ID and version."));
         tools.Add(AIFunctionFactory.Create(
             (string planId) => Guard(async () =>
             {
-                selected = await trips.GetAsync(planId, ct);
-                Receipt("get", selected);
+                var read = await trips.GetAsync(planId, ct);
+                Select(read, false);
+                Receipt("get", read);
                 evidence.Clear();
-                return selected;
+                return read;
             }), "get_plan", "Read this caller's saved plan and its recommendation history by ID."));
         tools.Add(AIFunctionFactory.Create(
             (string planId, int expectedVersion, TripRequirements requirements, Dictionary<string, string>? metadata) =>
                 Guard(async () =>
                 {
-                    selected = await trips.UpdateAsync(planId, expectedVersion, requirements, metadata, ct);
-                    Receipt("update", selected);
+                    var before = selected is { } current && current.PlanId == planId ? current : await trips.GetAsync(planId, ct);
+                    var updated = await trips.UpdateAsync(planId, expectedVersion, requirements, metadata, ct);
+                    Select(updated, updated.RequirementsRevision != before.RequirementsRevision);
+                    Receipt("update", updated);
                     evidence.Clear();
-                    return selected;
+                    return updated;
                 }), "update_plan", "Replace requirements or metadata with version protection. Changed requirements need fresh specialist research."));
         for (int i = 0; i < specialists.Length; i++)
         {
@@ -154,7 +168,17 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
             tools.Add(AIFunctionFactory.Create(() => Guard(async () =>
             {
                 var plan = selected ?? throw new InvalidOperationException("Create or read a plan before delegation.");
-                var answer = await client.ConsultAsync(specialist.Card, specialist.Endpoint, plan.Requirements, ct);
+                SpecialistAnswer answer;
+                try
+                {
+                    answer = await client.ConsultAsync(specialist.Card, specialist.Endpoint, plan.Requirements, ct);
+                }
+                catch (SpecialistTaskException failed)
+                {
+                    calls.Add(failed.Call);
+                    throw;
+                }
+
                 evidence[index] = (plan.PlanId, plan.Version, answer);
                 calls.Add(answer);
                 return answer;
@@ -178,7 +202,7 @@ public sealed class TravelAgent(ResearchRuntime runtime, ILogger<TravelAgent> lo
             }), "save_research", "Save cited research only after successful calls to both specialists in this request; version conflicts fail explicitly."));
 
         string text = await runtime.AskAsync(PlannerInstructions, prompt, tools, request.CallId, activity, ct);
-        if (failures.Count > 0 || selected?.Status == "needs-research")
+        if (failures.Count > 0 || (researchRequired && selected?.Status == "needs-research"))
             throw new InvalidOperationException("Research is incomplete or a tool failed; no successful itinerary can be claimed.");
         return new(text, calls, operations, selected);
     }

@@ -89,6 +89,24 @@ public class EchoTests
     }
 
     [Test]
+    public void ClientRejectsPartiallyBufferedBurst()
+    {
+        // The first chunk is delayed, then the remaining seven arrive together: the average spacing looks fine.
+        var events = new List<ReceivedEvent> { Artifact("Echo: a", append: false, last: false, milliseconds: 0) };
+        for (int index = 1; index < 8; index++)
+        {
+            events.Add(Artifact("a", append: true, last: index == 7, milliseconds: 3500 + index));
+        }
+
+        events.Add(new(3600, JsonSerializer.SerializeToElement(new
+        {
+            jsonrpc = "2.0",
+            result = new { statusUpdate = new { taskId = "task-1", status = new { state = "TASK_STATE_COMPLETED" } } },
+        })));
+        Assert.Throws<InvalidDataException>(() => EchoValidation.ValidateStream(events, "Echo: " + new string('a', 8)));
+    }
+
+    [Test]
     public void ClientRejectsWrongAppendFlag()
     {
         var events = Events();
@@ -136,6 +154,38 @@ public class EchoTests
         Assert.Throws<InvalidDataException>(() => EchoValidation.ValidateStream(events, "Echo: first\nsecond"));
     }
 
+    [Test]
+    public void SseReadStopsAtTheDeadlineWhenTheServerStalls()
+    {
+        using var stalled = new StalledStream();
+        using var reader = new StreamReader(stalled);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in EchoValidation.ReadSseAsync(reader, deadline.Token)) { }
+        });
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
     private static ReceivedEvent[] Events() =>
     [
         Artifact("Echo: first\n", append: false, last: false, milliseconds: 0),
@@ -149,12 +199,15 @@ public class EchoTests
     private static ReceivedEvent Artifact(string text, bool append, bool last, double milliseconds) => new(
         milliseconds, JsonSerializer.SerializeToElement(new
         {
-            jsonrpc = "2.0", result = new
+            jsonrpc = "2.0",
+            result = new
             {
                 artifactUpdate = new
                 {
-                    taskId = "task-1", artifact = new { artifactId = "artifact-1", parts = new[] { new { text } } },
-                    append, lastChunk = last,
+                    taskId = "task-1",
+                    artifact = new { artifactId = "artifact-1", parts = new[] { new { text } } },
+                    append,
+                    lastChunk = last,
                 },
             },
         }));

@@ -17,7 +17,7 @@ for (int index = 0; index < args.Length; index++)
     {
         switches.Add(args[index]);
     }
-    else if (args[index] is "--endpoint" or "--session-id" or "--message" or "--output" or "--card-endpoint")
+    else if (args[index] is "--endpoint" or "--session-id" or "--message" or "--output" or "--card-endpoint" or "--timeout-seconds")
     {
         if (++index >= args.Length)
         {
@@ -42,12 +42,23 @@ string traceId = Guid.NewGuid().ToString("N");
 string parentId = Guid.NewGuid().ToString("N")[..16];
 var evidence = new Dictionary<string, object?>
 {
-    ["endpoint"] = endpoint, ["trace_id"] = traceId, ["parent_id"] = parentId,
-    ["session_id"] = options.GetValueOrDefault("--session-id"), ["started_utc"] = DateTimeOffset.UtcNow,
+    ["endpoint"] = endpoint,
+    ["trace_id"] = traceId,
+    ["parent_id"] = parentId,
+    ["session_id"] = options.GetValueOrDefault("--session-id"),
+    ["started_utc"] = DateTimeOffset.UtcNow,
 };
 var events = new List<ReceivedEvent>();
 evidence["events"] = events;
-using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(180) };
+using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+// HttpClient.Timeout stops covering the response body once headers are read, so one deadline bounds every call.
+if (!double.TryParse(options.GetValueOrDefault("--timeout-seconds", "180"), out double timeoutSeconds) || timeoutSeconds <= 0)
+{
+    throw new ArgumentException("--timeout-seconds must be a positive number.");
+}
+
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+CancellationToken cancellation = deadline.Token;
 client.DefaultRequestHeaders.Add("A2A-Version", "1.0");
 client.DefaultRequestHeaders.Add("traceparent", $"00-{traceId}-{parentId}-01");
 if (options.TryGetValue("--session-id", out string? session))
@@ -60,13 +71,13 @@ try
     if (switches.Contains("--azure-auth"))
     {
         var credential = new AzureDeveloperCliCredential();
-        AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(["https://ai.azure.com/.default"]));
+        AccessToken token = await credential.GetTokenAsync(new TokenRequestContext(["https://ai.azure.com/.default"]), cancellation);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
     }
 
     if (options.TryGetValue("--card-endpoint", out string? cardEndpoint))
     {
-        using var card = JsonDocument.Parse(await client.GetStringAsync(cardEndpoint));
+        using var card = JsonDocument.Parse(await client.GetStringAsync(cardEndpoint, cancellation));
         evidence["agent_card"] = card.RootElement.Clone();
         Console.WriteLine($"CARD streaming={card.RootElement.GetProperty("capabilities").GetRawText()}");
     }
@@ -74,14 +85,17 @@ try
     string requestId = Guid.NewGuid().ToString("N");
     string requestJson = JsonSerializer.Serialize(new
     {
-        jsonrpc = "2.0", id = requestId,
+        jsonrpc = "2.0",
+        id = requestId,
         method = streaming ? "SendStreamingMessage" : "SendMessage",
         @params = new
         {
             message = new
             {
-                messageId = Guid.NewGuid().ToString("N"), role = "ROLE_USER",
-                parts = new[] { new { text = message } }, metadata = new { streaming_demo = streaming },
+                messageId = Guid.NewGuid().ToString("N"),
+                role = "ROLE_USER",
+                parts = new[] { new { text = message } },
+                metadata = new { streaming_demo = streaming },
             },
         },
     });
@@ -93,7 +107,7 @@ try
         Content = new StringContent(requestJson, Encoding.UTF8, "application/json"),
     };
     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(streaming ? "text/event-stream" : "application/json"));
-    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
     response.EnsureSuccessStatusCode();
     evidence["http_status"] = (int)response.StatusCode;
     evidence["content_type"] = response.Content.Headers.ContentType?.ToString();
@@ -104,8 +118,8 @@ try
     if (streaming)
     {
         EchoValidation.RequireSse(response.Content.Headers.ContentType?.MediaType);
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
-        await foreach (var payload in EchoValidation.ReadSseAsync(reader))
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellation));
+        await foreach (var payload in EchoValidation.ReadSseAsync(reader, cancellation))
         {
             double elapsed = started.Elapsed.TotalMilliseconds;
             EchoValidation.Result(payload, requestId);
@@ -120,16 +134,16 @@ try
     }
     else
     {
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
         evidence["response"] = json.RootElement.Clone();
         taskId = EchoValidation.ValidateTask(EchoValidation.Result(json.RootElement, requestId).GetProperty("task"), expected);
     }
 
     string getRequestId = Guid.NewGuid().ToString("N");
     string getJson = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = getRequestId, method = "GetTask", @params = new { id = taskId } });
-    using var getResponse = await client.PostAsync(endpoint, new StringContent(getJson, Encoding.UTF8, "application/json"));
+    using var getResponse = await client.PostAsync(endpoint, new StringContent(getJson, Encoding.UTF8, "application/json"), cancellation);
     getResponse.EnsureSuccessStatusCode();
-    using var stored = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync());
+    using var stored = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync(cancellation));
     if (EchoValidation.ValidateTask(EchoValidation.Result(stored.RootElement, getRequestId), expected, artifactId) != taskId)
     {
         throw new InvalidDataException("GetTask returned a different Task.");

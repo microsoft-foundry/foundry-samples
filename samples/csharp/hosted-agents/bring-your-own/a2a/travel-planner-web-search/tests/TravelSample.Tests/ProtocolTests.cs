@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft. All rights reserved.
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using A2A;
 using Azure.AI.AgentServer.A2A;
@@ -96,6 +97,132 @@ public class ProtocolTests
         Assert.That(response.Task.Artifacts!.Any(artifact => artifact.Name == "answer"), Is.False);
     }
 
+    [Test]
+    public async Task ReadingAPlanThatStillNeedsResearchDoesNotFailTheTask()
+    {
+        await using var specialists = await StartSpecialistsAsync();
+        string planId = await CreatePendingPlanAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("get_plan", new() { ["planId"] = planId });
+            return "The saved plan is still waiting for research.";
+        }));
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("show me my saved plan"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Completed));
+        Assert.That(Text(response.Task, "answer"), Does.Contain("still waiting for research").And.Contain("needs-research"));
+    }
+
+    [Test]
+    public async Task MetadataOnlyUpdateOfAPendingPlanDoesNotFailTheTask()
+    {
+        await using var specialists = await StartSpecialistsAsync();
+        string planId = await CreatePendingPlanAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("update_plan", new()
+            {
+                ["planId"] = planId,
+                ["expectedVersion"] = 1,
+                ["requirements"] = JsonSerializer.SerializeToElement(StorageTests.Requirements),
+                ["metadata"] = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["label"] = "family trip" }),
+            });
+            return "Labelled the plan.";
+        }));
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("label my plan"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Completed));
+    }
+
+    [Test]
+    public async Task ChangingRequirementsWithoutNewResearchStillFailsTheTask()
+    {
+        await using var specialists = await StartSpecialistsAsync();
+        string planId = await CreatePendingPlanAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("update_plan", new()
+            {
+                ["planId"] = planId,
+                ["expectedVersion"] = 1,
+                ["requirements"] = JsonSerializer.SerializeToElement(StorageTests.Requirements with { BudgetUsd = 4000 }),
+                ["metadata"] = null,
+            });
+            return "Raised the budget.";
+        }));
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("raise my budget"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Failed));
+    }
+
+    [Test]
+    public async Task FailedSpecialistTaskKeepsItsTaskIdAndEvidenceInThePlannerFailure()
+    {
+        await using var flights = await Host.StartAsync("flights", new OfflineRuntime(failSearch: true));
+        await using var hotels = await Host.StartAsync("hotels", new OfflineRuntime());
+        Environment.SetEnvironmentVariable("FLIGHT_AGENT_ENDPOINT", flights.Endpoint);
+        Environment.SetEnvironmentVariable("HOTEL_AGENT_ENDPOINT", hotels.Endpoint);
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime());
+        using var native = new A2AClient(new Uri(planner.Endpoint));
+        var response = await native.SendMessageAsync(Request("research a trip"));
+        Assert.That(response.Task!.Status.State, Is.EqualTo(TaskState.Failed));
+        using var calls = JsonDocument.Parse(Text(response.Task, "specialist-calls"));
+        var failed = calls.RootElement.EnumerateArray().Single();
+        Assert.That(failed.GetProperty("TaskId").GetString(), Is.Not.Empty);
+        Assert.That(failed.GetProperty("State").GetString(), Is.Not.EqualTo("completed"));
+        Assert.That(failed.GetProperty("Answer").GetString(), Does.Contain("\"Success\":false"));
+        Assert.That(response.Task.Artifacts!.Any(artifact => artifact.Name == "answer"), Is.False);
+    }
+
+    [Test]
+    public async Task DocumentedTripRequestFileIsAcceptedByThePlanner()
+    {
+        await using var specialists = await StartSpecialistsAsync();
+        await using var planner = await Host.StartAsync("planner", new OfflineRuntime());
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("A2A-Version", "1.0");
+        string request = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "trip-request.json"));
+        using var response = await http.PostAsync(planner.Endpoint, new StringContent(request, Encoding.UTF8, "application/json"));
+        string body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        Assert.That(document.RootElement.TryGetProperty("error", out _), Is.False, body);
+        Assert.That(document.RootElement.GetProperty("result").GetProperty("task").GetProperty("status").GetProperty("state").GetString(),
+            Is.EqualTo("TASK_STATE_COMPLETED"), body);
+    }
+
+    private static async Task<IAsyncDisposable> StartSpecialistsAsync()
+    {
+        var flights = await Host.StartAsync("flights", new OfflineRuntime());
+        var hotels = await Host.StartAsync("hotels", new OfflineRuntime());
+        Environment.SetEnvironmentVariable("FLIGHT_AGENT_ENDPOINT", flights.Endpoint);
+        Environment.SetEnvironmentVariable("HOTEL_AGENT_ENDPOINT", hotels.Endpoint);
+        return new Pair(flights, hotels);
+    }
+
+    // Creates a plan without running research: the Task fails, but the plan stays saved as needs-research.
+    private static async Task<string> CreatePendingPlanAsync()
+    {
+        await using var creator = await Host.StartAsync("planner", new OfflineRuntime(script: async invoke =>
+        {
+            await invoke("create_plan", new() { ["requirements"] = JsonSerializer.SerializeToElement(StorageTests.Requirements) });
+            return "Plan created; research has not run.";
+        }));
+        using var native = new A2AClient(new Uri(creator.Endpoint));
+        var created = await native.SendMessageAsync(Request("create a trip"));
+        Assert.That(created.Task!.Status.State, Is.EqualTo(TaskState.Failed));
+        using var operations = JsonDocument.Parse(Text(created.Task, "trip-state"));
+        return operations.RootElement.EnumerateArray().First().GetProperty("PlanId").GetString()!;
+    }
+
+    private sealed class Pair(IAsyncDisposable first, IAsyncDisposable second) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await first.DisposeAsync();
+            await second.DisposeAsync();
+        }
+    }
+
     private static SendMessageRequest Request(string text) => new()
     {
         Message = new Message { MessageId = Guid.NewGuid().ToString(), Role = Role.User, Parts = [Part.FromText(text)] },
@@ -105,7 +232,9 @@ public class ProtocolTests
     private static string Text(AgentTask task, string name) => string.Join("\n",
         task.Artifacts!.Where(artifact => artifact.Name == name).SelectMany(artifact => artifact.Parts).Select(part => part.Text));
 
-    private sealed class OfflineRuntime(bool failSearch = false) : ResearchRuntime(NullLogger<ResearchRuntime>.Instance)
+    private sealed class OfflineRuntime(
+        bool failSearch = false,
+        Func<Func<string, Dictionary<string, object?>, Task<object?>>, Task<string>>? script = null) : ResearchRuntime(NullLogger<ResearchRuntime>.Instance)
     {
         public override Task<ResearchAnswer> SearchAsync(string instructions, string prompt, string? callId, Activity? activity, CancellationToken cancellationToken)
         {
@@ -122,6 +251,7 @@ public class ProtocolTests
                 var function = tools.OfType<AIFunction>().Single(tool => tool.Name == name);
                 return await function.InvokeAsync(new AIFunctionArguments(args), cancellationToken);
             }
+            if (script is not null) return await script(Invoke);
             await Invoke("create_plan", new() { ["requirements"] = JsonSerializer.SerializeToElement(StorageTests.Requirements) });
             await Invoke("consult_agent_1", []);
             await Invoke("consult_agent_2", []);

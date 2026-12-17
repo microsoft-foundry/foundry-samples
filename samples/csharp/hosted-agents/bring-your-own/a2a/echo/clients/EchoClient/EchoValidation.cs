@@ -144,9 +144,12 @@ public static class EchoValidation
             throw new InvalidDataException("Expected one completed Task, one artifact, 2-16 chunks, and exact Echo output.");
         }
 
-        if (arrivals[^1] - arrivals[0] < (chunks.Count - 1) * minimumChunkGapMs)
+        for (int index = 1; index < arrivals.Count; index++)
         {
-            throw new InvalidDataException("Possible buffering: artifact updates arrived too close together.");
+            if (arrivals[index] - arrivals[index - 1] < minimumChunkGapMs)
+            {
+                throw new InvalidDataException("Possible buffering: artifact updates arrived too close together.");
+            }
         }
 
         return new StreamSummary(taskIds.Single(), artifactIds.Single(), chunks.Count, arrivals[0], arrivals[^1], assembled);

@@ -12,5 +12,6 @@
     <PackageReference Include="NUnit3TestAdapter" Version="5.1.0" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
     <ProjectReference Include="..\..\src\TravelAgents\TravelAgents.csproj" />
+    <None Include="..\..\trip-request.json" Link="trip-request.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

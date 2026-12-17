@@ -4,7 +4,7 @@
   "method": "SendMessage",
   "params": {
     "message": {
-      "role": "user",
+      "role": "ROLE_USER",
       "messageId": "travel-message-1",
       "parts": [
         {
