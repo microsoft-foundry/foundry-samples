@@ -4,17 +4,21 @@ version = "0.1.0"
 description = "A Microsoft Foundry hosted agent built with LangGraph."
 requires-python = ">=3.13"
 dependencies = [
-    "agent-dev-cli>=0.0.1b260427",
-    "langchain-azure-ai[hosting]>=1.2.12",
-    "azure-ai-projects",
-    "azure-identity",
-    "azure-storage-blob==12.30.0",
-    "openai<3",
-    "httpx<1",
-    "deepagents>=0.7.0b2",
-    "langchain-openai",
-    "langchain-mcp-adapters",
+    "langchain-azure-ai[hosting]==1.4.3",
+    "azure-ai-agentserver-core==2.3.0",
+    "azure-ai-agentserver-responses==2.4.0",
+    "azure-ai-projects>=2.12.0,<3",
+    "azure-identity>=1.25.1,<2",
+    "azure-storage-blob>=12.30.0,<12.32.0a0",
+    "deepagents>=0.7.50,<1",
+    "langchain>=1.6.0,<2",
+    "langgraph>=1.3.0,<2",
+    "langchain-openai>=1.8.0,<2",
+    "langchain-mcp-adapters>=0.3.0,<1",
     "mcp>=1.24,<2",
-    "python-dotenv",
-    "debugpy",
+    "openai>=3,<4",
+    "python-dotenv>=1.2.2,<2",
 ]
+
+[dependency-groups]
+dev = ["debugpy>=1.8.15,<2"]

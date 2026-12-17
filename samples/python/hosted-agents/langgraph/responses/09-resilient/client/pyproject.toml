@@ -2,11 +2,10 @@
 name = "resilient-responses-client"
 version = "0.1.0"
 description = "Textual client for the resilient Responses sample"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
-    "aiohttp>=3.0",
-    "azure-identity>=1.25.1",
-    "httpx>=0.28.1",
-    "openai>=2.44.0",
+    "azure-identity>=1.25.1,<2",
+    "httpx>=0.28.1,<1",
+    "openai>=3,<4",
     "textual>=5.0.0",
 ]
