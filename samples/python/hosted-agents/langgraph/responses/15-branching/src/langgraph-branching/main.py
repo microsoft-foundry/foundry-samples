@@ -60,7 +60,9 @@ async def main() -> None:
         with model.root_client:
             async with (
                 model.root_async_client,
-                FoundryCheckpointSaver(user_isolation=True) as checkpointer,
+                # Preserve user_isolation=False so both interactive and app-only
+                # callers (such as automated CI) can branch on the hosted store.
+                FoundryCheckpointSaver(user_isolation=False) as checkpointer,
             ):
                 graph = create_agent(
                     model,

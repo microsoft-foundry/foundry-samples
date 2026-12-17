@@ -74,16 +74,15 @@ parent response. The client supplies only the new input and the parent
 response ID, not the full conversation history or LangGraph checkpoint IDs.
 
 Both local and Foundry-hosted runs use
-`FoundryCheckpointSaver(user_isolation=True)`. Local runs persist graph
+`FoundryCheckpointSaver(user_isolation=False)`. Local runs persist graph
 checkpoints under `$AGENTSERVER_STATE_ROOT/state_stores` (defaulting to
 `~/.agentserver/state_stores`). Hosted runs persist graph checkpoints in
-Foundry State Store and partition newly created stores by the caller identity
-resolved by Foundry (existing hosted stores retain their original isolation
-setting). Callers invoking a newly created user-isolated hosted store must
-authenticate with an identity Foundry resolves (for example, via `--azure`
-with an Entra user or service principal); unauthenticated or app-only calls
-without a resolved caller identity are not supported when
-`user_isolation=True`.
+Foundry State Store. This sample keeps `user_isolation=False` so both
+interactive users and app-only callers without delegated end-user context
+(such as automated CI runs) can exercise the branching flow; for multi-user
+production deployments where every caller presents a resolved end-user
+identity, pass `user_isolation=True` when creating a new store (existing
+hosted stores retain their original isolation setting).
 
 ### Requirements and limits
 
