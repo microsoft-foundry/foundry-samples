@@ -795,7 +795,7 @@ class AdoClient:
             raise ContractError("The activity target is outside the bound team's placement.")
         return target
 
-    async def history(self, item_id: int) -> tuple[Item, tuple[HistoryEntry, ...], bool]:
+    async def history(self, item_id: int, *, names: frozenset[str] | None = None) -> tuple[Item, tuple[HistoryEntry, ...], bool]:
         target = await self.activity_target(item_id)
         start = max(0, target.revision - HISTORY_LIMIT)
         entries = []
@@ -815,7 +815,8 @@ class AdoClient:
                         or any(name in fields and type(fields[name]) is not int for name in ("System.Id", "System.Rev"))
                         or fields.get("System.Id", target.id) != target.id or fields.get("System.Rev", expected) != expected):
                     raise ContractError("History returned an unordered, foreign or mismatched snapshot.")
-                selected = {name: fields[name] for name in MUTABLE_FIELDS | {"System.State"} if name in fields}
+                selected = {name: fields[name] for name in
+                            (names if names is not None else MUTABLE_FIELDS | {"System.State"}) if name in fields}
                 if any(value is not None and not (
                     type(value) is int if name == "Microsoft.VSTS.Common.Priority" else
                     isinstance(value, str) and len(value) <= 8000) for name, value in selected.items()):

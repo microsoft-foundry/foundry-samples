@@ -206,6 +206,8 @@ Set optional values with `azd env set <variable> <value>` before deployment.
   work above that count. Large or incomplete reads are reported as incomplete.
 - Long descriptions, acceptance criteria and comments are shown as excerpts.
   Description and acceptance-criteria comparisons use only the shown excerpts.
+- All-field history is unavailable if a supported history field contains text over
+  8,000 characters or an invalid value; state-only history ignores unrelated fields.
 - Changes are never retried automatically. If a result is uncertain, check the
   board or Recycle Bin in Azure DevOps before repeating it.
 - Re-delivered messages are recognized only while the app keeps running; after a
@@ -247,9 +249,12 @@ from this sample's directory before running the checks:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m compileall -q agent main.py
 .\.venv\Scripts\python.exe -m pip check
 ```
+
+The offline tests use fake model and board effects; no Azure or Teams access is needed.
 
 ## References
 

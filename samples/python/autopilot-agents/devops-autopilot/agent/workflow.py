@@ -500,7 +500,8 @@ class DevOpsWorkflow:
         if isinstance(request, (ReadHistory, ReadComments)):
             await self._connect(resources)
             if isinstance(request, ReadHistory):
-                target, entries, complete = await self.ado.history(request.target_id)
+                target, entries, complete = await self.ado.history(request.target_id,
+                    names=frozenset({"System.State"}) if request.field == "state" or request.state_filter is not None else None)
                 require_item_type(target, request.expected_type)
                 return Outcome(Reply(text=format_history(target, entries, complete, request)))
             try:
