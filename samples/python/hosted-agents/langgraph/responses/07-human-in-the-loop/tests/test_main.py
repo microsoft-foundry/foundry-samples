@@ -1,7 +1,7 @@
-"""Local sample lifecycle regressions using runtime dependencies, not Azure access.
+"""Runtime regression tests for the LangGraph HITL sample.
 
-Run from the repository root in the sample's frozen runtime environment:
-    python .github/scripts/runtime-tests/test_langgraph_sample_lifecycle.py
+Run in this sample's frozen runtime environment:
+    uv run --no-sync --project src/langgraph-human-in-the-loop-responses python -m unittest discover -s tests -p "test_*.py" -v
 """
 
 from __future__ import annotations
@@ -21,14 +21,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from starlette.testclient import TestClient
 
-ROOT = Path(__file__).resolve().parents[3]
-SAMPLE = ROOT / (
-    "samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/"
-    "src/langgraph-human-in-the-loop-responses/main.py"
+SAMPLE = (
+    Path(__file__).resolve().parents[1]
+    / "src/langgraph-human-in-the-loop-responses/main.py"
 )
 
 
-class LangGraphSampleLifecycleTests(unittest.TestCase):
+class HitlSampleTests(unittest.TestCase):
     def test_revision_then_new_task_isolates_model_context(self) -> None:
         state_root = self.enterContext(tempfile.TemporaryDirectory())
         spec = importlib.util.spec_from_file_location("hitl_sample_lifecycle", SAMPLE)
@@ -171,6 +170,114 @@ class LangGraphSampleLifecycleTests(unittest.TestCase):
                     ),
                     final,
                 )
+
+    def test_hitl_extracts_text_from_responses_v1_blocks(self) -> None:
+        state_root = self.enterContext(tempfile.TemporaryDirectory())
+        spec = importlib.util.spec_from_file_location("hitl_sample_blocks", SAMPLE)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        model = types.SimpleNamespace(
+            ainvoke=AsyncMock(
+                side_effect=[
+                    AIMessage(
+                        content=[
+                            {"type": "reasoning", "summary": []},
+                            {"type": "text", "text": "BLOCK-DRAFT-V1"},
+                        ]
+                    ),
+                    AIMessage(
+                        content=[
+                            {"type": "reasoning", "summary": []},
+                            {"type": "text", "text": "BLOCK-DRAFT-V2"},
+                        ]
+                    ),
+                ]
+            )
+        )
+        with (
+            patch.dict(sys.modules, {module.__name__: module}),
+            patch.dict(
+                os.environ,
+                {"AGENTSERVER_STATE_ROOT": state_root, "OTEL_SDK_DISABLED": "true"},
+            ),
+            patch("dotenv.load_dotenv"),
+        ):
+            spec.loader.exec_module(module)
+            with patch.object(
+                module, "FoundryCheckpointSaver", return_value=InMemorySaver()
+            ):
+                graph = module._build_graph(model)
+            with TestClient(ResponsesHostServer(graph).app) as client:
+                conversation = {"id": "hitl-blocks"}
+                initial = client.post(
+                    "/responses",
+                    json={"conversation": conversation, "input": "Draft a notice."},
+                )
+                self.assertEqual(initial.status_code, 200, initial.text)
+                initial_payload = initial.json()
+                requests = [
+                    item
+                    for item in initial_payload["output"]
+                    if item.get("type") == "mcp_approval_request"
+                ]
+                self.assertEqual(
+                    json.loads(requests[0]["arguments"])["value"]["draft"],
+                    "BLOCK-DRAFT-V1",
+                )
+                sentinels = [
+                    item
+                    for item in initial_payload["output"]
+                    if item.get("type") == "function_call"
+                    and item.get("name") == "__hosted_agent_adapter_interrupt__"
+                ]
+                revised = client.post(
+                    "/responses",
+                    json={
+                        "conversation": conversation,
+                        "input": [
+                            {
+                                "type": "function_call_output",
+                                "call_id": sentinels[0]["call_id"],
+                                "output": json.dumps(
+                                    {"resume": {"feedback": "Make it tighter."}}
+                                ),
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(revised.status_code, 200, revised.text)
+                revised_payload = revised.json()
+                revised_req = [
+                    item
+                    for item in revised_payload["output"]
+                    if item.get("type") == "mcp_approval_request"
+                ][0]
+                self.assertEqual(
+                    json.loads(revised_req["arguments"])["value"]["draft"],
+                    "BLOCK-DRAFT-V2",
+                )
+                approved = client.post(
+                    "/responses",
+                    json={
+                        "conversation": conversation,
+                        "input": [
+                            {
+                                "type": "mcp_approval_response",
+                                "approval_request_id": revised_req["id"],
+                                "approve": True,
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(approved.status_code, 200, approved.text)
+                text = "".join(
+                    part.get("text", "")
+                    for item in approved.json()["output"]
+                    if item.get("type") == "message"
+                    for part in item.get("content", [])
+                )
+                self.assertEqual(text, "BLOCK-DRAFT-V2")
 
 
 if __name__ == "__main__":
