@@ -2,6 +2,7 @@
 
 import os
 from random import randint
+from urllib.parse import urlsplit
 
 from agent_framework import Agent, tool
 from agent_framework.foundry import FoundryChatClient
@@ -25,9 +26,16 @@ def get_weather(
 
 
 def main():
+    endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
+    model = os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "auto"
+    if model == "auto":
+        # Model Router Auto uses the Foundry resource endpoint (/openai/v1/responses).
+        parts = urlsplit(endpoint)
+        endpoint = f"{parts.scheme}://{parts.netloc}"
+
     client = FoundryChatClient(
-        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
-        model=os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"],
+        project_endpoint=endpoint,
+        model=model,
         credential=DefaultAzureCredential(),
     )
 
