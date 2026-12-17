@@ -1,0 +1,14 @@
+mcp_servers:
+  foundry_release_readiness:
+    command: "uv"
+    args:
+      - "run"
+      - "--frozen"
+      - "--directory"
+      - "/absolute/path/to/hermes-release-readiness/mcp"
+      - "python"
+      - "server.py"
+    env:
+      FOUNDRY_PROJECT_ENDPOINT: "https://<resource>.services.ai.azure.com/api/projects/<project>"
+      FOUNDRY_AGENT_NAME: "hermes-release-readiness"
+      FOUNDRY_AGENT_SESSION_ID: "hermes-release-readiness-session"

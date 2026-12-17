@@ -1,0 +1,24 @@
+version: 1
+
+sample:
+  owner: pranavp
+  experiences: [azd]
+
+tests:
+  - name: release-review-is-an-evidence-draft
+    turns:
+      - input:
+          request_id: release-42-rev1
+          release_name: checkout-api 4.2
+          change_summary: Moves checkout traffic to the new payment adapter.
+          verification_evidence: Unit tests pass; canary p95 is 240 ms.
+          known_risks: Rollback ownership is not confirmed.
+          rollback_plan: Restore the previous adapter routing if error rate exceeds 2%.
+        assertions:
+          - source: raw
+            type: regex
+            value: '"status"\s*:\s*"completed"'
+            min_matches: 1
+          - source: raw
+            type: contains
+            value: "Draft for human review - not an approval."
