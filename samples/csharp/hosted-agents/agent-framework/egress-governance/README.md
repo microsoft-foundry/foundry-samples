@@ -41,8 +41,9 @@ reference `/providers/Microsoft.Authorization/policySetDefinitions/<ID>`.
 - `azd` 1.27.1+ with the Foundry extension (`azd ext install microsoft.foundry`),
   or VS Code with Foundry Toolkit.
 - A **dedicated disposable public-Azure Foundry account and project**.
-  The governance preview is supported in Canada Central, Spain Central, and Korea
-  Central. Catalog publication does not establish service-feature availability.
+  For the regions where the governance preview is available, see
+  [Govern hosted-agent egress with Azure Policy](https://learn.microsoft.com/azure/foundry/agents/how-to/govern-hosted-agent-egress-azure-policy).
+  Catalog publication does not establish service-feature availability.
 - Administrator permission to assign Azure Policy at the account, such as Resource
   Policy Contributor. Developer permission to manage RAI policies and hosted agents.
   Contributor alone does not grant assignment-write access. The Azure Policy
