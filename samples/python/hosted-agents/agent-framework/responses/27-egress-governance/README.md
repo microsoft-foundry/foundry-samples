@@ -40,8 +40,9 @@ reference `/providers/Microsoft.Authorization/policySetDefinitions/<ID>`.
 - `azd` 1.27.1+ with the Foundry extension (`azd ext install microsoft.foundry`),
   or VS Code with Foundry Toolkit.
 - A **dedicated disposable public-Azure Foundry account and project**.
-  The governance preview is supported in Canada Central, Spain Central, and Korea
-  Central. Catalog publication does not establish service-feature availability.
+  For the regions where the governance preview is available, see
+  [Govern hosted-agent egress with Azure Policy](https://learn.microsoft.com/azure/foundry/agents/how-to/govern-hosted-agent-egress-azure-policy).
+  Catalog publication does not establish service-feature availability.
 - Administrator permission to assign Azure Policy at the account, such as Resource
   Policy Contributor. Developer permission to manage RAI policies and hosted agents.
   Contributor alone does not grant assignment-write access. The Azure Policy
@@ -112,7 +113,7 @@ works, not that any Azure Policy assignment is being evaluated.
 On Windows, use `.venv\Scripts\python.exe` instead of `.venv/bin/python`.
 
 The fully resolved `requirements.txt` is generated with
-`uv pip compile --universal --python-version 3.13 requirements.in -o requirements.txt`.
+`uv pip compile --universal --python-version 3.13 --no-header --no-annotate requirements.in -o requirements.txt`.
 This sample uses the repository's requirements-file fallback so corporate feed
 URLs are not embedded in a public `uv.lock`. Configure approved package sources
 locally; the sample and container remain usable with public PyPI.
