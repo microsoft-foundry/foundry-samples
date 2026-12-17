@@ -1,0 +1,3 @@
+.env.example
+tests/
+.pytest_cache/

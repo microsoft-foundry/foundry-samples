@@ -1,0 +1,26 @@
+version: 1
+
+sample:
+  owner: pranavp
+  experiences: [azd]
+
+tests:
+  # psf/requests#6963 is a closed, merged two-file security fix (CVE-2024-47081),
+  # so its diff is stable and small enough for one bounded review.
+  - name: reviews-a-closed-public-pull-request
+    turns:
+      - input:
+          repository: psf/requests
+          pull_number: 6963
+          focus: security
+        assertions:
+          # CI captures azd's default invoke output, which prints SSE data
+          # without the "event:" lines, so assert on the review payload.
+          - source: raw
+            type: regex
+            value: '"findings"\s*:\s*\['
+            min_matches: 1
+          - source: raw
+            type: regex
+            value: '"verdict"\s*:\s*"(no_issues|comments|concerns)"'
+            min_matches: 1

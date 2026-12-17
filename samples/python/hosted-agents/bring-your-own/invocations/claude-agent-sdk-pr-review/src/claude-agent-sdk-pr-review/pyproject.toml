@@ -1,0 +1,23 @@
+[project]
+name = "claude-agent-sdk-pr-review"
+version = "0.1.0"
+description = "A read-only GitHub pull-request review worker hosted on Microsoft Foundry."
+requires-python = ">=3.12"
+dependencies = [
+    "azure-ai-agentserver-invocations==1.1.0",
+    "claude-agent-sdk==0.2.189",
+    "httpx==0.29.0",
+    "jsonschema==4.26.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]

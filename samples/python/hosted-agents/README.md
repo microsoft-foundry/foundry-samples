@@ -233,6 +233,7 @@ Already built an agent with CrewAI or your own code? The protocol SDKs (`azure-a
 | **[Toolbox](bring-your-own/invocations/toolbox/)**                     | BYO invocations agent wired to a Foundry Toolbox MCP endpoint.                                              |
 | **[AG-UI](bring-your-own/invocations/ag-ui/)**                         | Agent using the AG-UI streaming protocol via the Invocations endpoint.                                      |
 | **[GitHub Copilot](bring-your-own/invocations/github-copilot/)**       | Agent that integrates with GitHub Copilot as the AI backbone.                                               |
+| **[Claude Agent SDK PR Review](bring-your-own/invocations/claude-agent-sdk-pr-review/)** | Read-only GitHub pull-request review worker: Foundry-hosted Claude with custom in-process MCP tools, built-in tools removed, structured findings streamed as SSE. |
 | **[Human-in-the-Loop](bring-your-own/invocations/human-in-the-loop/)** | Long-running agent that pauses for human approval before continuing.                                        |
 | **[Event Grid Trigger](bring-your-own/invocations/event-grid-trigger/)** | Event-driven agent: Azure Storage → Event Grid → hosted agent (direct delivery, authenticated by the system topic's system-assigned managed identity); agent summarizes the new blob and writes the summary to a sibling Storage container. |
 
