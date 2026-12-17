@@ -167,9 +167,7 @@ azd ai agent invoke "Read the quarterly report I just uploaded and summarize the
 
 ### Azure OpenAI Permission Denied (401)
 
-Hosted agents normally have implicit same-project model inference access. If you see a `401` `PermissionDenied` error indicating that `<principal-id>` lacks the required data action, first confirm that `FOUNDRY_PROJECT_ENDPOINT` points to the expected project and that the failing `<principal-id>` is the identity you expect (your local `az login` user during local runs, or the hosted agent's managed identity when deployed). If that principal genuinely requires explicit project access — for example, cross-project access or another ["Agent access beyond defaults"](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-permissions#agent-access-beyond-defaults) case — assign the project-scoped **Foundry User** role:
-
-- **Foundry User**
+Hosted agents normally have implicit same-project model inference access. If you see a `401` `PermissionDenied` error indicating that `<principal-id>` lacks the required data action, first confirm that `FOUNDRY_PROJECT_ENDPOINT` points to the expected project and that the failing `<principal-id>` is the identity you expect (your local `az login` user during local runs, or the hosted agent's managed identity when deployed). If that principal genuinely requires explicit project access — for example, cross-project access or another ["Agent access beyond defaults"](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-permissions#agent-access-beyond-defaults) case — assign the project-scoped **Foundry User** role.
 
 Use the Azure CLI to assign it:
 

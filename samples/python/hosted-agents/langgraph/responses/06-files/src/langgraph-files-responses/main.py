@@ -103,8 +103,8 @@ async def _load_toolbox_tools(
         len(tools),
         toolbox.toolbox_name,
     )
-    for loaded_tool in tools:
-        logger.info("Loaded toolbox tool: %s", loaded_tool.name)
+    for t in tools:
+        logger.info("Loaded toolbox tool: %s", t.name)
     return tools
 
 

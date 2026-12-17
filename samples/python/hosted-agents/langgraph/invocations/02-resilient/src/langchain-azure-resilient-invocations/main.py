@@ -46,7 +46,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import logging
 import os
 import signal
 from typing import Annotated, Any, TypedDict
@@ -306,7 +305,6 @@ def build_graph(checkpointer, model: BaseChatModel):
 async def amain() -> None:
     # Resilient handlers are re-invoked after a crash. Keep durable workflow
     # data in graph state and make every node's external effects idempotent.
-    logging.basicConfig(level=logging.INFO)
     _install_otel_langgraph_callback_compatibility()
     options = ResponsesServerOptions(
         resilient_background=True,
