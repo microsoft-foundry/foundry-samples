@@ -205,9 +205,9 @@ name = "aiologic"
 version = "0.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "sniffio", marker = "python_full_version < '3.14'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
-    { name = "wrapt", marker = "python_full_version < '3.14'" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+    { name = "wrapt" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f1/7a/d51f2fde1e8ae8a83431f8e97b7a71e9358cdb1d4d2ce6be387fa44d68de/aiologic-0.17.1.tar.gz", hash = "sha256:2e1b93b9e88ced318c2a63ad7b382688f40cbfe40e3d42258d49dc9c5aea179d", size = 252354, upload-time = "2026-06-27T20:41:33.25Z" }
 wheels = [
@@ -284,7 +284,7 @@ wheels = [
 
 [[package]]
 name = "azure-ai-agentserver-core"
-version = "2.3.1b1"
+version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -297,9 +297,9 @@ dependencies = [
     { name = "opentelemetry-sdk" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/8d/772067d5572c5eaeb2a7d9f23286f33d1a8f2f778cfba056404a7a7b132b/azure_ai_agentserver_core-2.3.1b1.tar.gz", hash = "sha256:1728ca9c62ea9a7df0a4da0355405d38d6e39636071ca030eec23055e21190b0", size = 436057, upload-time = "2026-11-05T09:18:09.591Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/f5/33c20e16fb09950a9c557356eb5b7f07dd4726aa9a795ac82ad054447453/azure_ai_agentserver_core-2.4.0.tar.gz", hash = "sha256:644a458804639677ff1d20595e45f8b840af127054d434ad1c2f7c54d06e6b09", size = 479526, upload-time = "2026-12-17T09:10:35.853Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/c9/419081f2a6afe14c08b05fb609d49a0739f01e711c15f520ad03927ed9eb/azure_ai_agentserver_core-2.3.1b1-py3-none-any.whl", hash = "sha256:baf80ca216b233ed8f1462fa3f26227ec68b25eb55d9a2a7b1caca7da9dc618d", size = 226004, upload-time = "2026-11-05T09:18:11.489Z" },
+    { url = "https://files.pythonhosted.org/packages/24/5c/26d8e76318d4c8fa3cff2c5542817e89e8372a4b8fd9b471a72b07dcea73/azure_ai_agentserver_core-2.4.0-py3-none-any.whl", hash = "sha256:2328827a7b623e77d779fa5766f1f750428a584f3d526f593df44d19a4704c8c", size = 235964, upload-time = "2026-12-17T09:10:37.795Z" },
 ]
 
 [[package]]
@@ -689,8 +689,8 @@ name = "culsans"
 version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiologic", marker = "python_full_version < '3.14'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "aiologic" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d9/e3/49afa1bc180e0d28008ec6bcdf82a4072d1c7a41032b5b759b60814ca4b0/culsans-0.11.0.tar.gz", hash = "sha256:0b43d0d05dce6106293d114c86e3fb4bfc63088cfe8ff08ed3fe36891447fe33", size = 107546, upload-time = "2025-12-31T23:15:38.196Z" }
 wheels = [
@@ -714,7 +714,7 @@ dependencies = [
 requires-dist = [
     { name = "a2a-sdk", specifier = "==1.2.3" },
     { name = "azure-ai-agentserver-a2a", specifier = "==1.0.0b1" },
-    { name = "azure-ai-agentserver-core", specifier = "==2.3.1b1" },
+    { name = "azure-ai-agentserver-core", specifier = "==2.4.0" },
     { name = "azure-identity", specifier = "==1.25.1" },
     { name = "github-copilot-sdk", specifier = "==1.0.14" },
     { name = "httpx", specifier = "==0.28.1" },

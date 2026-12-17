@@ -38,7 +38,7 @@ User <-- saved Task and artifact
   [create a project](https://learn.microsoft.com/azure/foundry/how-to/create-projects).
 
 Keep the provided dependency manifest and lock. AgentServer A2A `1.0.0b1` and
-Core `2.3.1b1` are pinned public PyPI beta releases.
+Core `2.4.0` are pinned public PyPI releases.
 
 ## Deploy and invoke
 
