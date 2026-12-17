@@ -188,10 +188,7 @@ Configure `.env` in the source directory as described in
 Choose one authentication method:
 
 - **API key:** Set `AZURE_AI_API_KEY` to authenticate the agent's model calls
-  directly with the key. (With the pinned `langchain-azure-ai` SDK, startup logs
-  an advisory warning suggesting `project_endpoint` when `endpoint` contains
-  `/api/projects/`; this is expected for API-key auth against a Foundry project
-  endpoint.)
+  directly with the key.
 - **Azure identity:** Leave `AZURE_AI_API_KEY` empty or unset and authenticate
   with `az login` for an interactive local run, or configure another identity
   supported by `DefaultAzureCredential` for an unattended on-premises process.

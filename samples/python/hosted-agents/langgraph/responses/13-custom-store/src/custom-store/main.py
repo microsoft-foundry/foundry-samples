@@ -48,10 +48,6 @@ async def main() -> None:
     async with AsyncExitStack() as stack:
         if get_api_key():
             model = build_chat_model()
-            if model.http_client is not None:
-                stack.enter_context(model.root_client)
-            if model.http_async_client is not None:
-                await stack.enter_async_context(model.root_async_client)
         else:
             credential = stack.enter_context(DefaultAzureCredential())
             model = build_chat_model(credential)

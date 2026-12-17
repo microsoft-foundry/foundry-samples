@@ -8,6 +8,7 @@ import os
 
 from azure.core.credentials import TokenCredential
 from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
+from langchain_openai import ChatOpenAI
 
 
 def _project_endpoint() -> str:
@@ -26,20 +27,19 @@ def get_api_key() -> str | None:
 
 def build_chat_model(
     credential: TokenCredential | None = None,
-) -> AzureAIOpenAIApiChatModel:
+) -> ChatOpenAI:
     """Use the configured API key, falling back to Azure credentials."""
     project_endpoint = _project_endpoint()
     model_name = os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"]
     if api_key := get_api_key():
-        return AzureAIOpenAIApiChatModel(
-            endpoint=f"{project_endpoint}/openai/v1",
-            api_key=api_key,
+        return ChatOpenAI(
             model=model_name,
+            base_url=f"{project_endpoint}/openai/v1",
+            api_key=api_key,
             use_responses_api=True,
             output_version="responses/v1",
             # LangGraph manages message history instead of the model service.
             store=False,
-            default_headers={"x-ms-useragent": "langchain-azure-ai"},
         )
     return AzureAIOpenAIApiChatModel(
         project_endpoint=project_endpoint,

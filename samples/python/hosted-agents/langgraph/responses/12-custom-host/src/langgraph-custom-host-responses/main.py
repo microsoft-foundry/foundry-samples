@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import logging
 import math
 import operator
 import os
@@ -271,7 +270,6 @@ class LocationAwareResponsesHostServer(ResponsesHostServer):
 
 
 async def main() -> None:
-    logging.basicConfig(level=logging.INFO)
     with DefaultAzureCredential() as credential:
         model = _build_chat_model(credential)
         with model.root_client:
