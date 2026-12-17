@@ -194,6 +194,8 @@ Avoid `azd down` when an environment reuses shared resources.
 - If you rejoin the same meeting within a few minutes and Teams can't tell
   which call a transcript belongs to, that meeting is skipped in reports until
   Teams confirms.
+- If new meeting notes arrive while a report is being prepared, that report
+  can differ from a later draft for the same period.
 - Reports are generated fresh and not saved, so a request for a latest or saved
   report creates nothing.
 - Extracted facts and quotes are model-generated. Report claims cite a meeting

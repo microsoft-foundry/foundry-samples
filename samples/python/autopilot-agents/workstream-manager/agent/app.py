@@ -592,10 +592,6 @@ async def handle_direct_message(
                     "running may still finish."
                 ),
                 RoutineOutcome.NOT_FOUND: "No active report delivery is scheduled.",
-                RoutineOutcome.DIFFERENT_ACTIVE: (
-                    "I found a different active schedule than the saved settings, "
-                    "so I didn't pause it. Nothing was changed."
-                ),
                 RoutineOutcome.CONFLICT: (
                     "I couldn't pause scheduled updates because I found conflicting "
                     "schedule records. Nothing was changed."

@@ -698,10 +698,7 @@ async def disable(
     if state.conflict or len(state.active) > 1:
         return RoutineOutcome.CONFLICT
     if state.active:
-        current = state.active[0]
-        if spec is not None and current.schedule_hash != spec.schedule_hash:
-            return RoutineOutcome.DIFFERENT_ACTIVE
-        return await _disable_exact(routines, current)
+        return await _disable_exact(routines, state.active[0])
     if spec is None:
         return RoutineOutcome.DISABLED if state.disabled else RoutineOutcome.NOT_FOUND
     if any(item.schedule_hash == spec.schedule_hash for item in state.disabled):
