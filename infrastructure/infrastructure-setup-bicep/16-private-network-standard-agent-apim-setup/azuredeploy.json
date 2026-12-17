@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.44.1.10279",
-      "templateHash": "9994558897589976517"
+      "version": "0.49.2.45890",
+      "templateHash": "15598531494438484296"
     }
   },
   "parameters": {
@@ -331,8 +331,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "8059749215340377460"
+              "version": "0.49.2.45890",
+              "templateHash": "9730107497828581602"
             }
           },
           "parameters": {
@@ -445,8 +445,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.44.1.10279",
-                      "templateHash": "1661897848166677911"
+                      "version": "0.49.2.45890",
+                      "templateHash": "11213822111520957226"
                     }
                   },
                   "parameters": {
@@ -618,8 +618,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.44.1.10279",
-                      "templateHash": "13739336036803555258"
+                      "version": "0.49.2.45890",
+                      "templateHash": "17676414385157035240"
                     }
                   },
                   "parameters": {
@@ -708,8 +708,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.44.1.10279",
-                              "templateHash": "4074506216227302224"
+                              "version": "0.49.2.45890",
+                              "templateHash": "169516766911804408"
                             }
                           },
                           "parameters": {
@@ -791,8 +791,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.44.1.10279",
-                              "templateHash": "4074506216227302224"
+                              "version": "0.49.2.45890",
+                              "templateHash": "169516766911804408"
                             }
                           },
                           "parameters": {
@@ -966,8 +966,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "2739330245977037380"
+              "version": "0.49.2.45890",
+              "templateHash": "791058894214994761"
             }
           },
           "parameters": {
@@ -998,6 +998,13 @@
             "networkInjection": {
               "type": "string",
               "defaultValue": "true"
+            },
+            "developerIpCidr": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Optional caller CIDR for authenticated project SDK access. Leave empty for private-only access."
+              }
             }
           },
           "resources": [
@@ -1019,10 +1026,10 @@
                 "networkAcls": {
                   "defaultAction": "Deny",
                   "virtualNetworkRules": [],
-                  "ipRules": [],
+                  "ipRules": "[if(empty(parameters('developerIpCidr')), createArray(), createArray(createObject('value', if(endsWith(parameters('developerIpCidr'), '/32'), split(parameters('developerIpCidr'), '/')[0], parameters('developerIpCidr')))))]",
                   "bypass": "AzureServices"
                 },
-                "publicNetworkAccess": "Disabled",
+                "publicNetworkAccess": "[if(empty(parameters('developerIpCidr')), 'Disabled', 'Enabled')]",
                 "networkInjections": "[if(equals(parameters('networkInjection'), 'true'), createArray(createObject('scenario', 'agent', 'subnetArmId', parameters('agentSubnetId'), 'useMicrosoftManagedNetwork', false())), null())]",
                 "disableLocalAuth": true
               }
@@ -1106,8 +1113,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "18120053315158002238"
+              "version": "0.49.2.45890",
+              "templateHash": "14650304858665083176"
             }
           },
           "parameters": {
@@ -1285,8 +1292,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "2281026031668820702"
+              "version": "0.49.2.45890",
+              "templateHash": "5940727173184201126"
             }
           },
           "parameters": {
@@ -1400,12 +1407,7 @@
                 "type": "SystemAssigned"
               },
               "properties": {
-                "disableLocalAuth": false,
-                "authOptions": {
-                  "aadOrApiKey": {
-                    "aadAuthFailureMode": "http401WithBearerChallenge"
-                  }
-                },
+                "disableLocalAuth": true,
                 "encryptionWithCmk": {
                   "enforcement": "Unspecified"
                 },
@@ -1574,8 +1576,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "17319375375259513982"
+              "version": "0.49.2.45890",
+              "templateHash": "3483217659581000764"
             }
           },
           "parameters": {
@@ -1614,6 +1616,13 @@
               "type": "string",
               "metadata": {
                 "description": "Name of the Vnet"
+              }
+            },
+            "privateEndpointLocation": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Azure region of the VNet and its private endpoints"
               }
             },
             "peSubnetName": {
@@ -1742,7 +1751,7 @@
               "type": "Microsoft.Network/privateEndpoints",
               "apiVersion": "2024-05-01",
               "name": "[format('{0}-private-endpoint', parameters('aiAccountName'))]",
-              "location": "[resourceGroup().location]",
+              "location": "[parameters('privateEndpointLocation')]",
               "properties": {
                 "subnet": {
                   "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('vnetSubscriptionId'), parameters('vnetResourceGroupName')), 'Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('peSubnetName'))]"
@@ -1764,7 +1773,7 @@
               "type": "Microsoft.Network/privateEndpoints",
               "apiVersion": "2024-05-01",
               "name": "[format('{0}-private-endpoint', parameters('aiSearchName'))]",
-              "location": "[resourceGroup().location]",
+              "location": "[parameters('privateEndpointLocation')]",
               "properties": {
                 "subnet": {
                   "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('vnetSubscriptionId'), parameters('vnetResourceGroupName')), 'Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('peSubnetName'))]"
@@ -1786,7 +1795,7 @@
               "type": "Microsoft.Network/privateEndpoints",
               "apiVersion": "2024-05-01",
               "name": "[format('{0}-private-endpoint', parameters('storageName'))]",
-              "location": "[resourceGroup().location]",
+              "location": "[parameters('privateEndpointLocation')]",
               "properties": {
                 "subnet": {
                   "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('vnetSubscriptionId'), parameters('vnetResourceGroupName')), 'Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('peSubnetName'))]"
@@ -1808,7 +1817,7 @@
               "type": "Microsoft.Network/privateEndpoints",
               "apiVersion": "2024-05-01",
               "name": "[format('{0}-private-endpoint', parameters('cosmosDBName'))]",
-              "location": "[resourceGroup().location]",
+              "location": "[parameters('privateEndpointLocation')]",
               "properties": {
                 "subnet": {
                   "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('vnetSubscriptionId'), parameters('vnetResourceGroupName')), 'Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('peSubnetName'))]"
@@ -1831,7 +1840,7 @@
               "type": "Microsoft.Network/privateEndpoints",
               "apiVersion": "2024-05-01",
               "name": "[format('{0}-private-endpoint', parameters('apiManagementName'))]",
-              "location": "[resourceGroup().location]",
+              "location": "[parameters('privateEndpointLocation')]",
               "properties": {
                 "subnet": {
                   "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('vnetSubscriptionId'), parameters('vnetResourceGroupName')), 'Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('peSubnetName'))]"
@@ -2182,8 +2191,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "4699943037135843809"
+              "version": "0.49.2.45890",
+              "templateHash": "3483209039958164840"
             }
           },
           "parameters": {
@@ -2254,7 +2263,7 @@
           "resources": [
             {
               "type": "Microsoft.ContainerRegistry/registries",
-              "apiVersion": "2023-07-01",
+              "apiVersion": "2025-11-01",
               "name": "[parameters('acrName')]",
               "location": "[parameters('location')]",
               "sku": {
@@ -2262,6 +2271,12 @@
               },
               "properties": {
                 "adminUserEnabled": false,
+                "anonymousPullEnabled": false,
+                "policies": {
+                  "azureADAuthenticationAsArmPolicy": {
+                    "status": "disabled"
+                  }
+                },
                 "publicNetworkAccess": "[if(empty(parameters('developerIpCidr')), 'Disabled', 'Enabled')]",
                 "networkRuleBypassOptions": "AzureServices",
                 "networkRuleSet": "[if(empty(parameters('developerIpCidr')), null(), createObject('defaultAction', 'Deny', 'ipRules', createArray(createObject('action', 'Allow', 'value', parameters('developerIpCidr')))))]"
@@ -2371,7 +2386,7 @@
               "metadata": {
                 "description": "Login server URL of the Azure Container Registry"
               },
-              "value": "[reference(resourceId('Microsoft.ContainerRegistry/registries', parameters('acrName')), '2023-07-01').loginServer]"
+              "value": "[reference(resourceId('Microsoft.ContainerRegistry/registries', parameters('acrName')), '2025-11-01').loginServer]"
             }
           }
         }
@@ -2411,8 +2426,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "5165564831230029501"
+              "version": "0.49.2.45890",
+              "templateHash": "14685826974256722812"
             }
           },
           "parameters": {
@@ -2584,8 +2599,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "14873214704014114490"
+              "version": "0.49.2.45890",
+              "templateHash": "10341545432925667945"
             }
           },
           "parameters": {
@@ -2853,8 +2868,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "6117256850627512682"
+              "version": "0.49.2.45890",
+              "templateHash": "9086490464815468463"
             }
           },
           "parameters": {
@@ -3028,8 +3043,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "3421890076151369374"
+              "version": "0.49.2.45890",
+              "templateHash": "139732798734130062"
             }
           },
           "parameters": {
@@ -3083,8 +3098,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "5322883668661759738"
+              "version": "0.49.2.45890",
+              "templateHash": "14824653321375084139"
             }
           },
           "parameters": {
@@ -3141,8 +3156,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "1319098613063424337"
+              "version": "0.49.2.45890",
+              "templateHash": "4270020521288512680"
             }
           },
           "parameters": {
@@ -3205,8 +3220,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "6103261316579938375"
+              "version": "0.49.2.45890",
+              "templateHash": "1128128104405094044"
             }
           },
           "parameters": {
@@ -3290,8 +3305,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "10353446425348386407"
+              "version": "0.49.2.45890",
+              "templateHash": "13824660571994276440"
             }
           },
           "parameters": {
@@ -3384,8 +3399,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "1735356790233715529"
+              "version": "0.49.2.45890",
+              "templateHash": "1954202350165323092"
             }
           },
           "parameters": {
@@ -3463,8 +3478,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "10552108385245653621"
+              "version": "0.49.2.45890",
+              "templateHash": "7092179986903581681"
             }
           },
           "parameters": {
@@ -3533,8 +3548,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "11992714550927002792"
+              "version": "0.49.2.45890",
+              "templateHash": "15650183580573618196"
             }
           },
           "parameters": {

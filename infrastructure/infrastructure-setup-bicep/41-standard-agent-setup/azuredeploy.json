@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.44.1.10279",
-      "templateHash": "15348866302693417435"
+      "version": "0.49.2.45890",
+      "templateHash": "4771646955990422652"
     }
   },
   "parameters": {
@@ -196,8 +196,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "5524546880706253961"
+              "version": "0.49.2.45890",
+              "templateHash": "15742938638310827355"
             }
           },
           "parameters": {
@@ -323,8 +323,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "12565875579636383865"
+              "version": "0.49.2.45890",
+              "templateHash": "18312953612623370877"
             }
           },
           "parameters": {
@@ -437,12 +437,7 @@
                 "type": "SystemAssigned"
               },
               "properties": {
-                "disableLocalAuth": false,
-                "authOptions": {
-                  "aadOrApiKey": {
-                    "aadAuthFailureMode": "http401WithBearerChallenge"
-                  }
-                },
+                "disableLocalAuth": true,
                 "encryptionWithCmk": {
                   "enforcement": "Unspecified"
                 },
@@ -571,8 +566,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "7645162787034040694"
+              "version": "0.49.2.45890",
+              "templateHash": "8796597158497417942"
             }
           },
           "parameters": {
@@ -727,8 +722,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "6117256850627512682"
+              "version": "0.49.2.45890",
+              "templateHash": "9086490464815468463"
             }
           },
           "parameters": {
@@ -901,8 +896,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "3421890076151369374"
+              "version": "0.49.2.45890",
+              "templateHash": "139732798734130062"
             }
           },
           "parameters": {
@@ -961,8 +956,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "3441142233675378556"
+              "version": "0.49.2.45890",
+              "templateHash": "7850022387808184732"
             }
           },
           "parameters": {
@@ -1102,8 +1097,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "11992714550927002792"
+              "version": "0.49.2.45890",
+              "templateHash": "15650183580573618196"
             }
           },
           "parameters": {
@@ -1179,8 +1174,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "5322883668661759738"
+              "version": "0.49.2.45890",
+              "templateHash": "14824653321375084139"
             }
           },
           "parameters": {
@@ -1236,8 +1231,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "1319098613063424337"
+              "version": "0.49.2.45890",
+              "templateHash": "4270020521288512680"
             }
           },
           "parameters": {
@@ -1300,8 +1295,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "6103261316579938375"
+              "version": "0.49.2.45890",
+              "templateHash": "1128128104405094044"
             }
           },
           "parameters": {
@@ -1389,8 +1384,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "11209650417667659124"
+              "version": "0.49.2.45890",
+              "templateHash": "4878597245630776951"
             }
           },
           "parameters": {
@@ -1489,8 +1484,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "1735356790233715529"
+              "version": "0.49.2.45890",
+              "templateHash": "1954202350165323092"
             }
           },
           "parameters": {
@@ -1568,8 +1563,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.44.1.10279",
-              "templateHash": "10552108385245653621"
+              "version": "0.49.2.45890",
+              "templateHash": "7092179986903581681"
             }
           },
           "parameters": {
