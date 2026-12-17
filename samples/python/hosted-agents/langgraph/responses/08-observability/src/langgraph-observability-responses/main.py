@@ -17,7 +17,6 @@ locally, set `APPLICATIONINSIGHTS_CONNECTION_STRING` or
 
 from __future__ import annotations
 
-import logging
 import os
 from datetime import datetime, timezone
 from typing import Annotated
@@ -76,9 +75,7 @@ def _build_chat_model() -> ChatOpenAI:
 
 
 def create_graph():
-    """Configure standard logging and create the graph loaded by the hosting entrypoint."""
-    logging.basicConfig(level=logging.INFO)
-
+    """Create the graph loaded by the hosting entrypoint."""
     return create_agent(
         _build_chat_model(),
         tools=[get_current_time, calculator],

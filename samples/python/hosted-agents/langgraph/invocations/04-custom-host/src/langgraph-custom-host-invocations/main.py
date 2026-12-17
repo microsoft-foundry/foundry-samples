@@ -305,9 +305,6 @@ class LocationAwareInvocationsHostServer(
                 "Field 'message' must be a string or a list of message items."
             )
 
-        _request_locale.set(
-            request.headers.get("x-client-user-locale", _DEFAULT_LOCALE)
-        )
         return cast(str, message), stream
 
     def build_input(self, message: str) -> AssistantState:

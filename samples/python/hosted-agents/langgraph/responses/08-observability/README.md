@@ -27,13 +27,13 @@ The graph factory is registered in `langgraph.json` and loaded by `langchain_azu
 
 The stock `ResponsesHostServer` (`azure-ai-agentserver-core` + `microsoft-opentelemetry`) owns LangChain instrumentation, exporters, and Foundry span enrichment by default. No extra `enable_auto_tracing()` call or manual `TracerProvider` setup is required—do **not** also call `enable_auto_tracing()` or initialize a second `TracerProvider` under the hosted server, because composing both can duplicate model and tool spans. (Use `enable_auto_tracing()` only when running LangGraph standalone outside the Foundry hosted server.)
 
-The sample calls `logging.basicConfig(level=logging.INFO)` for standard application logging and relies on the host's built-in telemetry environment variables:
+The host automatically configures timestamped `INFO` console logging and reads the following built-in telemetry environment variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Injected when hosted; unset locally | Export traces, metrics, and logs to Azure Monitor / Application Insights. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Unset | Export traces and metrics to an OTLP HTTP collector during local runs (standard Python application logs continue to appear in the terminal; when neither Azure Monitor nor OTLP is configured locally, the host exports spans to the terminal). |
-| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `true` | Capture prompts, completions, and tool arguments/results on spans. Set to `false` in production (`azure.yaml` `env` for deployed runs or `.env` for local runs) to keep spans while omitting message/tool content. |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `true` | Capture prompts, completions, and tool arguments/results on spans. Set to `false` in production (`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'` in `azure.yaml` `env` for deployed runs, or `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` in `.env` for local runs) to keep spans while omitting message/tool content. |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable OpenTelemetry entirely. |
 
 > **Note on LLM GenAI events:** In the pinned telemetry stack, GenAI LLM events are disabled by default (when enabled, they are emitted as separate OpenTelemetry log records rather than span attributes).

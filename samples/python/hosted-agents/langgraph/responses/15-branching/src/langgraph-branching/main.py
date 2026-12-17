@@ -24,7 +24,6 @@ Then in another terminal::
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 
 from azure.ai.agentserver.core import AgentConfig
@@ -65,8 +64,6 @@ def _build_chat_model() -> ChatOpenAI:
 
 async def main() -> None:
     """Start the branching host with a checkpointer for the current environment."""
-    logging.basicConfig(level=logging.INFO)
-
     checkpointer = (
         FoundryCheckpointSaver(user_isolation=False)
         if AgentConfig.from_env().is_hosted

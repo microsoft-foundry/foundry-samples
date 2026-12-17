@@ -4,21 +4,32 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'samples/python/hosted-agents/langgraph/invocations/04-custom-host/src/**'
-      - 'samples/python/hosted-agents/langgraph/responses/05-workflows/src/**'
-      - 'samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/src/**'
-      - '.github/scripts/runtime-tests/test_langgraph_sample_lifecycle.py'
+      - 'samples/python/hosted-agents/langgraph/invocations/04-custom-host/**'
+      - 'samples/python/hosted-agents/langgraph/responses/05-workflows/**'
+      - 'samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/**'
       - '.github/workflows/hosted-agent-runtime-tests.yml'
 
 permissions:
   contents: read
 
 jobs:
-  hitl-lifecycle:
+  langgraph-runtime-tests:
+    name: Runtime tests (${{ matrix.sample }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      RUNTIME_PROJECT: samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/src/langgraph-human-in-the-loop-responses
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sample: invocations/04-custom-host
+            project: samples/python/hosted-agents/langgraph/invocations/04-custom-host/src/langgraph-custom-host-invocations
+            test_dir: samples/python/hosted-agents/langgraph/invocations/04-custom-host/tests
+          - sample: responses/05-workflows
+            project: samples/python/hosted-agents/langgraph/responses/05-workflows/src/langgraph-workflows-responses
+            test_dir: samples/python/hosted-agents/langgraph/responses/05-workflows/tests
+          - sample: responses/07-human-in-the-loop
+            project: samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/src/langgraph-human-in-the-loop-responses
+            test_dir: samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/tests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -29,6 +40,6 @@ jobs:
       - name: Install runtime test resolver
         run: python -m pip install --disable-pip-version-check "uv==0.11.7"
       - name: Install frozen sample dependencies
-        run: uv sync --frozen --python 3.13 --project "$RUNTIME_PROJECT"
-      - name: Verify HITL revision lifecycle
-        run: uv run --no-sync --project "$RUNTIME_PROJECT" python .github/scripts/runtime-tests/test_langgraph_sample_lifecycle.py
+        run: uv sync --frozen --python 3.13 --project "${{ matrix.project }}"
+      - name: Run sample runtime tests
+        run: uv run --no-sync --project "${{ matrix.project }}" python -m unittest discover -s "${{ matrix.test_dir }}" -p "test_*.py" -v
