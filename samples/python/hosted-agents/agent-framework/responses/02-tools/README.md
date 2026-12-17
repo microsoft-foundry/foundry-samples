@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent with **
 
 ## How it works
 
-The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. By default it sets `model` to `"auto"` (Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router)), so no model deployment is required in supported Model Router regions — override `AZURE_AI_MODEL_DEPLOYMENT_NAME` to target a dedicated deployment for production. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
+The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. By default it sets `model` to `"model-router"` (which uses Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router) when no `model-router` deployment exists in the resource), so no model deployment is required in supported Model Router regions — override `AZURE_AI_MODEL_DEPLOYMENT_NAME` to target a dedicated deployment for production. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
 
 ## Option 1: Azure Developer CLI (`azd`)
 
@@ -67,8 +67,6 @@ azd deploy
 ```
 
 For the full deployment guide, see [Deploy a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent).
-
-> **Permissions for `model="auto"`:** Because Auto calls the Foundry resource endpoint (`/openai/v1/responses`), grant the deployed agent's managed identity (`instance_identity.principal_id` from `azd ai agent show --output json`) the **Foundry User** role on the parent Foundry account if remote invocation returns `401 PermissionDenied`.
 
 ### Invoke the deployed agent
 
