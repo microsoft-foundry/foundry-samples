@@ -7,8 +7,14 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
-[options]
-prerelease-mode = "allow"
+[manifest]
+constraints = [
+    { name = "azure-ai-contentsafety", specifier = ">=1.1.0b1,<2" },
+    { name = "azure-ai-contentunderstanding", specifier = ">=1.0.0b1,<2" },
+    { name = "azure-ai-projects", specifier = ">=2.12.0,<3" },
+    { name = "langgraph", specifier = ">=1.3.0,<2" },
+    { name = "openai", specifier = ">=3,<4" },
+]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -677,15 +683,13 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "azure-ai-agentserver-core" },
     { name = "azure-ai-agentserver-responses" },
-    { name = "azure-ai-projects" },
+    { name = "azure-core" },
     { name = "azure-identity" },
     { name = "langchain" },
     { name = "langchain-azure-ai", extra = ["hosting"] },
     { name = "langchain-openai" },
-    { name = "langgraph" },
     { name = "langgraph-checkpoint-sqlite" },
     { name = "langmem" },
-    { name = "openai" },
     { name = "orjson" },
     { name = "python-dotenv" },
 ]
@@ -700,15 +704,13 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.21,<1" },
     { name = "azure-ai-agentserver-core", specifier = "==2.3.0" },
     { name = "azure-ai-agentserver-responses", specifier = "==2.4.0" },
-    { name = "azure-ai-projects", specifier = ">=2.12.0,<3" },
+    { name = "azure-core", specifier = ">=1.40.0,<2" },
     { name = "azure-identity", specifier = ">=1.25.1,<2" },
     { name = "langchain", specifier = ">=1.6.0,<2" },
     { name = "langchain-azure-ai", extras = ["hosting"], specifier = "==1.4.3" },
     { name = "langchain-openai", specifier = ">=1.8.0,<2" },
-    { name = "langgraph", specifier = ">=1.3.0,<2" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.1,<4" },
     { name = "langmem", specifier = ">=0.0.30,<1" },
-    { name = "openai", specifier = ">=3,<4" },
     { name = "orjson", specifier = ">=3.10,<4" },
     { name = "python-dotenv", specifier = ">=1.2.2,<2" },
 ]

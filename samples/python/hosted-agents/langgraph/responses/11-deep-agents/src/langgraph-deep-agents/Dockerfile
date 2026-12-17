@@ -6,7 +6,7 @@ ENV PYTHONNOUSERSITE=1
 COPY --from=uv /uv /uvx /bin/
 
 WORKDIR /app/user_agent
-COPY pyproject.toml uv.lock uv.toml ./
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .

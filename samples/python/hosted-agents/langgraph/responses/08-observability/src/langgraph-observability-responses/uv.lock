@@ -7,8 +7,12 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
-[options]
-prerelease-mode = "allow"
+[manifest]
+constraints = [
+    { name = "azure-ai-contentsafety", specifier = ">=1.1.0b1,<2" },
+    { name = "azure-ai-contentunderstanding", specifier = ">=1.0.0b1,<2" },
+    { name = "openai", specifier = ">=3,<4" },
+]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -1180,8 +1184,8 @@ dependencies = [
     { name = "azure-identity" },
     { name = "langchain" },
     { name = "langchain-azure-ai", extra = ["hosting"] },
+    { name = "langchain-core" },
     { name = "langchain-openai" },
-    { name = "openai" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "python-dotenv" },
 ]
@@ -1199,8 +1203,8 @@ requires-dist = [
     { name = "azure-identity", specifier = ">=1.25.1,<2" },
     { name = "langchain", specifier = ">=1.6.0,<2" },
     { name = "langchain-azure-ai", extras = ["hosting"], specifier = "==1.4.3" },
+    { name = "langchain-core", specifier = ">=1.9.0,<2" },
     { name = "langchain-openai", specifier = ">=1.8.0,<2" },
-    { name = "openai", specifier = ">=3,<4" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.37,<2" },
     { name = "python-dotenv", specifier = ">=1.2.2,<2" },
 ]

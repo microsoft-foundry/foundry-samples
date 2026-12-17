@@ -7,14 +7,22 @@ dependencies = [
     "langchain-azure-ai[hosting]==1.4.3",
     "azure-ai-agentserver-core==2.3.0",
     "azure-ai-agentserver-responses==2.4.0",
-    "azure-ai-projects>=2.12.0,<3",
     "azure-identity>=1.25.1,<2",
     "langchain>=1.6.0,<2",
     "langchain-mcp-adapters>=0.3.0,<1",
     "mcp>=1.24,<2",
-    "openai>=3,<4",
     "python-dotenv>=1.2.2,<2",
 ]
 
 [dependency-groups]
 dev = ["debugpy>=1.8.15,<2"]
+
+[tool.uv]
+system-certs = true
+prerelease = "if-necessary-or-explicit"
+constraint-dependencies = [
+    "azure-ai-contentsafety>=1.1.0b1,<2",
+    "azure-ai-contentunderstanding>=1.0.0b1,<2",
+    "azure-ai-projects>=2.12.0,<3",
+    "openai>=3,<4",
+]
