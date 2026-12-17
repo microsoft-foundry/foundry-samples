@@ -9,9 +9,10 @@ number instead of continuing from the latest checkpoint in the thread.
 
 ### Model Integration
 
-The agent uses `langchain_openai.ChatOpenAI` with an Azure bearer token
-provider from `DefaultAzureCredential` and an OpenAI-compatible endpoint
-from `azure.ai.projects.AIProjectClient`.
+The agent uses `langchain_azure_ai.chat_models.AzureAIOpenAIApiChatModel`
+with `DefaultAzureCredential` against `FOUNDRY_PROJECT_ENDPOINT`, routing
+model calls through the Responses API (`use_responses_api=True`,
+`output_version="responses/v1"`, `store=False`).
 
 See [main.py](src/langgraph-branching/main.py) for the full implementation.
 
@@ -72,10 +73,10 @@ The host restores the exact graph checkpoint saved for the selected
 parent response. The client supplies only the new input and the parent
 response ID, not the full conversation history or LangGraph checkpoint IDs.
 
-Local runs use `MemorySaver`; Foundry-hosted runs use
-`FoundryCheckpointSaver`. Restarting the local process loses its graph
-checkpoints, so start a new root response after a restart. Hosted runs
-keep graph checkpoints in Foundry State Store.
+Both local and Foundry-hosted runs use
+`FoundryCheckpointSaver(user_isolation=True)`. Local runs persist graph
+checkpoints in `~/.agentserver/state_stores` (or `AGENTSERVER_STATE_ROOT`
+when set), while hosted runs keep graph checkpoints in Foundry State Store.
 
 ### Requirements and limits
 
@@ -88,7 +89,8 @@ keep graph checkpoints in Foundry State Store.
   examples rely on the default. A response created with `store=false` cannot
   be used as a later branch point.
 - The checkpointer must preserve history and implement asynchronous
-  `aget_tuple`, `aput`, and `aput_writes`. Both savers used here support them.
+  `aget_tuple`, `aput`, and `aput_writes`. `FoundryCheckpointSaver` supports
+  them.
 - Leave `steerable_conversations` disabled and let `ResponsesHostServer`
   create its own host; branching does not support an external `app`.
 - Use `previous_response_id` alone for linkage in this sample. Do not send
@@ -206,7 +208,7 @@ uv run --directory src/langgraph-branching --frozen client.py --azure --base-url
 
 `--azure` obtains a token with `DefaultAzureCredential` and adds
 `api-version=v1`. The client sends the same A/B/C/D/E/F requests as the local
-example, using `FoundryCheckpointSaver` on the hosted agent. See the
+example, backed by Foundry State Store on the hosted agent. See the
 [deployment guide](../../README.md#deploying-the-agent-to-foundry) for
 Foundry prerequisites.
 
@@ -343,9 +345,10 @@ events, including `response.output_text.delta` and `response.completed`.
 - **Authentication or permission errors:** sign in with `az login` for the
   Python host/client and `azd auth login` for deployment, using identities
   with the permissions required for that operation.
-- **A local parent response cannot be reused after a restart:** `MemorySaver`
-  loses graph checkpoints when the process exits. Run the number example
-  again to create a fresh root response.
+- **A local parent response cannot be found:** verify `AGENTSERVER_STATE_ROOT`
+  points to the same state directory (defaults to `~/.agentserver`) used when
+  the parent response was created, or run the number example again to create
+  a fresh root response.
 
 ## Next steps
 

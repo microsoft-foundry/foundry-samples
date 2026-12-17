@@ -14,7 +14,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_azure_ai.agents.hosting import ResponsesHostServer
 from langchain_core.messages import AIMessage, HumanMessage
@@ -278,6 +278,46 @@ class HitlSampleTests(unittest.TestCase):
                     for part in item.get("content", [])
                 )
                 self.assertEqual(text, "BLOCK-DRAFT-V2")
+
+    def test_build_chat_model_defaults_and_explicit_deployment(self) -> None:
+        spec = importlib.util.spec_from_file_location("hitl_sample_model", SAMPLE)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        endpoint = "https://example.services.ai.azure.com/api/projects/demo"
+        credential = MagicMock()
+        with (
+            patch.dict(sys.modules, {module.__name__: module}),
+            patch("dotenv.load_dotenv"),
+        ):
+            spec.loader.exec_module(module)
+            cases = [
+                ("unset", None, "gpt-5.4-mini"),
+                ("empty", "", "gpt-5.4-mini"),
+                ("whitespace", "   ", "gpt-5.4-mini"),
+                ("explicit", "custom-deployment", "custom-deployment"),
+            ]
+            for label, deployment_value, expected_model in cases:
+                with self.subTest(case=label):
+                    env = {"FOUNDRY_PROJECT_ENDPOINT": endpoint}
+                    if deployment_value is not None:
+                        env["AZURE_AI_MODEL_DEPLOYMENT_NAME"] = deployment_value
+                    with (
+                        patch.dict(os.environ, env, clear=True),
+                        patch.object(
+                            module, "DefaultAzureCredential", return_value=credential
+                        ),
+                        patch.object(module, "AzureAIOpenAIApiChatModel") as model_cls,
+                    ):
+                        module._build_chat_model()
+                        model_cls.assert_called_once_with(
+                            project_endpoint=endpoint,
+                            credential=credential,
+                            model=expected_model,
+                            use_responses_api=True,
+                            output_version="responses/v1",
+                            store=False,
+                        )
 
 
 if __name__ == "__main__":
