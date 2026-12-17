@@ -1,7 +1,7 @@
 """Offline consent regressions; no Azure account, model, or live MCP server required.
 
 Run in the sample's frozen environment from the repository root:
-    python .github/scripts/runtime-tests/test_activity_toolbox_consent.py
+    python samples/python/hosted-agents/bring-your-own/activity/toolbox-oauth-consent/tests/test_activity_toolbox_consent.py
 """
 
 from __future__ import annotations
@@ -30,11 +30,7 @@ from mcp.types import ErrorData
 from microsoft_agents.activity import Activity
 from openai import AsyncOpenAI
 
-ROOT = Path(__file__).resolve().parents[3]
-SAMPLE = ROOT / (
-    "samples/python/hosted-agents/bring-your-own/activity/"
-    "toolbox-oauth-consent/src/toolbox-oauth-consent"
-)
+SAMPLE = Path(__file__).resolve().parents[1] / "src/toolbox-oauth-consent"
 
 
 def load_module(name, path):

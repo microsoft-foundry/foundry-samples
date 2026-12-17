@@ -189,7 +189,7 @@ coordinate any revocation with the connection owner.
 From the repository root, after syncing the sample's dependencies:
 
 ```powershell
-uv run --no-sync --project samples\python\hosted-agents\bring-your-own\activity\toolbox-oauth-consent\src\toolbox-oauth-consent python .github\scripts\runtime-tests\test_activity_toolbox_consent.py
+uv run --no-sync --project samples\python\hosted-agents\bring-your-own\activity\toolbox-oauth-consent\src\toolbox-oauth-consent python samples\python\hosted-agents\bring-your-own\activity\toolbox-oauth-consent\tests\test_activity_toolbox_consent.py
 ```
 
 These tests exercise the real parser, card payload, handler, MCP discovery over

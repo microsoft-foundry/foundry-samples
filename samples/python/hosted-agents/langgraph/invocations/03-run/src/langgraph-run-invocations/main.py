@@ -33,13 +33,7 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
 
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
 from langchain_azure_ai.agents.hosting import FoundryCheckpointSaver
-from langchain_azure_ai.callbacks.tracers import enable_auto_tracing
 
 load_dotenv()
 
@@ -65,17 +59,6 @@ def _build_chat_model() -> ChatOpenAI:
     )
 
 
-def _configure_tracing() -> None:
-    if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        provider = TracerProvider()
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-        trace.set_tracer_provider(provider)
-        enable_auto_tracing()
-    else:
-        enable_auto_tracing(auto_configure_azure_monitor=True)
-
-
-_configure_tracing()
 graph = create_agent(
     _build_chat_model(),
     tools=[],

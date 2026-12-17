@@ -17,23 +17,23 @@ It shows how one hosted agent can call another.
 
 - **Executor (incoming A2A)** — the agent *code* is a plain LangGraph Responses
   agent. A2A is added **declaratively** in
-  [`a2a-executor/azure.yaml`](a2a-executor/azure.yaml) via `agent_endpoint`
-  (adds the `a2a` protocol) + `agent_card` (the discovery document). `azd deploy`
+  [`a2a-executor/azure.yaml`](a2a-executor/azure.yaml) via `agentEndpoint`
+  (adds the `a2a` protocol) + `agentCard` (the discovery document). `azd deploy`
   applies both at agent create time — no setup script.
 - **Caller (outgoing A2A)** — declares a `RemoteA2A` **connection** pointing at
   the executor's A2A endpoint plus a **toolbox** with an `a2a_preview` tool, both
-  in [`a2a-caller/azure.yaml`](a2a-caller/azure.yaml). At
-  runtime the container loads the toolbox over MCP
-  (`langchain-mcp-adapters` → `MultiServerMCPClient`) and hands the
-  `math_expert` tool to LangGraph.
+  in [`a2a-caller/azure.yaml`](a2a-caller/azure.yaml). At runtime the container
+  loads the toolbox over MCP (`AzureAIProjectToolbox`, backed by
+  `langchain-mcp-adapters`) and hands the `math_expert` tool to LangGraph.
 
 ## Scaffolding into an azd project
 
 Each agent is self-contained (its `azure.yaml` sits next to its code),
-so you scaffold a fresh azd project from these manifests with
+so you scaffold a fresh azd project from each manifest with
 `azd ai agent init -m <manifest>`. Because the caller's A2A connection must point
 at the executor's *live* endpoint, the executor is **provisioned and deployed
-first** — then the caller is added and pointed at the real endpoint.
+first** — then the caller is scaffolded in a sibling directory and pointed at
+the real endpoint.
 
 ### Step 1 — Scaffold, provision, and deploy the executor
 
@@ -68,29 +68,31 @@ $executorA2A = "$endpoint/agents/math-expert/endpoint/protocols/a2a/"
 $executorA2A   # copy this value
 ```
 
-### Step 3 — Add the caller and point it at the real endpoint
+### Step 3 — Scaffold the caller and point it at the real endpoint
 
 ```bash
-# Run from inside the same project root (where azure.yaml is located) created in Step 1
+# Return to the parent directory outside math-expert/ (adopting a unified
+# azure.yaml creates a dedicated concierge/ project directory)
+cd ..
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/langgraph/a2a/a2a-caller/azure.yaml
 ```
 
-At the `a2a_executor_endpoint` prompt, paste the `$executorA2A` value from
-Step 2. Because the executor already exists, this is a real, working URL.
+When prompted, select the same Foundry project and paste the `$executorA2A`
+value from Step 2 at the `a2a_executor_endpoint` prompt (`azd` stores that
+value in the active `azd` environment while `azure.yaml` retains
+`${a2a_executor_endpoint}`). Because the executor already exists, this is a
+real, working URL.
 
 ```bash
-# Deploy the caller (its connection target is already correct)
+# Deploy the caller from its scaffolded project directory
+cd concierge
 azd up
 ```
-
-`azd ai agent init` copies each agent's source into `src/<agent-name>/` and adds
-a service to `azure.yaml`, translating the manifest `resources` (model,
-connection, toolbox) into `azure.yaml` config.
 
 ## Try it
 
 ```bash
-azd ai agent invoke concierge '{"input":"What is 15 multiplied by 23?"}'
+azd ai agent invoke concierge "What is 15 multiplied by 23?"
 # -> "15 multiplied by 23 is 345." (computed by the remote math expert)
 ```
 
@@ -114,15 +116,15 @@ Invoke-RestMethod -Uri "$ep/agents/math-expert/endpoint/protocols/a2a/agentCard/
 
 ## Requirements
 
-- azd `azure.ai.agents` extension **>= 0.1.30** (declarative `agent_endpoint` /
-  `agent_card`). Validated with **0.1.37-preview**.
+- `azd` **>= 1.27.1** and the `azure.ai.agents` extension **>= 1.0.0-beta.9**
+  (declarative `agentEndpoint` / `agentCard`).
 - A region with Foundry hosted agents + Responses (e.g. `northcentralus`).
 
 ## A2A protocol version
 
 Foundry serves both A2A **v1.0** (recommended) and **v0.3** on the same base
 path (`…/endpoint/protocols/a2a`); the agent card you fetch selects the version.
-The executor authors its `agent_card` once and Foundry projects it into both the
+The executor authors its `agentCard` once and Foundry projects it into both the
 v1.0 and v0.3 card shapes. This sample's caller targets **v1.0** — its connection
 `AgentCardPath` and toolbox `agent_card_path` point at `agentCard/v1.0`, so the
 delegation tool negotiates v1.0 end to end. To target v0.3 instead, change both

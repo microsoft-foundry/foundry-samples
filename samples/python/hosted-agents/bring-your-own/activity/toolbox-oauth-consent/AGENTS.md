@@ -47,7 +47,7 @@ telemetry require their own access and retention controls.
 ## Development workflow
 
 See the README for `azd` and Foundry Toolkit setup. Offline regressions live at
-`.github/scripts/runtime-tests/test_activity_toolbox_consent.py` and run in the
+`tests/test_activity_toolbox_consent.py` and run in the
 sample's locked environment. Keep their workflow registration intact.
 
 The shared cloud runner does not implement Activity or interactive OAuth.
