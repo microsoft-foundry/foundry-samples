@@ -7,13 +7,8 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
-[manifest]
-constraints = [
-    { name = "azure-ai-contentsafety", specifier = ">=1.1.0b1,<2" },
-    { name = "azure-ai-contentunderstanding", specifier = ">=1.0.0b1,<2" },
-    { name = "azure-ai-projects", specifier = ">=2.12.0,<3" },
-    { name = "openai", specifier = ">=3,<4" },
-]
+[options]
+prerelease-mode = "allow"
 
 [[package]]
 name = "aiohappyeyeballs"

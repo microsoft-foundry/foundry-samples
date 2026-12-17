@@ -12,12 +12,8 @@ resolution-markers = [
     "python_full_version < '3.14' and sys_platform != 'win32'",
 ]
 
-[manifest]
-constraints = [
-    { name = "azure-ai-contentsafety", specifier = ">=1.1.0b1,<2" },
-    { name = "azure-ai-contentunderstanding", specifier = ">=1.0.0b1,<2" },
-    { name = "openai", specifier = ">=3,<4" },
-]
+[options]
+prerelease-mode = "allow"
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -2775,7 +2771,6 @@ dependencies = [
     { name = "azure-identity" },
     { name = "langchain" },
     { name = "langchain-azure-ai", extra = ["hosting"] },
-    { name = "langchain-core" },
     { name = "langchain-mcp-adapters" },
     { name = "langchain-openai" },
     { name = "mcp" },
@@ -2795,7 +2790,6 @@ requires-dist = [
     { name = "azure-identity", specifier = ">=1.25.1,<2" },
     { name = "langchain", specifier = ">=1.6.0,<2" },
     { name = "langchain-azure-ai", extras = ["hosting"], specifier = "==1.4.3" },
-    { name = "langchain-core", specifier = ">=1.9.0,<2" },
     { name = "langchain-mcp-adapters", specifier = ">=0.3.0,<1" },
     { name = "langchain-openai", specifier = ">=1.8.0,<2" },
     { name = "mcp", specifier = ">=1.24,<2" },
