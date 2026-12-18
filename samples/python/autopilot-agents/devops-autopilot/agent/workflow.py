@@ -975,7 +975,7 @@ class CommentText(HTMLParser):
 def display_text(value: str, *, cropped: bool = False) -> str:
     parser = CommentText()
     try:
-        parser.feed(value)
+        parser.feed(re.sub(r"(`+).+?\1", lambda span: span[0].replace("<", "&lt;"), value, flags=re.S))
         tail = parser.rawdata.casefold()
         tag = (tail.lstrip("</").split(maxsplit=1) or [""])[0].rstrip("/")
         cut_tag = cropped and parser.markup and tail.startswith("<") and (
