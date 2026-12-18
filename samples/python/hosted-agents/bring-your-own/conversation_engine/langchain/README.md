@@ -106,8 +106,8 @@ are omitted. Existing metadata-selected `invocations_ws` agents remain a Voice L
 path; the SDK also retains that local route, but this sample does not declare it.
 The Voice Agent's `conversation_engine` reference (`conversationEngine` in `azure.yaml`) is unchanged.
 
-The runtime pins `azure-ai-agentserver-invocations==1.3.0b1` and its compatible
-`azure-ai-agentserver-core==2.3.0b2` from PyPI.
+The runtime pins `azure-ai-agentserver-invocations==1.4.0` and its compatible
+`azure-ai-agentserver-core==2.4.0` from PyPI.
 
 Before deploying the new declaration, verify the target Vienna/APIM and Voice Live rollout.
 After deployment, verify readiness, spoken output, and `user.barge_in` interruption through the
