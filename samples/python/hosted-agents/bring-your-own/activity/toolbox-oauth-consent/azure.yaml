@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+requiredVersions:
+  azd: '>=1.27.1'
+  extensions:
+    azure.ai.agents: '>=1.0.0-beta.9'
+name: activity-toolbox-oauth-consent
+services:
+  ai-project:
+    host: azure.ai.project
+  toolbox-oauth-consent:
+    host: azure.ai.agent
+    metadata:
+      tags:
+        - AI Agent Hosting
+        - Activity Protocol
+        - Bring Your Own
+        - Python
+        - OAuth Consent
+    project: src/toolbox-oauth-consent
+    language: python
+    env:
+      PYTHONNOUSERSITE: "1"
+      FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT}
+      AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+      TOOLBOX_ENDPOINT: ${TOOLBOX_ENDPOINT}
+      OAUTH_CONSENT_ALLOWED_ORIGINS: ${OAUTH_CONSENT_ALLOWED_ORIGINS}
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+    uses:
+      - ai-project
+    kind: hosted
+    name: toolbox-oauth-consent
+    displayName: Toolbox OAuth Consent (Python, Activity)
+    description: >
+      Activity-protocol agent that presents validated Foundry Toolbox OAuth
+      challenges as sign-in cards instead of exposing raw exceptions.
+    protocols:
+      - protocol: activity
+        version: 2.0.0
+    agentEndpoint:
+      protocols:
+        - activity
+      authorizationSchemes:
+        - type: BotServiceRbac
+    container:
+      resources:
+        cpu: '0.5'
+        memory: 1Gi
+infra:
+  provider: microsoft.foundry

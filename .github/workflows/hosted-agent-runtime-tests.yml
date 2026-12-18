@@ -7,6 +7,7 @@ on:
       - 'samples/python/hosted-agents/langgraph/invocations/04-custom-host/**'
       - 'samples/python/hosted-agents/langgraph/responses/05-workflows/**'
       - 'samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/**'
+      - 'samples/python/hosted-agents/bring-your-own/activity/toolbox-oauth-consent/**'
       - '.github/workflows/hosted-agent-runtime-tests.yml'
 
 permissions:
@@ -30,6 +31,9 @@ jobs:
           - sample: responses/07-human-in-the-loop
             project: samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/src/langgraph-human-in-the-loop-responses
             test_dir: samples/python/hosted-agents/langgraph/responses/07-human-in-the-loop/tests
+          - sample: activity/toolbox-oauth-consent
+            project: samples/python/hosted-agents/bring-your-own/activity/toolbox-oauth-consent/src/toolbox-oauth-consent
+            test_dir: samples/python/hosted-agents/bring-your-own/activity/toolbox-oauth-consent/tests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

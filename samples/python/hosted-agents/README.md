@@ -236,6 +236,12 @@ Already built an agent with CrewAI or your own code? The protocol SDKs (`azure-a
 | **[Human-in-the-Loop](bring-your-own/invocations/human-in-the-loop/)** | Long-running agent that pauses for human approval before continuing.                                        |
 | **[Event Grid Trigger](bring-your-own/invocations/event-grid-trigger/)** | Event-driven agent: Azure Storage → Event Grid → hosted agent (direct delivery, authenticated by the system topic's system-assigned managed identity); agent summarizes the new blob and writes the summary to a sibling Storage container. |
 
+### Activity protocol
+
+| Sample | What it shows |
+| --- | --- |
+| **[Toolbox OAuth consent](bring-your-own/activity/toolbox-oauth-consent/)** | Explicit, validated sign-in cards for per-user Toolbox OAuth in Teams/Microsoft 365 Copilot, with request-scoped connections and manual retry after consent. |
+
 ## Python dependencies
 
 New Python Hosted Agent runtimes use `pyproject.toml` with `uv.lock` by default. A fully resolved `requirements.txt` remains accepted as a backward-compatible fallback. The selected artifact must capture the complete dependency graph; CI validates uv locks with a pinned uv version and a frozen production export.
