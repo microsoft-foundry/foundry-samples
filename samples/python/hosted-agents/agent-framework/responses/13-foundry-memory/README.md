@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent with pe
 
 ### Model Integration
 
-The agent uses `FoundryChatClient` from the Agent Framework to create a Responses client from the project endpoint and model deployment. `allow_preview=True` is passed so the same `AIProjectClient` can also call the preview `beta.memory_stores` API.
+The agent uses `FoundryChatClient` from the Agent Framework by default to create a Responses client from `FOUNDRY_PROJECT_ENDPOINT` and the model deployment (`allow_preview=True` is passed so the same `AIProjectClient` can also call the preview `beta.memory_stores` API), and automatically switches model inference to `OpenAIChatClient` when `AZURE_OPENAI_ENDPOINT` points to a separate cross-account Azure OpenAI or Foundry resource while keeping `FoundryMemoryProvider` bound to `FOUNDRY_PROJECT_ENDPOINT`.
 
 ### Memory via Foundry Memory Store
 
@@ -118,6 +118,17 @@ azd deploy
 For the full deployment guide, see [Deploy a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent).
 
 The deployed agent's Managed Identity needs **Azure AI User** on the Foundry project to read and write memories at runtime. The `postprovision` hook already created the memory store against that same project.
+
+#### Container mode and BYO-AKS deployments
+
+When deploying to a BYO-AKS capability host or running in container mode, initialize with `--deploy-mode container`:
+
+```bash
+azd ai agent init --deploy-mode container -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/13-foundry-memory/azure.yaml
+```
+
+- **`instance_identity` project RBAC**: On BYO-AKS, grant **Azure AI User** (**Foundry User** in portal RBAC) on the Foundry project scope to the hosted agent's `instance_identity` (`principalId`) so `FoundryMemoryProvider` can read and write `/memory_stores` at runtime.
+- **Optional cross-account model endpoint**: If the chat deployment lives on a separate Azure OpenAI or Foundry resource outside the BYO-AKS Foundry account, set `azd env set AZURE_OPENAI_ENDPOINT "https://<external-openai>.openai.azure.com"` and grant **Cognitive Services OpenAI User** on that external resource to the hosted agent's runtime identity; `FoundryMemoryProvider` continues to target `FOUNDRY_PROJECT_ENDPOINT`.
 
 ### 6. Invoke the deployed agent
 

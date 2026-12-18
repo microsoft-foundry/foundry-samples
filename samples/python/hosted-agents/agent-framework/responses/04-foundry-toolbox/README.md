@@ -26,7 +26,7 @@ To use your own tools, choose the tool type and authentication mode from the tab
 
 ### Model Integration
 
-The agent uses `FoundryChatClient` from the Agent Framework to create an OpenAI-compatible Responses client. It connects to the toolbox's MCP endpoint via `FoundryToolbox` — a thin convenience wrapper over `MCPStreamableHTTPTool` that authenticates every request with the credential and forwards the platform per-request call-id — which discovers and invokes the toolbox's tools over MCP at runtime. `FoundryToolbox` resolves the endpoint from the `TOOLBOX_ENDPOINT` environment variable. If that variable isn't set, it builds the endpoint from `FOUNDRY_PROJECT_ENDPOINT` and `TOOLBOX_NAME`.
+The agent uses `FoundryChatClient` from the Agent Framework to create an OpenAI-compatible Responses client against `FOUNDRY_PROJECT_ENDPOINT` by default, and automatically switches model inference to `OpenAIChatClient` when `AZURE_OPENAI_ENDPOINT` points to a separate cross-account Azure OpenAI or Foundry resource. It connects to the toolbox's MCP endpoint via `FoundryToolbox` — a thin convenience wrapper over `MCPStreamableHTTPTool` that authenticates every request with the credential and forwards the platform per-request call-id — which discovers and invokes the toolbox's tools over MCP at runtime against the Foundry project. `FoundryToolbox` resolves the endpoint from the `TOOLBOX_ENDPOINT` environment variable. If that variable isn't set, it builds the endpoint from `FOUNDRY_PROJECT_ENDPOINT` and `TOOLBOX_NAME`.
 
 See [main.py](src/agent-framework-agent-with-foundry-toolbox-responses/main.py) for the full implementation.
 
@@ -148,6 +148,17 @@ If invocation fails with `language-mcp`, `HTTP_401`, and a message that a princi
 The agent's `TOOLBOX_ENDPOINT` maps to `TOOLBOX_AGENT_TOOLS_MCP_ENDPOINT` produced by this toolbox deployment. After editing tools, connections, or agent code, run `azd deploy --all` again; the agent uses the new toolbox version without publishing it as the default or switching older agents.
 
 For the full deployment guide, see [Deploy a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent).
+
+#### Container mode and BYO-AKS deployments
+
+When deploying to a BYO-AKS capability host or running in container mode, initialize with `--deploy-mode container` so `azd` builds and pushes a container image:
+
+```bash
+azd ai agent init --deploy-mode container -t https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/04-foundry-toolbox/azure.yaml
+```
+
+- **GitHub MCP secret**: If you retain the `ghmcppat` connection and `github` MCP tool in `azure.yaml`, set `GITHUB_MCP_PAT` via `azd env set GITHUB_MCP_PAT "<your-GitHub-MCP-PAT>"` before `azd deploy --all` (or remove `ghmcppat` and the `github` tool entry if GitHub MCP is not needed).
+- **Optional cross-account model endpoint**: If your chat model is deployed on a separate Azure OpenAI or Foundry resource rather than the BYO-AKS Foundry account, set `azd env set AZURE_OPENAI_ENDPOINT "https://<external-openai>.openai.azure.com"` and grant **Cognitive Services OpenAI User** on that external resource to the hosted agent's runtime identity; `FoundryToolbox` continues to resolve tools from `FOUNDRY_PROJECT_ENDPOINT` / `TOOLBOX_ENDPOINT`.
 
 #### Optional: run the agent locally
 

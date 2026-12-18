@@ -79,6 +79,7 @@ See [`.env.example`](src/optimization-customer-support-python-responses/.env.exa
 |----------|----------|-------------|
 | `FOUNDRY_PROJECT_ENDPOINT` | Yes | Foundry project endpoint. Auto-injected in hosted containers. |
 | `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Yes | Model deployment name (e.g., `gpt-5.4-mini`). |
+| `AZURE_OPENAI_ENDPOINT` | No | Optional cross-account Azure OpenAI or Foundry endpoint for in-container model inference when the deployment lives outside the Foundry project resource. |
 | `OPTIMIZATION_LOCAL_DIR` | Yes | Path to agent config directory (default: `.agent_configs`). |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Recommended | Enables telemetry. |
 
@@ -107,6 +108,17 @@ azd deploy
 ```bash
 azd ai agent invoke "I ordered a laptop 3 days ago and haven't received a shipping confirmation. Order #12345."
 ```
+
+### Container Mode and BYO-AKS Deployments
+
+When deploying to a BYO-AKS capability host or running in container mode, initialize with `--deploy-mode container` so `azd` packages [`src/optimization-customer-support-python-responses/Dockerfile`](src/optimization-customer-support-python-responses/Dockerfile) and deploys an immutable image digest (`<registry>/<repo>@sha256:<digest>`):
+
+```bash
+azd ai agent init --deploy-mode container -t https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/bring-your-own/responses/optimization-customer-support/azure.yaml
+```
+
+- **Container sizing**: On capacity-constrained BYO-AKS node pools, you can lower `container.resources` in `azure.yaml` to `cpu: '0.5'` and `memory: 1Gi` before running `azd deploy`.
+- **Cross-account inference vs. control-plane optimization**: Setting `AZURE_OPENAI_ENDPOINT` to a separate Azure OpenAI or Foundry resource routes in-container `main.py` Responses inference to that external resource (grant **Cognitive Services OpenAI User** on that resource to the hosted agent's runtime identity). Control-plane evaluation and optimization jobs (`azd ai eval` and `azd ai agent optimize`) still resolve `--generation-model`, `--judge-model`, `--eval-model`, and `--optimize-model` against deployments registered in the Foundry project itself.
 
 ## Option 2: VS Code (Foundry Toolkit)
 
