@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+requiredVersions:
+  azd: '>=1.32.0'
+  extensions:
+    azure.ai.agents: '>=1.0.0-beta.16'
+name: devops-autopilot
+hooks:
+  preprovision:
+    shell: pwsh
+    run: ./scripts/prepare-provision.ps1
+    interactive: true
+services:
+  devops-autopilot:
+    host: azure.ai.agent
+    project: .
+    language: python
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+    kind: hosted
+    name: devops-autopilot
+    displayName: DevOps Autopilot
+    description: Manage one Azure Boards backlog from a private Teams chat.
+    protocols:
+      - protocol: activity
+        version: 2.0.0
+    activity:
+      digitalWorkerType: m365
+      publish:
+        publishScope: tenant
+        canRespondWithoutMention: true
+        appVersion: 1.0.0
+        agentDisplayName: DevOps Autopilot
+        shortDescription: Manage one Azure Boards backlog from a private Teams chat.
+        fullDescription: >
+          Read, create, update, assign, comment on, move, delete and restore
+          Azure Boards work items from a private Teams chat.
+        developerName: Microsoft
+        developerWebsiteUrl: https://www.microsoft.com
+        privacyUrl: https://privacy.microsoft.com
+        termsOfUseUrl: https://www.microsoft.com/legal/terms-of-use
+        optionalPermissionScopes:
+          - resourceAppId: 499b84ac-1321-427f-aa17-267ca6975798
+            scopes:
+              - vso.work_write
+          - resourceAppId: 2a72489c-aab2-4b65-b93a-a91edccf33b8
+            scopes:
+              - wit.read
+              - work.read
+              - wit.write
+    env:
+      FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT}
+      AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+      ADO_MODEL_INFERENCE_ENDPOINT: ${ADO_MODEL_INFERENCE_ENDPOINT}
+      ADO_MODEL_REASONING_EFFORT: ${ADO_MODEL_REASONING_EFFORT:-}
+      ADO_MAX_BOARD_ITEMS: ${ADO_MAX_BOARD_ITEMS}
+      FOUNDRY_AGENT365_TRACING_ENABLED: "true"
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
+    container:
+      resources:
+        cpu: '0.5'
+        memory: 1Gi
+infra:
+  provider: bicep
+  path: infra
+  module: main
