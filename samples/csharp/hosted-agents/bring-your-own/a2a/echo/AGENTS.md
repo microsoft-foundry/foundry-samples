@@ -11,7 +11,7 @@ Use the dedicated .NET client to prove incremental delivery, exact output, and
 GetTask consistency. HTTP success alone does not establish streaming success.
 
 Do not silently fix hosting-library defects inside the sample. Keep the explicit
-native in-memory store, and document that persistence and SDK contract gaps are
+in-memory store partitioned per caller (`CallerPartitionedTaskStore`), and document that persistence and SDK contract gaps are
 not covered by this sample. Do not edit the Python reference or shared CI
 exclusions to make this sample pass.
 

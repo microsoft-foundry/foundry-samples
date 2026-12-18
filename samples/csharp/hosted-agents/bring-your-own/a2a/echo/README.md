@@ -21,8 +21,12 @@ copy of only the application can restore independently.
 
 `EchoAgent` implements native `IAgentHandler` and uses native `TaskUpdater`.
 `AgentHost` supplies readiness, context, tracing and the A2A routes. The explicit
-native in-memory task store persists across requests in one process, not across
-restarts or replicas. It does not demonstrate durable executor recovery.
+in-memory task store (`CallerPartitionedTaskStore`) persists across requests in one
+process, not across restarts or replicas. It keeps a separate store per caller, using
+the platform user ID (`x-agent-user-id`), so one user cannot `GetTask`, `ListTasks`
+or delete another user's Tasks. A hosted request without a user ID is rejected rather
+than sharing a partition; local runs have no platform identity and share one
+partition. It does not demonstrate durable executor recovery.
 
 Normal Echo has no artificial delay. Message metadata
 `{"streaming_demo": true}` enables up to 16 newline-preserving artifact chunks,
@@ -122,6 +126,8 @@ the native A2A runner proposed in samples PR #1144, or this dedicated client.
 
 - Restore failures: verify access to the sample's Azure SDK development feed.
 - Missing Task after restart: the explicit task store is in memory.
+- Hosted request rejected with "requires the platform user ID": the task store
+  partitions Tasks by `x-agent-user-id` and refuses requests that arrive without one.
 - Agent Card 404: verify endpoint, version, project permissions and role propagation.
 - Public card reports no streaming: the client uses explicit SSE and never
   treats unary fallback as a streaming success.

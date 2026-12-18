@@ -47,7 +47,10 @@ fail, rather than clearing the revision's pending refresh.
 
 Actual planner/specialist Task IDs and saved plan/version/status appear in
 readable output. `specialist-calls` and `trip-state` artifacts contain receipts.
-The native A2A Task store is explicitly in memory; **trip research storage** is
+The native A2A Task store is explicitly in memory, partitioned per caller by the
+platform user ID (`CallerPartitionedTaskStore`), so one user cannot read or list
+another user's Tasks; hosted requests without a user ID are rejected. **Trip research
+storage** is
 separate. Stored plans do not imply A2A Task persistence across restarts, replay,
 durable subscriptions or interrupted-executor recovery.
 

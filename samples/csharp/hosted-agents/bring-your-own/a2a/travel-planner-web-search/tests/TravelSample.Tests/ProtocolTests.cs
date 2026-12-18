@@ -321,7 +321,7 @@ public class ProtocolTests
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             var card = TravelAgent.CreateCard(role, "http://127.0.0.1:0/a2a");
-            builder.Services.AddSingleton<ITaskStore, InMemoryTaskStore>();
+            builder.Services.AddSingleton<ITaskStore, CallerPartitionedTaskStore>();
             builder.Services.AddFoundryA2A<TravelAgent>(card);
             builder.Services.AddSingleton(runtime);
             var app = builder.Build();

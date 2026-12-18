@@ -18,7 +18,7 @@ public class HttpTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<ITaskStore, InMemoryTaskStore>();
+        builder.Services.AddSingleton<ITaskStore, CallerPartitionedTaskStore>();
         builder.Services.AddFoundryA2A<EchoAgent>(EchoAgent.CreateCard("http://localhost/a2a"));
         await using var app = builder.Build();
         app.MapFoundryA2A();

@@ -6,7 +6,8 @@ using Azure.AI.AgentServer.Core;
 using TravelAgents;
 
 var builder = AgentHost.CreateBuilder(args);
-builder.Services.AddSingleton<ITaskStore, InMemoryTaskStore>();
+// Task snapshots stay in this process but are partitioned per caller, so users cannot read each other's Tasks.
+builder.Services.AddSingleton<ITaskStore, CallerPartitionedTaskStore>();
 builder.Services.AddSingleton<ResearchRuntime>();
 builder.AddA2A<TravelAgent>(TravelAgent.CreateCard(
     Settings.Required("AGENT_ROLE"),
