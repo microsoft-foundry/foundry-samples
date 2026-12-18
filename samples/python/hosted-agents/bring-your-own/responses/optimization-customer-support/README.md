@@ -87,7 +87,7 @@ See [`.env.example`](src/optimization-customer-support-python-responses/.env.exa
 ### Initialize the agent project
 
 ```bash
-azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/bring-your-own/responses/optimization-customer-support/azure.yaml
+azd ai agent init -t https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/bring-your-own/responses/optimization-customer-support/azure.yaml
 ```
 
 The interactive flow prompts for your Azure subscription, region, and model deployment settings. This adopts the sample's `azure.yaml` as your project manifest and configures the environment.
@@ -143,18 +143,48 @@ Run **Foundry Toolkit: Deploy Hosted Agent** and follow the wizard.
 
 ## Running Optimization
 
-This sample ships with `eval.yaml` and `eval.jsonl` — run optimization out of the box.
+Install the evaluations extension (`azd ext install azure.ai.evaluations`) and create a turn-level dataset evaluation before running the optimizer. The legacy `eval.yaml` file in `src/` is not used by `azd ai agent optimize`.
+
+### Generate evaluation assets and measure the baseline
+
+Replace `<agent-name>` with the deployed agent service `name` in `azure.yaml`, and replace `<generation-deployment>` and `<judge-deployment>` with model deployments in your Foundry project (for example, `gpt-5.4-mini`):
+
+```bash
+azd ai eval generate \
+  --target <agent-name> \
+  --from prompt \
+  --generation-model <generation-deployment> \
+  --dataset-name support-tests \
+  --evaluator-name support-rubric \
+  --max-samples 15 \
+  --agent-instruction "A customer support agent for a consumer electronics company. It handles order inquiries, returns and refunds, warranty claims, device troubleshooting, complaints, product recommendations, and escalation to a human agent."
+
+azd ai eval init \
+  --target <agent-name> \
+  --source dataset \
+  --dataset support-tests \
+  --evaluation-level turn \
+  --evaluator builtin.task_completion \
+  --evaluator support-rubric \
+  --path ./evals \
+  --judge-model <judge-deployment> \
+  --name optimize-check
+
+azd ai eval create optimize-check
+azd ai eval run start --eval optimize-check --name baseline --wait
+```
 
 ### Run optimization
 
+Run the optimizer against the `optimize-check` evaluation, specifying your evaluation model (for example, `gpt-5.4-mini`) and optimization model (for example, `gpt-5.4`):
+
 ```bash
-azd ai agent optimize
+azd ai agent optimize \
+  --eval optimize-check \
+  --max-candidates 2 \
+  --eval-model <eval-deployment> \
+  --optimize-model <optimization-deployment>
 ```
-
-The interactive flow prompts you to select:
-
-- **Eval model** — the model deployment used to score evaluation results (e.g., `gpt-5.4-mini`).
-- **Optimization model** — the model deployment used to generate improved candidates (e.g., `gpt-5.4`).
 
 ### Monitor progress
 
@@ -162,32 +192,33 @@ The interactive flow prompts you to select:
 azd ai agent optimize status <job-id> --watch
 ```
 
-### Apply the best candidate
+### Apply and deploy the best candidate
 
 ```bash
 azd ai agent optimize apply --candidate <candidate-id>
+azd deploy
 ```
 
 ### Verify improvement
 
 ```bash
 azd ai agent invoke "I want to return my headphones. They stopped working after 2 weeks."
+azd ai eval run start --eval optimize-check --name optimized --wait
 ```
 
-Compare the response quality before and after optimization — you should see structured troubleshooting steps, empathetic language, and clear policy references.
+Compare the response quality and independent evaluation results before and after optimization — you should see structured troubleshooting steps, empathetic language, and clear policy references.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `main.py` | Agent entry point — Responses handler + optimization config loading |
-| `azure.yaml` | Hosted agent deployment config |
-| `azure.yaml` | Template manifest for `azd ai agent init` |
-| `Dockerfile` | Container image build |
-| `pyproject.toml` / `uv.lock` | Python dependencies and reproducible lock (includes optimization wheel) |
-| `eval.yaml` | Agent optimizer configuration (dataset, evaluators, models) |
-| `eval.jsonl` | Full evaluation dataset (10 tasks, ~40 criteria) |
-| `eval-quick.jsonl` | Quick evaluation dataset (3 tasks — faster iteration) |
-| `.agent_configs/baseline/` | Baseline agent config (bare instructions, model metadata) |
-| `skills/` | Skill definitions (populated after skill optimization) |
-| `.env.example` | Environment variable documentation |
+| `azure.yaml` | Template manifest and hosted agent deployment configuration for `azd ai agent init` |
+| `src/optimization-customer-support-python-responses/main.py` | Agent entry point — Responses handler + optimization config loading |
+| `src/optimization-customer-support-python-responses/Dockerfile` | Container image build |
+| `src/optimization-customer-support-python-responses/pyproject.toml` / `uv.lock` | Python dependencies and reproducible lock (includes optimization wheel) |
+| `src/optimization-customer-support-python-responses/.agent_configs/baseline/` | Baseline agent config (`instructions.md`, `metadata.yaml`) |
+| `src/optimization-customer-support-python-responses/skills/` | Baseline skill definitions (`escalation`, `handle-return`, `safety-boundaries`, `troubleshoot-device`) |
+| `src/optimization-customer-support-python-responses/eval.yaml` | Legacy evaluation configuration; not used by the current optimizer |
+| `src/optimization-customer-support-python-responses/eval.jsonl` | Full evaluation dataset (10 tasks, ~40 criteria) |
+| `src/optimization-customer-support-python-responses/eval-quick.jsonl` | Quick evaluation dataset (3 tasks — faster iteration) |
+| `src/optimization-customer-support-python-responses/.env.example` | Environment variable documentation |
