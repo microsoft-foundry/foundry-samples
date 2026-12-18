@@ -1,3 +1,5 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
 requiredVersions:
   azd: '>=1.27.1'
   extensions:
@@ -43,8 +45,6 @@ services:
     env:
       PYTHONNOUSERSITE: '1'
       AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
-      AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED: 'false'
-      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'
     container:
       resources:
         cpu: '0.5'

@@ -4,18 +4,20 @@
 
 from __future__ import annotations
 
+import ast
+import asyncio
+import math
+import operator
 import os
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, cast
 
 from azure.ai.agentserver.responses import CreateResponse, ResponseContext
-from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
@@ -27,11 +29,27 @@ from langchain_azure_ai.agents.hosting import (
     FoundryCheckpointSaver,
     ResponsesHostServer,
 )
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 
 load_dotenv()
 
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 _DEFAULT_LOCALE = "en-US"
+_BINARY_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_MAX_EXPRESSION_LENGTH = 100
+_MAX_VALUE = 10**15
+_MAX_EXPONENT = 100
 
 
 class Location(TypedDict):
@@ -59,6 +77,30 @@ def _parse_location(item: dict[str, Any]) -> Location:
 def _temperature_unit(locale: str) -> Literal["celsius", "fahrenheit"]:
     region = locale.rsplit("-", maxsplit=1)[-1].upper()
     return "fahrenheit" if region in {"US", "BS", "BZ", "KY", "PW"} else "celsius"
+
+
+def _eval_math(node: ast.AST) -> int | float:
+    if isinstance(node, ast.Expression):
+        return _eval_math(node.body)
+    if isinstance(node, ast.Constant):
+        value = node.value
+    elif isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        value = _UNARY_OPS[type(node.op)](_eval_math(node.operand))
+    elif isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
+        left, right = _eval_math(node.left), _eval_math(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
+            raise ValueError("Exponent out of range")
+        value = _BINARY_OPS[type(node.op)](left, right)
+    else:
+        raise ValueError(f"Unsupported syntax: {type(node).__name__}")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+        or abs(value) > _MAX_VALUE
+    ):
+        raise ValueError("Result must be a finite number within range")
+    return value
 
 
 @tool
@@ -99,25 +141,25 @@ def calculator(
 ) -> str:
     """Evaluate a simple math expression and return the result."""
     try:
-        return str(eval(expression, {"__builtins__": {}}))  # noqa: S307
+        cleaned = expression.strip()
+        if not cleaned or len(cleaned) > _MAX_EXPRESSION_LENGTH:
+            raise ValueError("Expression must be 1 to 100 characters")
+        return str(_eval_math(ast.parse(cleaned, mode="eval")))
     except Exception as exc:
         return f"Error: {exc}"
 
 
-def _build_chat_model() -> ChatOpenAI:
-    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"].rstrip("/")
-    deployment = os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "gpt-4o")
-    credential = DefaultAzureCredential()
-    project = AIProjectClient(endpoint=project_endpoint, credential=credential)
-    openai_client = project.get_openai_client()
-    token_provider = get_bearer_token_provider(credential, _AZURE_AI_SCOPE)
-
-    return ChatOpenAI(
-        model=deployment,
-        base_url=str(openai_client.base_url),
-        api_key=token_provider,
+def _build_chat_model(
+    credential: DefaultAzureCredential,
+) -> AzureAIOpenAIApiChatModel:
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        credential=credential,
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "gpt-5.4-mini",
         use_responses_api=True,
         output_version="responses/v1",
+        # LangGraph manages message history instead of the model service.
+        store=False,
     )
 
 
@@ -145,7 +187,10 @@ def _system_prompt(state: AssistantState) -> str:
     )
 
 
-def _build_graph(model: ChatOpenAI):
+def _build_graph(
+    model: AzureAIOpenAIApiChatModel,
+    checkpointer: FoundryCheckpointSaver,
+):
     tools = [get_weather, get_current_time, calculator]
     tool_model = model.bind_tools(tools)
 
@@ -165,7 +210,7 @@ def _build_graph(model: ChatOpenAI):
     builder.add_edge(START, "assistant")
     builder.add_conditional_edges("assistant", route_after_assistant)
     builder.add_edge("tools", "assistant")
-    return builder.compile(checkpointer=FoundryCheckpointSaver())
+    return builder.compile(checkpointer=checkpointer)
 
 
 class _LocaleHeaderMiddleware:
@@ -224,10 +269,19 @@ class LocationAwareResponsesHostServer(ResponsesHostServer):
         return graph_input
 
 
-def main() -> None:
-    host = LocationAwareResponsesHostServer(_build_graph(_build_chat_model()))
-    host.run(port=int(os.environ.get("PORT", "8088")))
+async def main() -> None:
+    with DefaultAzureCredential() as credential:
+        model = _build_chat_model(credential)
+        with model.root_client:
+            async with (
+                model.root_async_client,
+                FoundryCheckpointSaver(user_isolation=True) as checkpointer,
+            ):
+                host = LocationAwareResponsesHostServer(
+                    _build_graph(model, checkpointer)
+                )
+                await host.run_async(port=int(os.environ.get("PORT", "8088")))
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

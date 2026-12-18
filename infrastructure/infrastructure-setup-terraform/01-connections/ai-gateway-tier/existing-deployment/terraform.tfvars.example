@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and replace the placeholders.
+
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "YOUR-GATEWAY-RG"
+gateway_name        = "your-ai-gateway"
+location            = "eastus2"
+
+foundry_account_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-FOUNDRY-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME"
+deployment_name             = "gpt-4.1-mini"
+tokens_per_minute           = 10000
+
+project_resource_ids = [
+  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-FOUNDRY-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME/projects/YOUR-PROJECT-NAME",
+]
+
+# Optional runtime API key for an application outside Foundry:
+# api_key_name = "external-app"

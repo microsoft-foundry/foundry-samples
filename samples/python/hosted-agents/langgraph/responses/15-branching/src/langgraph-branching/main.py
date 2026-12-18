@@ -35,13 +35,8 @@ from langchain_azure_ai.agents.hosting import (
     FoundryCheckpointSaver,
     ResponsesHostServer,
 )
-from langchain_azure_ai.callbacks.tracers import enable_auto_tracing
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 load_dotenv()
 
@@ -62,19 +57,13 @@ def _build_chat_model() -> ChatOpenAI:
         api_key=token_provider,
         use_responses_api=True,
         output_version="responses/v1",
+        # LangGraph manages message history instead of the model service.
+        store=False,
     )
 
 
 async def main() -> None:
     """Start the branching host with a checkpointer for the current environment."""
-    if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        provider = TracerProvider()
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-        trace.set_tracer_provider(provider)
-        enable_auto_tracing()
-    else:
-        enable_auto_tracing(auto_configure_azure_monitor=True)
-
     checkpointer = (
         FoundryCheckpointSaver(user_isolation=False)
         if AgentConfig.from_env().is_hosted

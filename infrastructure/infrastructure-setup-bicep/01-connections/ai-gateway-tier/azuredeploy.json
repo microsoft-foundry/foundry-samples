@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "1224238146732485709"
+      "templateHash": "1226807484444372559"
     }
   },
   "parameters": {
@@ -40,9 +40,42 @@
     },
     "location": {
       "type": "string",
-      "defaultValue": "eastus2",
+      "defaultValue": "[resourceGroup().location]",
+      "allowedValues": [
+        "australiaeast",
+        "brazilsouth",
+        "canadacentral",
+        "canadaeast",
+        "centralindia",
+        "centralus",
+        "eastasia",
+        "eastus",
+        "francecentral",
+        "germanywestcentral",
+        "italynorth",
+        "japaneast",
+        "koreacentral",
+        "northcentralus",
+        "northeurope",
+        "norwayeast",
+        "qatarcentral",
+        "southafricanorth",
+        "southcentralus",
+        "southindia",
+        "southeastasia",
+        "spaincentral",
+        "swedencentral",
+        "switzerlandnorth",
+        "uaenorth",
+        "uksouth",
+        "westeurope",
+        "westus",
+        "westus3",
+        "usgovarizona",
+        "usgovvirginia"
+      ],
       "metadata": {
-        "description": "Region for the account, project, and model. Defaults to eastus2; can differ from gatewayLocation (e.g. a CI region)."
+        "description": "Region for the account, project, and model. Defaults to the resource-group location and can differ from gatewayLocation."
       }
     },
     "gatewayLocation": {
@@ -204,21 +237,22 @@
     },
     {
       "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders",
-      "apiVersion": "2026-09-01-preview",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', 'foundry')]",
       "properties": {
-        "kind": "Foundry",
+        "modelProviderType": "Foundry",
         "displayName": "Foundry",
         "foundry": {
-          "endpoint": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint))]",
+          "endpoint": {
+            "url": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('accountName')), '2025-04-01-preview').endpoint))]"
+          },
           "resourceIds": [
             "[resourceId('Microsoft.CognitiveServices/accounts', variables('accountName'))]"
-          ],
-          "authentication": {
-            "kind": "ManagedIdentity",
-            "managedIdentity": {
-              "resource": "https://cognitiveservices.azure.com/"
-            }
+          ]
+        },
+        "authentication": {
+          "managedIdentity": {
+            "resource": "https://cognitiveservices.azure.com/"
           }
         }
       },
@@ -231,7 +265,7 @@
     },
     {
       "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models",
-      "apiVersion": "2026-09-01-preview",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}/{3}', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
       "properties": {
         "displayName": "[parameters('modelName')]",
@@ -262,7 +296,7 @@
     },
     {
       "type": "Microsoft.ApiManagement/aigateways/workspaces/aliases",
-      "apiVersion": "2026-09-01-preview",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', replace(parameters('modelName'), '.', '-'))]",
       "properties": {
         "aliasName": "[parameters('modelName')]",
@@ -283,7 +317,7 @@
     },
     {
       "type": "Microsoft.ApiManagement/aigateways/apiKeys",
-      "apiVersion": "2026-09-01-preview",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}', variables('effectiveGatewayName'), 'default')]",
       "properties": {
         "displayName": "AI Gateway tier hub runtime key"

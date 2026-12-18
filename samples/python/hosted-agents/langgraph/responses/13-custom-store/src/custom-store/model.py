@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import os
 
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.core.credentials import TokenCredential
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 from langchain_openai import ChatOpenAI
-
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 
 
 def _project_endpoint() -> str:
@@ -21,17 +20,33 @@ def _project_endpoint() -> str:
     return endpoint.rstrip("/")
 
 
-def build_chat_model() -> ChatOpenAI:
-    """Use the configured API key, falling back to Azure credentials."""
-    api_key = os.environ.get("AZURE_AI_API_KEY")
-    if not api_key:
-        credential = DefaultAzureCredential()
-        api_key = get_bearer_token_provider(credential, _AZURE_AI_SCOPE)
+def get_api_key() -> str | None:
+    """Return the configured API key, or None when unset or blank."""
+    return os.environ.get("AZURE_AI_API_KEY", "").strip() or None
 
-    return ChatOpenAI(
-        model=os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"],
-        base_url=f"{_project_endpoint()}/openai/v1",
-        api_key=api_key,
+
+def build_chat_model(
+    credential: TokenCredential | None = None,
+) -> ChatOpenAI:
+    """Use the configured API key, falling back to Azure credentials."""
+    project_endpoint = _project_endpoint()
+    model_name = os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"]
+    if api_key := get_api_key():
+        return ChatOpenAI(
+            model=model_name,
+            base_url=f"{project_endpoint}/openai/v1",
+            api_key=api_key,
+            use_responses_api=True,
+            output_version="responses/v1",
+            # LangGraph manages message history instead of the model service.
+            store=False,
+        )
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=project_endpoint,
+        credential=credential,
+        model=model_name,
         use_responses_api=True,
         output_version="responses/v1",
+        # LangGraph manages message history instead of the model service.
+        store=False,
     )
