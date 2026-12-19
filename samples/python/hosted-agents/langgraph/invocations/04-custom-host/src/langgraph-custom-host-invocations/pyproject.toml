@@ -2,16 +2,21 @@
 name = "langgraph-custom-host-invocations"
 version = "0.1.0"
 description = "A Microsoft Foundry hosted agent built with LangGraph."
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
-    "azure-ai-contentunderstanding>=1.2.0b2",
-    "langchain-azure-ai[hosting]>=1.2.9",
-    "azure-ai-projects",
-    "openai<3",
-    "httpx<1",
-    "langchain",
-    "langchain-openai",
-    "python-dotenv",
-    "starlette",
-    "debugpy",
+    "langchain-azure-ai[hosting]==1.4.3",
+    "azure-ai-agentserver-core==2.3.0",
+    "azure-ai-agentserver-invocations==1.3.0",
+    "azure-ai-projects>=2.12.0,<3",
+    "azure-identity>=1.25.1,<2",
+    "langchain-openai>=1.8.0,<2",
+    "langgraph>=1.3.0,<2",
+    "python-dotenv>=1.2.2,<2",
+    "starlette>=1.3.1,<2",
+]
+
+[dependency-groups]
+dev = [
+    "debugpy>=1.8.15,<2",
+    "httpx>=0.28.1,<1",
 ]
