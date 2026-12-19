@@ -19,7 +19,7 @@ AIProjectClient projectClient = new(new Uri(projectEndpoint), new DefaultAzureCr
 AgentAdministrationClient agentsClient = projectClient.AgentAdministrationClient;
 
 Console.WriteLine("Generating a voice agent from a goal...");
-GenerateVoiceAgentRequest generateRequest = new(agentName)
+GenerateVoiceAgentContent generateRequest = new(agentName)
 {
     UseCase = "Travel information",
     Goal = "Help callers find information about public transport. Do not make bookings.",
