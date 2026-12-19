@@ -110,13 +110,13 @@ def _build_graph(model: ChatOpenAI):
             raise ValueError("A user message is required to draft a proposal")
         msgs: list[BaseMessage] = [
             SystemMessage(content=_DRAFT_PROMPT),
-            HumanMessage(content=task.content),
+            HumanMessage(content=task.text),
         ]
         for rev in state.get("revision_history", []):
             msgs.append(AIMessage(content=rev["draft"]))
             msgs.append(HumanMessage(content=f"Revision feedback: {rev['feedback']}"))
         result = await model.ainvoke(msgs)
-        return {"draft": result.content}
+        return {"draft": result.text}
 
     def await_approval(state: State) -> Command:
         # Pause until the client returns a decision. On approve=True the
