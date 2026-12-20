@@ -78,6 +78,14 @@ A single deployment, in one resource group and region:
    `Microsoft.ApiManagement/service/*`, not the standalone gateway. Creating a resource group additionally
    requires resource-group creation permission at subscription scope, or an administrator-created group.
 5. `pip install "azure-ai-projects>=2.0.0" azure-identity` for the agent step.
+6. The **SDK caller** needs **Foundry User** on the **private project** (a project-scoped
+   assignment, or inherited from a parent scope) to create and invoke a prompt agent.
+   An administrator must grant this separately after deployment; the template's hub-scoped
+   Foundry User assignment is for the **gateway managed identity**, not the SDK caller.
+7. Run the Responses API smoke test and SDK client from a **host that can resolve the project's
+   private DNS and reach its private endpoint**, such as a host in the VNet or a connected network
+   with the appropriate DNS forwarding. Running the ARM deployment command outside the VNet does
+   not provide this data-plane connectivity.
 
 ## Deploy
 
@@ -90,6 +98,8 @@ A single deployment, in one resource group and region:
 > project and gateway model path, switch clients to the new project endpoint, and only then retire the
 > old deployment through your normal reviewed cleanup process. Do not reuse the preview deployment's
 > resource group or VNet for this command.
+> Run the Responses API smoke test from a privately connected host using an identity with
+> Foundry User on the new project **before switching clients**.
 
 Optionally edit [`main.bicepparam`](./main.bicepparam) (for example, `region`, `modelName`, or the
 `apimOutboundSubnetPrefix`), then:
@@ -103,13 +113,32 @@ The runtime key is read via `listSecrets` in the same deployment, so there is no
 The connection uses the service-returned frontend hostname and waits for the callable model alias.
 `backend.subnet` is configured at gateway creation; changing the outbound subnet requires recreating
 the gateway. This template creates the standalone gateway; it does not convert an existing APIM service.
+The hub Foundry User assignment name includes the gateway's managed-identity principal ID, so recreating
+the gateway creates a new grant rather than trying to change an existing grant's principal. Old grants
+are not removed by incremental deployment; retire stale grants through your reviewed cleanup process.
+
+For optional VNet reuse, `existingVnetResourceId` can identify a VNet in another resource group in the
+**same subscription and region**. The outbound subnet module targets that VNet's resource group and
+returns the actual subnet ID to `backend.subnet`. The deployer needs subnet-write and subnet-join
+permissions there, in addition to permissions on the deployment resource group. This does not make
+an occupied preview gateway subnet reusable for migration.
 
 ## Create an agent
 
 Identical to [golden-path step 6](../../../golden-path/README.md#step-6--create-an-agent-both-paths):
 a **prompt agent** bound to `<connectionName>/<modelName>` (default `ai-gateway/gpt-5.4`), invoked
 through the **Responses API**. Point the SDK at the deployment's `projectEndpoint` output (the private
-project this sample creates). The private connectivity is already established by the deployment.
+project this sample creates). The deployment establishes private connectivity for the agent runtime,
+not for your local SDK host; satisfy the caller permissions and private-network prerequisites above.
+
+## Generated templates
+
+`main.json` and `azuredeploy.json` are generated with Bicep **0.39.26**. Five foundation
+role-assignment `scope` expressions use relative resource paths instead of `resourceId(...)`.
+Each embedded deployment uses resource-group scope with inner
+expression evaluation, so those paths resolve to the same storage, Cosmos DB and Search resources
+in that module's target subscription and resource group. The foundation assignments are unchanged
+by this revision. Compilation and static scope checks do not replace live deployment verification.
 
 ## Parameters
 

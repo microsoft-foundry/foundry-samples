@@ -219,7 +219,6 @@ var trimVnetName = trim(existingVnetName)
 // AI Gateway tier naming
 var hubName = toLower('${hubAccountName}${uniqueSuffix}')
 var effectiveGatewayName = empty(gatewayName) ? 'aigwp${uniqueSuffix}' : gatewayName
-var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 
 // ===========================================================================
 // Foundation — network-secured standard agent (template 16 modules)
@@ -528,28 +527,19 @@ resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = 
   }
 }
 
-// Added as a standalone subnet resource (name '<vnet>/<subnet>') because the VNet
-// is produced by a module in this same deployment. Serialized AFTER the whole
-// foundation and hub private endpoint + DNS: a standalone subnet PUT and
+// Deploy the subnet in the VNet's resource group, including when reusing a VNet.
+// Serialized AFTER the foundation and hub private endpoint + DNS: a subnet PUT and
 // private-endpoint creation both write the VNet, so running them concurrently
 // can fail with AnotherOperationInProgress. The gateway's subnet dependency then
 // ensures it joins the VNet only after the hub private endpoint and DNS are ready.
-resource apimOutboundSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
-  name: '${trimVnetName}/${apimOutboundSubnetName}'
-  properties: {
+module apimOutboundSubnet './gateway-outbound-subnet.bicep' = {
+  name: 'aigw-outbound-subnet-${uniqueSuffix}-deployment'
+  scope: resourceGroup(vnetSubscriptionId, vnetResourceGroupName)
+  params: {
+    vnetName: trimVnetName
+    subnetName: apimOutboundSubnetName
     addressPrefix: apimOutboundSubnetPrefix
-    defaultOutboundAccess: false
-    networkSecurityGroup: {
-      id: apimOutboundNsg.id
-    }
-    delegations: [
-      {
-        name: 'Microsoft.App/environments'
-        properties: {
-          serviceName: 'Microsoft.App/environments'
-        }
-      }
-    ]
+    networkSecurityGroupId: apimOutboundNsg.id
   }
   dependsOn: [
     vnet
@@ -681,20 +671,18 @@ resource aiGateway 'Microsoft.ApiManagement/aigateways@2026-11-01' = {
   properties: {
     backend: {
       subnet: {
-        id: apimOutboundSubnet.id
+        id: apimOutboundSubnet.outputs.subnetId
       }
     }
   }
 }
 
 // Grant the gateway's managed identity Foundry User on the hub account (keyless backend).
-resource foundryUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: hubAccount
-  name: guid(hubAccount.id, aiGateway.id, foundryUserRoleId)
-  properties: {
+module foundryUserRole './gateway-foundry-role.bicep' = {
+  name: 'aigw-foundry-role-${uniqueSuffix}-deployment'
+  params: {
+    hubAccountName: hubAccount.name
     principalId: aiGateway.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryUserRoleId)
   }
 }
 
