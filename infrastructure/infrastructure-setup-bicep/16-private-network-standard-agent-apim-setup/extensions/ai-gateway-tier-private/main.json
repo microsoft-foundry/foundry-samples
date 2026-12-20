@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.46.1.21595",
-      "templateHash": "8402656451811108928"
+      "version": "0.50.24.23643",
+      "templateHash": "1939386761614690721"
     }
   },
   "parameters": {
@@ -17,7 +17,7 @@
         "swedencentral"
       ],
       "metadata": {
-        "description": "Region for every resource in this sample. The AIGateway SKU is a release-gated preview available only in East US 2 / Sweden Central, and its outbound integration needs a co-regional VNet, so the whole sample deploys in one of these regions."
+        "description": "Region for every resource in this sample. AI Gateway is available only in East US 2 / Sweden Central, and its outbound integration needs a co-regional VNet, so the whole sample deploys in one of these regions."
       }
     },
     "aiServices": {
@@ -224,22 +224,9 @@
     "gatewayName": {
       "type": "string",
       "defaultValue": "",
+      "maxLength": 24,
       "metadata": {
-        "description": "Globally unique AI Gateway name. Resolves to <name>.azure-api.net. Leave empty to auto-generate."
-      }
-    },
-    "publisherEmail": {
-      "type": "string",
-      "defaultValue": "noreply@example.com",
-      "metadata": {
-        "description": "Publisher email required by the API Management service at create time."
-      }
-    },
-    "publisherName": {
-      "type": "string",
-      "defaultValue": "AI Gateway tier hub (private)",
-      "metadata": {
-        "description": "Publisher organization name required by the API Management service at create time."
+        "description": "AI Gateway resource name: 3-24 lowercase letters, digits or hyphens, starting and ending with a letter or digit. The service returns its runtime hostname. Leave empty to auto-generate."
       }
     },
     "tokensPerMinute": {
@@ -361,9 +348,9 @@
         },
         "delegations": [
           {
-            "name": "Microsoft.Web/serverFarms",
+            "name": "Microsoft.App/environments",
             "properties": {
-              "serviceName": "Microsoft.Web/serverFarms"
+              "serviceName": "Microsoft.App/environments"
             }
           }
         ]
@@ -478,25 +465,22 @@
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways",
+      "apiVersion": "2026-11-01",
       "name": "[variables('effectiveGatewayName')]",
       "location": "[parameters('region')]",
       "identity": {
         "type": "SystemAssigned"
       },
       "sku": {
-        "name": "AIGateway",
-        "capacity": 1
+        "name": "Standard"
       },
       "properties": {
-        "publisherEmail": "[parameters('publisherEmail')]",
-        "publisherName": "[parameters('publisherName')]",
-        "virtualNetworkType": "External",
-        "virtualNetworkConfiguration": {
-          "subnetResourceId": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[0], split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[1])]"
-        },
-        "publicNetworkAccess": "Enabled"
+        "backend": {
+          "subnet": {
+            "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[0], split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[1])]"
+          }
+        }
       },
       "dependsOn": [
         "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[0], split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[1])]"
@@ -506,52 +490,52 @@
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
       "scope": "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]",
-      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), variables('foundryUserRoleId'))]",
+      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), variables('foundryUserRoleId'))]",
       "properties": {
-        "principalId": "[reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview', 'full').identity.principalId]",
+        "principalId": "[reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01', 'full').identity.principalId]",
         "principalType": "ServicePrincipal",
         "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('foundryUserRoleId'))]"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
         "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service/workspaces/modelProviders",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', 'foundry')]",
       "properties": {
-        "kind": "Foundry",
+        "modelProviderType": "Foundry",
         "displayName": "Foundry",
         "foundry": {
-          "endpoint": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint))]",
+          "endpoint": {
+            "url": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint))]"
+          },
           "resourceIds": [
             "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
-          ],
-          "authentication": {
-            "kind": "ManagedIdentity",
-            "managedIdentity": {
-              "resource": "https://cognitiveservices.azure.com/"
-            }
+          ]
+        },
+        "authentication": {
+          "managedIdentity": {
+            "resource": "https://cognitiveservices.azure.com/"
           }
         }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
-        "[extensionResourceId(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), variables('foundryUserRoleId')))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[extensionResourceId(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), variables('foundryUserRoleId')))]",
         "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]",
         "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('aigw-hub-account-pe-{0}', variables('uniqueSuffix')), 'default')]",
         "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('hubName'), parameters('modelName'))]"
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service/workspaces/modelProviders/models",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}/{3}', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
       "properties": {
         "displayName": "[parameters('modelName')]",
-        "apiFormat": "OpenAIChatCompletions",
         "supportedEndpoints": [
           "/openai/v1/chat/completions",
           "/openai/v1/responses"
@@ -566,24 +550,47 @@
             "type": "tokenLimit",
             "period": "minute",
             "count": "[parameters('tokensPerMinute')]",
-            "counterKey": "Identity"
+            "counterKey": [
+              "identity"
+            ]
           }
         ]
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service/workspaces/modelProviders', variables('effectiveGatewayName'), 'default', 'foundry')]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders', variables('effectiveGatewayName'), 'default', 'foundry')]",
         "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('hubName'), parameters('modelName'))]"
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service/apiKeys",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/aliases",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', replace(parameters('modelName'), '.', '-'))]",
+      "properties": {
+        "aliasName": "[parameters('modelName')]",
+        "backendModels": [
+          {
+            "resourceId": "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
+            "priority": 0
+          }
+        ],
+        "selectionOrder": [
+          "priority"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.ApiManagement/aigateways/apiKeys",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}', variables('effectiveGatewayName'), 'default')]",
       "properties": {
         "displayName": "AI Gateway tier hub runtime key"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]"
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]"
       ]
     },
     {
@@ -592,11 +599,11 @@
       "name": "[format('{0}/{1}/{2}', variables('accountName'), variables('projectName'), parameters('connectionName'))]",
       "properties": {
         "category": "ModelGateway",
-        "target": "[format('{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview').gatewayUrl)]",
+        "target": "[format('https://{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01').frontend.defaultHostname)]",
         "authType": "ApiKey",
         "isSharedToAll": "[parameters('isSharedToAll')]",
         "credentials": {
-          "key": "[listSecrets(resourceId('Microsoft.ApiManagement/service/apiKeys', variables('effectiveGatewayName'), 'default'), '2025-09-01-preview').primaryKey]"
+          "key": "[listSecrets(resourceId('Microsoft.ApiManagement/aigateways/apiKeys', variables('effectiveGatewayName'), 'default'), '2026-11-01').primaryKey]"
         },
         "metadata": {
           "models": "[string(variables('staticModels'))]",
@@ -608,9 +615,9 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', format('capabilityHost-configuration-{0}-deployment', variables('uniqueSuffix')))]",
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
-        "[resourceId('Microsoft.ApiManagement/service/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
-        "[resourceId('Microsoft.ApiManagement/service/apiKeys', variables('effectiveGatewayName'), 'default')]"
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/aliases', variables('effectiveGatewayName'), 'default', replace(parameters('modelName'), '.', '-'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/apiKeys', variables('effectiveGatewayName'), 'default')]"
       ]
     },
     {
@@ -660,8 +667,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "14734091743182868019"
+              "version": "0.50.24.23643",
+              "templateHash": "17513063085275372471"
             }
           },
           "parameters": {
@@ -774,8 +781,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.46.1.21595",
-                      "templateHash": "10073991698149931912"
+                      "version": "0.50.24.23643",
+                      "templateHash": "16412598919026504509"
                     }
                   },
                   "parameters": {
@@ -947,8 +954,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.46.1.21595",
-                      "templateHash": "5675077355101359900"
+                      "version": "0.50.24.23643",
+                      "templateHash": "1510491413448390776"
                     }
                   },
                   "parameters": {
@@ -1037,8 +1044,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.46.1.21595",
-                              "templateHash": "13658469154589346601"
+                              "version": "0.50.24.23643",
+                              "templateHash": "5383281582802160630"
                             }
                           },
                           "parameters": {
@@ -1120,8 +1127,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.46.1.21595",
-                              "templateHash": "13658469154589346601"
+                              "version": "0.50.24.23643",
+                              "templateHash": "5383281582802160630"
                             }
                           },
                           "parameters": {
@@ -1295,8 +1302,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "9673420443876348537"
+              "version": "0.50.24.23643",
+              "templateHash": "10988384941569078477"
             }
           },
           "parameters": {
@@ -1442,8 +1449,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "631409727589283155"
+              "version": "0.50.24.23643",
+              "templateHash": "14338424398780908853"
             }
           },
           "parameters": {
@@ -1621,8 +1628,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "5653005875233198145"
+              "version": "0.50.24.23643",
+              "templateHash": "3205418074182909496"
             }
           },
           "parameters": {
@@ -1867,6 +1874,9 @@
           "peSubnetName": {
             "value": "[reference(resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix'))), '2025-04-01').outputs.peSubnetName.value]"
           },
+          "privateEndpointLocation": {
+            "value": "[parameters('region')]"
+          },
           "suffix": {
             "value": "[variables('uniqueSuffix')]"
           },
@@ -1910,8 +1920,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "17868436705071256497"
+              "version": "0.50.24.23643",
+              "templateHash": "1784830600718449646"
             }
           },
           "parameters": {
@@ -2539,8 +2549,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "2875191987890125630"
+              "version": "0.50.24.23643",
+              "templateHash": "5915088160000732094"
             }
           },
           "parameters": {
@@ -2714,8 +2724,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "14386080014614015364"
+              "version": "0.50.24.23643",
+              "templateHash": "144649647108044411"
             }
           },
           "parameters": {
@@ -2769,8 +2779,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "3024430085288518946"
+              "version": "0.50.24.23643",
+              "templateHash": "6697933740402548379"
             }
           },
           "parameters": {
@@ -2827,8 +2837,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "16177566115792702331"
+              "version": "0.50.24.23643",
+              "templateHash": "11334808739255253316"
             }
           },
           "parameters": {
@@ -2891,8 +2901,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "115729599041300130"
+              "version": "0.50.24.23643",
+              "templateHash": "3419632067860840464"
             }
           },
           "parameters": {
@@ -2976,8 +2986,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "6933633632905105141"
+              "version": "0.50.24.23643",
+              "templateHash": "15135971095725492578"
             }
           },
           "parameters": {
@@ -3070,8 +3080,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "17986987793198279116"
+              "version": "0.50.24.23643",
+              "templateHash": "9474971050585140672"
             }
           },
           "parameters": {
@@ -3149,8 +3159,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "11120438127573246982"
+              "version": "0.50.24.23643",
+              "templateHash": "7183023109914789967"
             }
           },
           "parameters": {
@@ -3220,7 +3230,7 @@
     },
     "gatewayModelsBaseUrl": {
       "type": "string",
-      "value": "[format('{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview').gatewayUrl)]"
+      "value": "[format('https://{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01').frontend.defaultHostname)]"
     },
     "connectionName": {
       "type": "string",

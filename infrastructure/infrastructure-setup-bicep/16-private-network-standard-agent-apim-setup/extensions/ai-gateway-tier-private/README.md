@@ -1,5 +1,5 @@
 ---
-description: The VNet (network-secured) variant of the AI Gateway tier for the Microsoft Foundry golden path. A self-contained, one-shot deployment that stands up the full private-network standard-agent foundation (VNet, private Foundry account + project, Cosmos/Search/Storage with private endpoints and DNS, capability host) AND adds a private hub Foundry account behind an AI Gateway tier (AIGateway SKU) with inbound-public + outbound-VNet-integrated networking, then a ModelGateway connection on the project. An agent consumes the model as <connectionName>/<modelName> via the Responses API.
+description: The VNet (network-secured) variant of the AI Gateway tier for the Microsoft Foundry golden path. A self-contained, one-shot deployment that stands up the full private-network standard-agent foundation (VNet, private Foundry account + project, Cosmos/Search/Storage with private endpoints and DNS, capability host) AND adds a private hub Foundry account behind a standalone AI Gateway (Microsoft.ApiManagement/aigateways, 2026-11-01) with inbound-public + outbound-VNet-integrated networking, then a ModelGateway connection on the project. An agent consumes the model as <connectionName>/<modelName> via the Responses API.
 page_type: sample
 products:
 - azure
@@ -17,7 +17,7 @@ languages:
 The **VNet (Path B)** variant of [`01-connections/ai-gateway-tier`](../../../01-connections/ai-gateway-tier/).
 It is **self-contained and one-shot**: a single deployment stands up the full
 [template 16](../../) private-network **standard-agent foundation** *and* the **AI Gateway tier**
-(`AIGateway` SKU) in front of a **private** Foundry model — no separate "deploy template 16 first"
+(`Microsoft.ApiManagement/aigateways@2026-11-01`) in front of a **private** Foundry model — no separate "deploy template 16 first"
 step. Like the sibling [`byom-cross-region`](../byom-cross-region/) extension, it references the
 shared [`../../modules-network-secured/*`](../../modules-network-secured/) modules and inlines the
 orchestration.
@@ -30,21 +30,21 @@ token-limit policy.
 
 The gateway is **inbound-public, outbound-private** (the same posture as `byom-cross-region`):
 
-- **Outbound** VNet integration (`virtualNetworkType: External` + a `virtualNetworkConfiguration`
-  into a delegated subnet) lets the gateway reach the **private hub account** (`publicNetworkAccess:
+- **Outbound** VNet integration (`backend.subnet.id` pointing to a subnet delegated to
+  `Microsoft.App/environments`) lets the gateway reach the **private hub account** (`publicNetworkAccess:
   Disabled`) over the VNet.
-- **Inbound** stays public (`publicNetworkAccess: Enabled`) so the model call — which originates from
+- **Inbound** stays public (the service returns `frontend.defaultHostname`) so the model call — which originates from
   the **managed Agent Service inference plane**, not the delegated agent subnet — can reach the
   gateway. A fully-private gateway (inbound private endpoint + public access disabled) is **not**
   used here for that reason; see the [golden-path Path B notes](../../../golden-path/README.md#notes-for-the-vnet-path).
 
 > [!IMPORTANT]
-> The AI Gateway tier is a **release-gated public preview** (`AIGateway` SKU, `2025-09-01-preview`),
+> The AI Gateway tier remains **release-gated**, using the standalone GA resource API
+> (`Microsoft.ApiManagement/aigateways`, `2026-11-01`),
 > available only in **East US 2** and **Sweden Central**. The whole sample deploys in **one** region
 > (the `region` parameter, default `swedencentral`) because outbound integration requires the VNet in
-> the **same region** as the gateway. `az bicep build` emits **BCP081** warnings for the preview
-> provider/model/apiKey types (expected); the networking property shapes are verified against the
-> live AIGateway SKU.
+> the **same region** as the gateway. Older Bicep type catalogs can emit **BCP081** warnings for
+> the GA gateway and child types; compilation alone does not verify live networking.
 
 ## What it deploys
 
@@ -56,16 +56,16 @@ A single deployment, in one resource group and region:
 | Foundation | Private Foundry account + project (`publicNetworkAccess: Disabled`) | The agent's account and project |
 | Foundation | Cosmos DB, AI Search, Storage + private endpoints + private DNS | Agent dependencies, reachable only over the VNet |
 | Foundation | Project capability host | The agent runtime |
-| Gateway | `apim-outbound` subnet (delegated `Microsoft.Web/serverFarms`, NSG) | Outbound integration target for the gateway |
+| Gateway | `apim-outbound` subnet (delegated `Microsoft.App/environments`, NSG) | Outbound integration target for the gateway |
 | Gateway | Private hub Foundry account (`publicNetworkAccess: Disabled`) + model + private endpoint | The model backend, reachable only over the VNet (reuses the foundation's DNS zones) |
-| Gateway | AI Gateway tier (`AIGateway` SKU) + Foundry MI provider + gateway model (token-limit policy) + runtime key + Foundry User role | The gateway, importing the private hub over managed identity |
+| Gateway | Standalone AI Gateway (`Microsoft.ApiManagement/aigateways@2026-11-01`) + Foundry MI provider + gateway model (token-limit policy) + callable alias + runtime key + Foundry User role | The gateway, importing the private hub over managed identity |
 | Gateway | ModelGateway `ApiKey` connection on the project | Surfaces the model as `<connectionName>/<modelName>` for the agent |
 
 ## Prerequisites
 
 1. **A resource group** in **East US 2** or **Sweden Central** (or let the deploy target an existing
    one). Nothing needs to be deployed into it first.
-2. **Azure CLI** logged in (`az login`) with the **`AIGateway` preview enabled** in that region.
+2. **Azure CLI** logged in (`az login`) with **AI Gateway enabled** in that region.
 3. Quota for the model (default `gpt-5.4`, `GlobalStandard`) in the region — the consumer account and
    the private hub each deploy one model (capacity `1` by default).
 4. Admin roles — see [Personas & RBAC](../../../golden-path/README.md#personas--rbac-roles): **Foundry
@@ -83,6 +83,9 @@ az deployment group create --resource-group <rg> --template-file main.bicep --pa
 ```
 
 The runtime key is read via `listSecrets` in the same deployment, so there is no manual key step.
+The connection uses the service-returned frontend hostname and waits for the callable model alias.
+`backend.subnet` is configured at gateway creation; changing the outbound subnet requires recreating
+the gateway. This template creates the standalone gateway; it does not convert an existing APIM service.
 
 ## Create an agent
 
@@ -95,7 +98,7 @@ project this sample creates). The private connectivity is already established by
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `region` | `swedencentral` | Single region for every resource. Must be an AIGateway preview region (`eastus2` / `swedencentral`). |
+| `region` | `swedencentral` | Single region for every resource. Must be an AI Gateway region (`eastus2` / `swedencentral`). |
 | `aiServices` | `aiservices` | Base name for the Foundry account (a unique suffix is appended). |
 | `firstProjectName` | `project` | Base name for the project. |
 | `modelName` / `modelFormat` / `modelVersion` | `gpt-5.4` / `OpenAI` / `2026-03-05` | Model deployed on the consumer account and the private hub; the gateway imports the hub deployment. |
@@ -104,8 +107,7 @@ project this sample creates). The private connectivity is already established by
 | `existingVnetResourceId`, `aiSearchResourceId`, `azureStorageAccountResourceId`, `azureCosmosDBAccountResourceId` | `''` | Optional — reuse existing resources instead of creating them. |
 | `apimOutboundSubnetName` / `apimOutboundSubnetPrefix` | `apim-outbound` / `192.168.2.0/27` | New delegated outbound subnet (must be a free `/27` in the VNet). |
 | `hubAccountName` | `aigwhub` | Base name for the private hub account (a unique suffix is appended). |
-| `gatewayName` | auto | Globally unique gateway name. Auto-generated if empty. |
-| `publisherEmail` / `publisherName` | `noreply@example.com` / `AI Gateway tier hub (private)` | Required by API Management. |
+| `gatewayName` | auto | 3–24 lowercase letters, digits or hyphens, starting and ending with a letter or digit. Auto-generated if empty; runtime hostname is returned by the service. |
 | `tokensPerMinute` | `100` | Token-limit policy budget per caller identity. Low by default so the token-limit policy is easy to test (HTTP 429 throttling). |
 | `connectionName` | `ai-gateway` | Callers reference `<connectionName>/<modelName>`. |
 | `authHeaderName` | `api-key` | Header the connection uses to send the gateway key. |
