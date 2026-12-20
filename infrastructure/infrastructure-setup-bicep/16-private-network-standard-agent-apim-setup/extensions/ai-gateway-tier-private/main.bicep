@@ -23,12 +23,11 @@
       - An apim-outbound subnet (delegated Microsoft.App/environments, NSG) on the VNet.
       - The standalone AI Gateway instance (Microsoft.ApiManagement/aigateways,
         2026-11-01) with INBOUND-PUBLIC + OUTBOUND-PRIVATE networking: backend.subnet
-        points to the delegated subnet. This mirrors the StandardV2 byom-cross-region
-        posture: the gateway endpoint stays reachable by the managed Agent Service
-        inference plane, while the gateway reaches the private hub account over the
-        VNet. A fully-private gateway (publicNetworkAccess Disabled + inbound PE) is
-        NOT used because connected-model calls originate from the managed inference
-        plane, not the delegated agent subnet.
+        points to the delegated subnet. AI Gateway does not support inbound private
+        endpoints or disabling public access. The project's data proxy in the agent
+        subnet reaches the public frontend hostname with the runtime key, so that
+        subnet needs outbound HTTPS access to the gateway. The gateway reaches the
+        private hub account over the VNet.
       - The Foundry model provider (managed-identity import), a gateway model with a
         token-limit policy, a callable alias, a runtime key, and the gateway MI's Foundry User role.
       - The ModelGateway "Admin-connected models" connection on the project, so an
@@ -531,10 +530,10 @@ resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = 
 
 // Added as a standalone subnet resource (name '<vnet>/<subnet>') because the VNet
 // is produced by a module in this same deployment. Serialized AFTER the whole
-// foundation (vnet + privateEndpointAndDNS): a standalone subnet PUT is a VNet
-// write, and the foundation's private-endpoint creation also writes the VNet
-// (it disables network policies on the pe-subnet), so running them concurrently
-// would fail with AnotherOperationInProgress on the VNet.
+// foundation and hub private endpoint + DNS: a standalone subnet PUT and
+// private-endpoint creation both write the VNet, so running them concurrently
+// can fail with AnotherOperationInProgress. The gateway's subnet dependency then
+// ensures it joins the VNet only after the hub private endpoint and DNS are ready.
 resource apimOutboundSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   name: '${trimVnetName}/${apimOutboundSubnetName}'
   properties: {
@@ -555,6 +554,7 @@ resource apimOutboundSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-0
   dependsOn: [
     vnet
     privateEndpointAndDNS
+    hubAccountPeDns
   ]
 }
 

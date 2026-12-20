@@ -33,10 +33,10 @@ The gateway is **inbound-public, outbound-private** (the same posture as `byom-c
 - **Outbound** VNet integration (`backend.subnet.id` pointing to a subnet delegated to
   `Microsoft.App/environments`) lets the gateway reach the **private hub account** (`publicNetworkAccess:
   Disabled`) over the VNet.
-- **Inbound** stays public (the service returns `frontend.defaultHostname`) so the model call — which originates from
-  the **managed Agent Service inference plane**, not the delegated agent subnet — can reach the
-  gateway. A fully-private gateway (inbound private endpoint + public access disabled) is **not**
-  used here for that reason; see the [golden-path Path B notes](../../../golden-path/README.md#notes-for-the-vnet-path).
+- **Inbound** is public: AI Gateway does **not** support inbound private endpoints or disabling public
+  access. The project's **data proxy in the agent subnet** sends model calls to the service-returned
+  `frontend.defaultHostname` with the runtime key. The agent subnet therefore needs **outbound HTTPS
+  access to the gateway's public hostname**; the gateway then reaches the hub privately over the VNet.
 
 > [!IMPORTANT]
 > The AI Gateway tier remains **release-gated**, using the standalone GA resource API
@@ -63,16 +63,33 @@ A single deployment, in one resource group and region:
 
 ## Prerequisites
 
-1. **A resource group** in **East US 2** or **Sweden Central** (or let the deploy target an existing
-   one). Nothing needs to be deployed into it first.
+1. **A resource group** in **East US 2** or **Sweden Central**. For migration from the deprecated APIM
+   `AIGateway` SKU, use a **fresh resource group and VNet**; see the cutover guidance below.
 2. **Azure CLI** logged in (`az login`) with **AI Gateway enabled** in that region.
 3. Quota for the model (default `gpt-5.4`, `GlobalStandard`) in the region — the consumer account and
    the private hub each deploy one model (capacity `1` by default).
-4. Admin roles — see [Personas & RBAC](../../../golden-path/README.md#personas--rbac-roles): **Foundry
-   Account Owner** on the resource **+ API Management Service Contributor** on the resource group.
+4. Resource-deployment **and role-assignment permissions** on the target resource group, for example
+   **Contributor + Role Based Access Control Administrator**, or **Owner**. Contributor (or a custom
+   equivalent) must cover the foundation resources, `Microsoft.ApiManagement/aigateways/*`, deployment
+   operations, and `Microsoft.ApiManagement/aigateways/apiKeys/listSecrets/action` used to populate the
+   connection. The deployer also needs `Microsoft.Authorization/roleAssignments/write` for the
+   foundation's data-store grants and the gateway identity's **Foundry User** grant on the hub.
+   **API Management Service Contributor alone is insufficient**: it covers
+   `Microsoft.ApiManagement/service/*`, not the standalone gateway. Creating a resource group additionally
+   requires resource-group creation permission at subscription scope, or an administrator-created group.
 5. `pip install "azure-ai-projects>=2.0.0" azure-identity` for the agent step.
 
 ## Deploy
+
+> [!IMPORTANT]
+> **Migrating from the deprecated APIM `AIGateway` SKU requires a side-by-side cutover**, not an in-place
+> rerun. Incremental deployments do not remove the old APIM gateway, which remains attached to
+> `apim-outbound`. Changing that occupied subnet's delegation from `Microsoft.Web/serverFarms` to
+> `Microsoft.App/environments` can be rejected before the standalone gateway is created.
+> Deploy into a **fresh resource group and VNet** (leave `existingVnetResourceId` empty), verify the new
+> project and gateway model path, switch clients to the new project endpoint, and only then retire the
+> old deployment through your normal reviewed cleanup process. Do not reuse the preview deployment's
+> resource group or VNet for this command.
 
 Optionally edit [`main.bicepparam`](./main.bicepparam) (for example, `region`, `modelName`, or the
 `apimOutboundSubnetPrefix`), then:
