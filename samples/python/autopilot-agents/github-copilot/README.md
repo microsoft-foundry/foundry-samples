@@ -64,8 +64,8 @@ to the tenant catalog:
 azd ai agent publish
 ```
 
-1. Have your administrator approve **GitHub Copilot Autopilot** under
-   [Agents in the Microsoft 365 admin center](https://admin.cloud.microsoft/?#/agents/all/requested).
+1. Have your administrator approve **GitHub Copilot Autopilot** and accept the
+   requested permissions under [Agents in the Microsoft 365 admin center](https://admin.cloud.microsoft/?#/agents/all/requested).
 2. In Teams, open **Apps** > **Agents for your team**, select the approved
    blueprint, and create an instance.
 3. In a direct chat, send `Draft a two-sentence welcome for a fictional book club.`
@@ -80,14 +80,17 @@ from this directory. Republish only when publication metadata changes.
 
 Set `AUTOPILOT_OPERATOR_IDS` to the comma-separated Entra object IDs of people
 authorized to use the Autopilot's privileges. If unset, the sample only answers
-with text. Leave `AZURE_DEVOPS_ORGANIZATION` empty to disable Azure DevOps.
-Configure the blueprint's delegated permissions and have an administrator
-grant consent:
+with text. To skip Azure DevOps, leave `AZURE_DEVOPS_ORGANIZATION` empty and
+remove its entry from `activity.publish.optionalPermissionScopes` before
+publishing. The publish manifest requests these delegated permissions:
 
 | Resource application | Delegated permissions |
 | --- | --- |
 | Agent 365 MCP (`ea9ffc3e-8a23-4a7d-836d-234d7c7565c1`) | `McpServers.Word.All`, `McpServers.Mail.All`, `McpServers.OneDriveSharepoint.All`, `McpServers.Teams.All`, `McpServers.Excel.All`, `McpServers.Calendar.All` |
-| Azure DevOps remote MCP (`2a72489c-aab2-4b65-b93a-a91edccf33b8`) | `Ado.Mcp.Tools` |
+| Azure DevOps remote MCP (`2a72489c-aab2-4b65-b93a-a91edccf33b8`) | `repos.write` for PR reads, comments, and votes; `pipelines.write` for finding and queuing existing pipelines |
+
+If a previous blueprint grant includes the legacy `Ado.Mcp.Tools` scope, revoke
+that grant to make the granular Azure DevOps scopes effective.
 
 Grant the **Autopilot instance's agent user** only the required organization,
 repository, reviewer, and pipeline permissions. The sample exchanges a token
