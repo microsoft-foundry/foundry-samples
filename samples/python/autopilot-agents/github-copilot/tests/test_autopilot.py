@@ -2,11 +2,93 @@ import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import httpx
+from aiohttp import ClientSession
 from microsoft_agents.activity import Activity
+from microsoft_agents.authentication.msal import MsalAuth
+from microsoft_agents.hosting.core import MemoryStorage
+from microsoft_agents.hosting.core.authorization import AuthenticationConstants
 
 import main
+from agent_tools import A365_SCOPE, ADO_SCOPE, configured_servers
+
+
+class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_hosted_agentic_operator_message_uses_agent_user_tokens_and_replies(self):
+        tenant = "11111111-1111-4111-8111-111111111111"
+        instance = "22222222-2222-4222-8222-222222222222"
+        blueprint = "33333333-3333-4333-8333-333333333333"
+        agent_user = "44444444-4444-4444-8444-444444444444"
+        operator = "55555555-5555-4555-8555-555555555555"
+        connector_scope = AuthenticationConstants.APX_PRODUCTION_SCOPE
+        env = {
+            "FOUNDRY_HOSTING_ENVIRONMENT": "test",
+            "FOUNDRY_AGENT_TENANT_ID": tenant,
+            "FOUNDRY_AGENT_BLUEPRINT_CLIENT_ID": blueprint,
+            "AUTOPILOT_OPERATOR_IDS": operator,
+            "AZURE_DEVOPS_ORGANIZATION": "test-org",
+            "AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__TYPE": "AgenticUserAuthorization",
+            "AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__SETTINGS__SCOPES": A365_SCOPE,
+        }
+        payload = {
+            "id": "incoming-message",
+            "type": "message",
+            "text": "Hello",
+            "channelId": "msteams",
+            "serviceUrl": "https://connector.example.test/teams/",
+            "from": {"id": "sender", "aadObjectId": operator},
+            "conversation": {"id": "test-chat", "tenantId": tenant, "conversationType": "personal"},
+            "recipient": {
+                "id": "recipient",
+                "role": "agenticUser",
+                "agenticAppId": instance,
+                "agenticUserId": agent_user,
+                "tenantId": tenant,
+            },
+        }
+        tokens = {
+            connector_scope: "connector-test-token",
+            A365_SCOPE: "agent365-test-token",
+            ADO_SCOPE: "devops-test-token",
+        }
+
+        async def discover_without_mcp_network(bridge):
+            server = next(server for server in configured_servers() if server.scope == ADO_SCOPE)
+            self.assertEqual(await bridge.token(server), tokens[ADO_SCOPE])
+            return []
+
+        reply_response = MagicMock(
+            status=200, text=AsyncMock(return_value='{"id":"reply"}'),
+            json=AsyncMock(return_value={"id": "reply"}),
+        )
+        reply_response.__aenter__.return_value = reply_response
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("main.configure_observability"),
+            patch("azure.ai.agentserver.activity._foundry_storage.FoundryStorage", return_value=MemoryStorage()),
+            patch.object(
+                MsalAuth, "get_agentic_user_token", new_callable=AsyncMock,
+                side_effect=lambda _tenant, _instance, _user, scopes: tokens[scopes[0]],
+            ) as mint,
+            patch.object(ClientSession, "_request", autospec=True, return_value=reply_response) as send,
+            patch("main.AgentTools.discover", autospec=True, side_effect=discover_without_mcp_network),
+            patch("main.ask_copilot", new_callable=AsyncMock, return_value="A reply") as ask,
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=main.build_app()), base_url="http://testserver",
+            ) as client:
+                response = await client.post("/activity/messages", json=payload)
+
+        self.assertEqual(response.status_code, 202, response.text)
+        mint.assert_any_await(tenant, instance, agent_user, [connector_scope])
+        mint.assert_any_await(tenant, instance, agent_user, [A365_SCOPE])
+        mint.assert_any_await(tenant, instance, agent_user, [ADO_SCOPE])
+        ask.assert_awaited_once()
+        send.assert_awaited_once()
+        self.assertEqual(send.call_args.args[0].headers["Authorization"], "Bearer connector-test-token")
+        self.assertEqual(send.call_args.kwargs["json"]["text"], "A reply")
 
 
 class TeamsRoutingTests(unittest.IsolatedAsyncioTestCase):

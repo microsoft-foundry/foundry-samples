@@ -76,6 +76,13 @@ still uses the previous version, run
 `..\scripts\stop-agent-sessions.ps1 -AgentName github-copilot-autopilot`
 from this directory. Republish only when publication metadata changes.
 
+The Microsoft 365 Agents SDK pins match the [Meeting Assistant](../meeting-assistant)
+sample. With Activity AgentServer `1.0.0`, Hosting Core `1.11.0` rejects hosted
+agentic Teams requests with HTTP `401` before the Copilot handler runs. If you
+deployed the earlier dependency set, redeploy with the updated lockfile and
+start a new session before retrying. No additional blueprint scopes are needed
+for this fix.
+
 ## Enable MCP tools and try Azure DevOps
 
 Set `AUTOPILOT_OPERATOR_IDS` to the comma-separated Entra object IDs of people
@@ -155,6 +162,6 @@ uv sync --frozen
 uv run --frozen python -m unittest discover -s tests -v
 ```
 
-The tests exercise direct-message routing and the Copilot turn lifecycle without
-Azure credentials. The Teams walkthrough above verifies the deployed Activity
-ingress, model permissions, and reply delivery end to end.
+The tests exercise direct-message routing, hosted Activity ingress, and the
+Copilot turn lifecycle without Azure credentials. The Teams walkthrough above
+verifies live token acquisition, model permissions, and reply delivery end to end.

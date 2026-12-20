@@ -9,6 +9,9 @@ dependencies = [
     "github-copilot-sdk==1.0.14",
     "httpx>=0.28.1,<1",
     "mcp==1.30.0",
+    "microsoft-agents-activity==1.9.0.dev0",
+    "microsoft-agents-authentication-msal==1.9.0.dev0",
+    "microsoft-agents-hosting-core==1.9.0.dev0",
 ]
 
 [tool.uv]
