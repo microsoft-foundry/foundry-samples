@@ -90,7 +90,7 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
             "https://example.services.ai.azure.com/api/projects/sample",
         )
         self.assertEqual(config["available_tools"], [])
-        self.assertEqual(set(config["excluded_tools"]), {"builtin:*", "mcp:*", "custom:*"})
+        self.assertEqual(set(config["excluded_tools"]), {"builtin:*", "mcp:*"})
         session.send_and_wait.assert_awaited_once_with("A question", timeout=45)
         client.create_session.return_value.__aexit__.assert_awaited_once()
         sdk.return_value.__aexit__.assert_awaited_once()

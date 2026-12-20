@@ -9,9 +9,11 @@ access to [GitHub release downloads](https://github.com/github/copilot-cli/relea
 as well as the Foundry model endpoint. No separate CLI install, GitHub token,
 or GitHub Copilot subscription is required.
 
-Each nonempty direct message gets a fresh, nonpersistent Copilot session. The
-sample doesn't pass chat history, enable shell or file tools, or read Teams
-attachments. Group chats and channels aren't handled.
+Each nonempty direct message gets a fresh Copilot session. Configured operators
+can use the same six Microsoft 365 MCP servers and the optional Azure DevOps MCP
+server as [`foundry-autopilot-agent`](../../foundry-autopilot-agent/readme.md).
+Local shell and filesystem tools are disabled. The sample does not pass chat
+history or handle attachments, group chats, or channel messages.
 
 ## Prerequisites
 
@@ -43,6 +45,8 @@ azd env new my-copilot-autopilot --subscription "<subscription-id>" --location "
 azd env set AZURE_AI_PROJECT_ID "<project-resource-id>"
 azd env set FOUNDRY_PROJECT_ENDPOINT "<project-endpoint>"
 azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
+azd env set AUTOPILOT_OPERATOR_IDS "<operator-entra-object-id>,<another-operator-object-id>"
+azd env set AZURE_DEVOPS_ORGANIZATION "<organization-name>"
 azd deploy
 azd ai agent show
 ```
@@ -71,6 +75,48 @@ For code-only updates, run `azd deploy` again. If an existing Teams conversation
 still uses the previous version, run
 `..\scripts\stop-agent-sessions.ps1 -AgentName github-copilot-autopilot`
 from this directory. Republish only when publication metadata changes.
+
+## Enable MCP tools and try Azure DevOps
+
+Set `AUTOPILOT_OPERATOR_IDS` to the comma-separated Entra object IDs of people
+authorized to use the Autopilot's privileges. If unset, the sample only answers
+with text. Leave `AZURE_DEVOPS_ORGANIZATION` empty to disable Azure DevOps.
+Configure the blueprint's delegated permissions and have an administrator
+grant consent:
+
+| Resource application | Delegated permissions |
+| --- | --- |
+| Agent 365 MCP (`ea9ffc3e-8a23-4a7d-836d-234d7c7565c1`) | `McpServers.Word.All`, `McpServers.Mail.All`, `McpServers.OneDriveSharepoint.All`, `McpServers.Teams.All`, `McpServers.Excel.All`, `McpServers.Calendar.All` |
+| Azure DevOps remote MCP (`2a72489c-aab2-4b65-b93a-a91edccf33b8`) | `Ado.Mcp.Tools` |
+
+Grant the **Autopilot instance's agent user** only the required organization,
+repository, reviewer, and pipeline permissions. The sample exchanges a token
+through the incoming Activity's `AGENTIC` handler for each MCP audience. The
+token authenticates the HTTP connection; it is not passed to Copilot or used
+as the model credential. The separate managed Foundry Toolbox in the reference
+sample is not part of this delegated MCP configuration.
+
+In the operator's direct Teams chat, try requests like:
+
+- **Review PR 42 in the `Demo` repository and summarize findings. Do not post yet.**
+- **Post this comment on PR 42 in `Demo`: Please add a test for the empty input.**
+- **Cast an approve vote on PR 42 in `Demo`.** Azure DevOps branch policies
+  still apply; a vote isn't a merge.
+- **Queue the existing `Deploy to Test` YAML pipeline in `Demo` for `main`.**
+  This queues a pipeline run, not a Classic Release.
+
+Use a test project and review every preview. For a write, the agent shows the
+exact MCP server, tool, and arguments. Reply `APPROVE <code>` in the same chat
+within five minutes. The code is single-use and bound to that operator and
+agent instance. Previews are kept in memory and are lost when the host restarts
+or a confirmation reaches a different replica. Only known Azure DevOps read
+tools run without a preview; all other tools are treated as potentially
+mutating. If a confirmed action's response is uncertain, check the target
+before making another request.
+
+Tool availability depends on the configured servers, consent, and permissions.
+See the [Azure DevOps remote MCP tool catalog](https://learn.microsoft.com/azure/devops/mcp-server/remote-mcp-server?view=azure-devops)
+for the supported PR and pipeline actions.
 
 ## Validate locally
 

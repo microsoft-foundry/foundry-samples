@@ -10,7 +10,7 @@ participate in Microsoft Teams conversations.
 | Sample | What you will build |
 | --- | --- |
 | [Hello World](hello-world/README.md) | A minimal agent that responds to Teams direct messages, group chats, and channel messages that mention it. Interactively create or reuse its Foundry project and model deployment. |
-| [GitHub Copilot](github-copilot/README.md) | Answer Teams direct messages with the GitHub Copilot SDK and a Foundry model, without enabling tools or requiring GitHub credentials. |
+| [GitHub Copilot](github-copilot/README.md) | Answer Teams direct messages with the GitHub Copilot SDK and use Microsoft 365 and Azure DevOps MCP tools under the Autopilot identity, with Teams confirmation for writes. |
 | [Foundry Toolbox](foundry-toolbox/README.md) | Combine Microsoft Learn and Bing-backed Web Search in one Foundry Toolbox to answer questions about Microsoft guidance and current public web information. |
 | [Meeting Assistant](meeting-assistant/README.md) | Post meeting agenda reminders and transcript-grounded closure reports. |
 | [Routines](routines/README.md) | Create timers and recurring reminders, inspect their stored schedule, and disable them from a personal Teams chat. |
