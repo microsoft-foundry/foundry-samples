@@ -49,7 +49,7 @@ def configured_servers():
     return servers
 
 
-def operator_key(context):
+def operator_key(context, *, require_activity_id=True):
     activity = context.activity
     sender = activity.from_property
     try:
@@ -66,7 +66,7 @@ def operator_key(context):
         and tenant == conversation_tenant
         and str(sender_id) in {value.strip() for value in operators}
         and activity.conversation.id
-        and activity.id
+        and (not require_activity_id or activity.id)
     ):
         return tenant, instance, agent_user, sender_id, activity.conversation.id
     return None
@@ -106,7 +106,7 @@ class Approvals:
     def __init__(self):
         self.pending = {}
 
-    async def preview(self, context, key, proposal):
+    async def preview(self, context, key, proposal, *, summary=None):
         self.prune()
         if len(self.pending) >= 128:
             raise RuntimeError("Too many pending approvals")
@@ -114,10 +114,14 @@ class Approvals:
         record = (time.monotonic() + 300, key, False, proposal)
         self.pending[code] = record
         try:
+            if summary is None:
+                summary = (
+                    f"Proposed MCP action: {proposal.server.name} / {proposal.tool}\n"
+                    f"Arguments: {proposal.arguments}"
+                )
             await send_plain(
                 context,
-                f"Proposed MCP action: {proposal.server.name} / {proposal.tool}\n"
-                f"Arguments: {proposal.arguments}\n\n"
+                f"{summary}\n\n"
                 f"To run exactly this action, reply APPROVE {code} within five minutes.",
             )
         except BaseException:

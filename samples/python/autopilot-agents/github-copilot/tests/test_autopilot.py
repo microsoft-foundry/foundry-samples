@@ -63,6 +63,35 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
     @patch.dict(
         os.environ,
         {
+            "FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com/api/projects/sample",
+            "AZURE_AI_MODEL_DEPLOYMENT_NAME": "sample-model",
+        },
+    )
+    @patch("main.DefaultAzureCredential")
+    @patch("main.CopilotClient")
+    async def test_skill_instructions_are_passed_only_with_the_routine_tool(self, sdk, credentials):
+        credentials.return_value.__aenter__.return_value.get_token = AsyncMock(
+            return_value=SimpleNamespace(token="test-token")
+        )
+        client = sdk.return_value.__aenter__.return_value
+        client.create_session = AsyncMock()
+        client.create_session.return_value.__aenter__.return_value.send_and_wait = AsyncMock(
+            return_value=SimpleNamespace(data=SimpleNamespace(content="A reply"))
+        )
+        proposal_tool = main.routine_tool(Mock())
+        await main.ask_copilot("Schedule a recurring prompt.", [proposal_tool])
+        config = client.create_session.call_args.kwargs
+        self.assertIn("# Create a routine from chat", config["system_message"]["content"])
+        self.assertEqual(config["tools"], [proposal_tool])
+
+        await main.ask_copilot("This is a scheduled prompt.")
+        config = client.create_session.call_args.kwargs
+        self.assertNotIn("# Create a routine from chat", config["system_message"]["content"])
+        self.assertIsNone(config["tools"])
+
+    @patch.dict(
+        os.environ,
+        {
             "FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com/api/projects/sample/",
             "AZURE_AI_MODEL_DEPLOYMENT_NAME": "sample-model",
         },
