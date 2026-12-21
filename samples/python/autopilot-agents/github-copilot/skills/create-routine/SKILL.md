@@ -1,9 +1,9 @@
 ---
 name: create-routine
-description: Propose a recurring Foundry routine from a Teams direct message that asks Copilot to run a text prompt on a schedule.
+description: Schedule, list, stop, or resume recurring Copilot prompts from a Teams direct chat.
 ---
 
-# Create a routine from chat
+# Manage routines from chat
 
 Use `propose_routine` only when the operator explicitly asks to schedule a
 recurring Copilot prompt. Use the requested prompt, five-field cron expression,
@@ -33,3 +33,21 @@ Every scheduled run starts a fresh text-only Copilot turn and posts its
 answer in the same chat. Runs do not have chat history, live MCP data, or
 write access. If a request needs live data or tool actions at run time, explain
 that this skill cannot schedule it.
+
+When the operator explicitly asks to list their routines, call `list_routines`
+with no arguments. Report the returned names, statuses, and schedules. Include
+each exact routine name so the operator can stop or resume it. If the list is
+partial or the request failed, say so; do not claim that none exist unless
+the list succeeded and is complete.
+
+When the operator explicitly asks to stop a routine, use `propose_stop_routine`.
+When they ask to start, resume, or re-enable an existing routine's schedule, use
+`propose_start_routine`, not `propose_routine`. Pass only the exact routine `name`.
+If the target is unclear or not named, ask the operator to list their routines
+and choose one; do not guess or change multiple routines.
+
+The host previews the change and requires approval. Do not claim a routine
+stopped or resumed until the host confirms it. Stopping prevents future runs
+without deleting the routine or cancelling a run in progress. Starting resumes
+the same schedule without running the routine immediately. This skill does not
+support running a routine on demand.

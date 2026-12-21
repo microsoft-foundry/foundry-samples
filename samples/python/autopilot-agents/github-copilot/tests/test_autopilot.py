@@ -16,6 +16,7 @@ from microsoft_agents.hosting.core.authorization import AuthenticationConstants
 
 import main
 from agent_tools import A365_SCOPE, ADO_SCOPE, WORD_SERVER, Server, configured_servers
+from routine_skill import LIST_TOOL, routine_tools
 
 
 class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
@@ -330,20 +331,24 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
         client.create_session.return_value.__aenter__.return_value.send_and_wait = AsyncMock(
             return_value=SimpleNamespace(data=SimpleNamespace(content="A reply"))
         )
-        proposal_tool = main.routine_tool(Mock())
+        tools = routine_tools(Mock())
         history = [{"user": "Can you schedule reminders?", "assistant": "Yes."}]
-        await main.ask_copilot("Schedule a recurring prompt.", [proposal_tool], history=history)
+        await main.ask_copilot("Schedule a recurring prompt.", tools, history=history)
         config = client.create_session.call_args.kwargs
-        self.assertIn("# Create a routine from chat", config["system_message"]["content"])
-        self.assertEqual(config["tools"], [proposal_tool])
+        self.assertIn("# Manage routines from chat", config["system_message"]["content"])
+        self.assertEqual(config["tools"], tools)
         session = client.create_session.return_value.__aenter__.return_value
         self.assertEqual(json.loads(session.send_and_wait.await_args.args[0]), {
             "history": history, "current_message": "Schedule a recurring prompt.",
         })
 
+        await main.ask_copilot("List my routines.", [next(tool for tool in tools if tool.name == LIST_TOOL)])
+        config = client.create_session.call_args.kwargs
+        self.assertIn("# Manage routines from chat", config["system_message"]["content"])
+
         await main.ask_copilot("This is a scheduled prompt.")
         config = client.create_session.call_args.kwargs
-        self.assertNotIn("# Create a routine from chat", config["system_message"]["content"])
+        self.assertNotIn("# Manage routines from chat", config["system_message"]["content"])
         self.assertIsNone(config["tools"])
 
     @patch.dict(

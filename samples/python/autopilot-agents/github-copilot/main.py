@@ -19,12 +19,14 @@ from agent_tools import (
     AgentTools, Approvals, operator_key, send_confirmed_result, send_markdown, send_plain,
 )
 from routine_skill import (
+    ROUTINE_TOOLS,
     SKILL_FILE,
-    TOOL_NAME,
     RoutineProposal,
+    RoutineStateProposal,
     create_routine,
     delivery_prompt,
-    routine_tool,
+    routine_tools,
+    set_routine_enabled,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,7 +66,7 @@ async def ask_copilot(
         bearer_token=token.token,
     )
     instructions = SYSTEM_INSTRUCTIONS
-    if any(tool.name == TOOL_NAME for tool in tools or ()):
+    if any(tool.name in ROUTINE_TOOLS for tool in tools or ()):
         instructions += "\n\n" + SKILL_FILE.read_text(encoding="utf-8")
     request = json.dumps({"history": history or [], "current_message": prompt}, ensure_ascii=False)
 
@@ -143,13 +145,18 @@ def register_handlers(agent: AgentApplication[TurnState]) -> None:
             if proposal is None:
                 await send_plain(context, "No matching pending action. Request a new preview.")
                 return
-            if isinstance(proposal, RoutineProposal):
+            if isinstance(proposal, (RoutineProposal, RoutineStateProposal)):
+                operation = "Creating"
                 try:
-                    result = await create_routine(proposal)
+                    if isinstance(proposal, RoutineStateProposal):
+                        operation = "Starting" if proposal.enabled else "Stopping"
+                        result = await set_routine_enabled(context, proposal)
+                    else:
+                        result = await create_routine(proposal)
                 except Exception as error:
-                    logger.warning("Confirmed routine creation failed: %s", type(error).__name__)
+                    logger.warning("Confirmed routine change failed: %s", type(error).__name__)
                     result = (
-                        f"Creation of routine {proposal.name} wasn't confirmed. "
+                        f"{operation} routine {proposal.name} wasn't confirmed. "
                         "Check its state in Foundry before trying again."
                     )
                 await send_plain(context, result)
@@ -167,7 +174,7 @@ def register_handlers(agent: AgentApplication[TurnState]) -> None:
         history = state.get_value(OPERATOR_HISTORY) or []
         try:
             tools = await bridge.discover()
-            tools.append(routine_tool(bridge))
+            tools.extend(routine_tools(bridge))
             reply = await ask_copilot(prompt, tools, history=history)
         except Exception as error:
             logger.warning("Copilot operator turn failed: %s", type(error).__name__)
@@ -176,7 +183,11 @@ def register_handlers(agent: AgentApplication[TurnState]) -> None:
                 return
             reply = ""
         if bridge.proposal is not None:
-            summary = bridge.proposal.preview if isinstance(bridge.proposal, RoutineProposal) else None
+            summary = (
+                bridge.proposal.preview
+                if isinstance(bridge.proposal, (RoutineProposal, RoutineStateProposal))
+                else None
+            )
             await approvals.preview(context, key, bridge.proposal, summary=summary)
         else:
             if bridge.unavailable:

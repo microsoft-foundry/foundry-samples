@@ -178,7 +178,7 @@ not add delegated Microsoft 365 permissions.
 See the [Azure DevOps remote MCP tool catalog](https://learn.microsoft.com/azure/devops/mcp-server/remote-mcp-server?view=azure-devops)
 for the supported PR and pipeline actions.
 
-## Schedule a recurring Copilot prompt
+## Manage recurring Copilot prompts
 
 The [create-routine skill](skills/create-routine/SKILL.md) is loaded for
 allowlisted operators. In a direct chat, send a request such as:
@@ -190,20 +190,26 @@ Review the cron expression, time zone, and exact prompt in the reply, then
 send `APPROVE <code>` in the same chat. The sample reports creation only after
 Foundry confirms the enabled routine. An identical request reuses the same
 generated name and does not overwrite or re-enable an existing routine.
-Use that name to inspect, disable, or delete it in Foundry.
+
+Ask **List my routines** to see schedules and whether they are enabled or stopped.
+The list includes only this sample's routines for you, this agent, and this
+Teams chat, and shows up to ten matches. Use the exact name in **Stop routine
+`<name>`** to disable future runs or **Start routine `<name>`** to resume its
+existing schedule. Both require approving the preview. Stopping does not
+delete the routine or cancel a run in progress, and starting does not trigger
+an immediate run.
 
 The operator route uses the `AGENTIC` handler and requires Agent 365 MCP
 consent as described above. For the Routines API itself, the hosting identity
-needs permission to read and create routines in the configured Foundry project.
+needs permission to read and write routines in the configured Foundry project.
 The host obtains its own Foundry token and binds the action to the current
 agent and Teams chat. The model never gets the token or supplies routing IDs.
 
 The routine uses the preview `invoke_agent_activityprotocol_api` action. A
 scheduled run delivers an Activity Protocol event rather than replaying the
-operator's message, so it starts a **text-only** turn with no chat history, MCP
-tools, or ability to approve or schedule actions. A creation confirmation is
-not proof that the scheduled reply reached Teams. Check the first run in a
-test chat before relying on the schedule.
+operator's message, so it starts a **text-only** turn with no chat history or
+tools. A creation confirmation is not proof that the scheduled reply reached
+Teams. Check the first run in a test chat before relying on the schedule.
 
 ## Validate locally
 
