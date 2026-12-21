@@ -20,8 +20,8 @@ Mirrors the two-tier pattern from ``resilient-research``: durable application
 state lives in an explicit ``FoundryStateStore`` — small markers hold only a
 tiny *reference* (a "snapshot exists" flag); the heavy bytes live here.
 
-New snapshots keep the original one-item archive contract but include only the
-CLI recovery databases, required conversation/config files, an optional plan,
+Snapshots use one archive per session and include only the CLI recovery
+databases, required conversation/config files, an optional plan,
 and explicitly registered continuation files. Todo/plan/required-file changes
 can trigger snapshots during a turn. Live snapshots use SQLite's online backup
 API, not a raw copy of a database and its active WAL.
@@ -49,10 +49,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# The TTL is set when the store is created. Write to a new 30-day store
-# without changing the existing one-hour store, which remains a read fallback.
 _STORE_NAME = "copilot-session-snapshots-v2"
-_LEGACY_STORE_NAME = "copilot-session-snapshots"
 _ITEM_TTL_SECONDS = 30 * 24 * 60 * 60
 _MAX_STATE_VALUE_BYTES = 1_000_000
 _STATE_VALUE_JSON_OVERHEAD = len(
@@ -110,34 +107,6 @@ def session_storage_key(session_id: str) -> str:
     """Return a stable, bounded filesystem key for an external session id."""
     validate_session_id(session_id)
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
-
-
-# Case-insensitive: on a case-insensitive filesystem an uppercase-hex id still
-# names another session's current directory or file.
-_STORAGE_KEY_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
-
-
-def legacy_name_is_ambiguous(session_id: str) -> bool:
-    """Whether a pre-hash (raw-id) storage name could be another session's.
-
-    Current storage is named by ``session_storage_key``. A valid session id
-    with the same shape as such a key names another session's current data
-    when used as a legacy name, so legacy data under it is trusted only when
-    it proves ownership.
-    """
-    return bool(_STORAGE_KEY_RE.fullmatch(validate_session_id(session_id)))
-
-
-def archive_belongs_to(blob: bytes, session_id: str) -> bool:
-    """Whether a snapshot archive holds *session_id*'s own Copilot session."""
-    prefix = f"session-state/{session_id}/"
-    try:
-        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
-            return any(
-                member.name.lstrip("./").startswith(prefix) for member in tar
-            )
-    except (tarfile.TarError, OSError, EOFError):
-        return False
 
 
 class SnapshotOwnershipError(RuntimeError):
@@ -415,20 +384,19 @@ def _unpack_dir(blob: bytes, dst: Path) -> None:
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
         members = tar.getmembers()
         for member in members:
-            original_name = member.name
-            name = original_name.replace("\\", "/")
+            name = member.name
             path = PurePosixPath(name)
             if (
                 not name
+                or "\\" in name
                 or path.is_absolute()
                 or ".." in path.parts
-                or PureWindowsPath(original_name).drive
+                or PureWindowsPath(name).drive
                 or member.issym()
                 or member.islnk()
                 or not (member.isfile() or member.isdir())
             ):
-                raise ValueError(f"Unsafe snapshot archive member: {original_name!r}")
-            member.name = name
+                raise ValueError(f"Unsafe snapshot archive member: {name!r}")
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
@@ -451,7 +419,6 @@ class SessionSnapshotStore:
         # fall back to the local file store for the offline demo.
         self._use_state_store = bool(os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
         self._store: Any = None
-        self._legacy_store: Any = None
         # ETag of each session's snapshot as this process last committed or
         # restored it: the precondition for its next commit.
         self._etags: dict[str, str] = {}
@@ -477,16 +444,6 @@ class SessionSnapshotStore:
                 item_ttl_seconds=_ITEM_TTL_SECONDS,
             )
         return self._store
-
-    async def _legacy_state_store(self) -> Any:
-        """Bind the old store without creating it, solely for migration reads."""
-        if self._legacy_store is None:
-            from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
-                FoundryStateStore,
-            )
-
-            self._legacy_store = FoundryStateStore(_LEGACY_STORE_NAME)
-        return self._legacy_store
 
     @staticmethod
     def _snapshot_selection(session_id: str, config_dir: Path) -> tuple[
@@ -664,15 +621,11 @@ class SessionSnapshotStore:
             Path(tmp).unlink(missing_ok=True)
             raise
 
-    async def restore(
-        self, session_id: str, config_dir: Path, *, include_legacy: bool = True
-    ) -> bool:
+    async def restore(self, session_id: str, config_dir: Path) -> bool:
         """Restore the snapshot for *session_id* into *config_dir*.
 
         Returns True if a snapshot was found and restored, else False (a fresh
-        session should be created). ``include_legacy=False`` ignores pre-hash
-        snapshots, for a caller that already holds a local copy at least as
-        new as any of them.
+        session should be created).
         """
         validate_session_id(session_id)
         blob: bytes | None = None
@@ -682,19 +635,6 @@ class SessionSnapshotStore:
             item = await store.get_item(session_id)
             if item is not None:
                 restored_etag = item.etag
-            elif include_legacy:
-                from azure.ai.agentserver.core.storage import (  # noqa: PLC0415
-                    FoundryStorageNotFoundError,
-                )
-
-                # The legacy store is a separate store keyed by the raw id, so
-                # its names cannot collide with the current store's.
-                legacy = await self._legacy_state_store()
-                try:
-                    item = await legacy.get_item(session_id)
-                except FoundryStorageNotFoundError:
-                    item = None
-            if item is not None:
                 encoded = (item.value or {}).get("tar_gz_b64")
                 if encoded:
                     blob = base64.b64decode(encoded)
@@ -702,8 +642,6 @@ class SessionSnapshotStore:
             path = self._path(session_id)
             if path.exists():
                 blob = path.read_bytes()
-            elif include_legacy:
-                blob = self._read_owned_legacy(session_id)
 
         if blob is None:
             return False
@@ -735,39 +673,15 @@ class SessionSnapshotStore:
         path = self._path(session_id)
         if path.exists():
             path.unlink()
-        if self._read_owned_legacy(session_id) is not None:
-            self._legacy_path(session_id).unlink(missing_ok=True)
 
     def _path(self, session_id: str) -> Path:
         return self._base / f"{session_storage_key(session_id)}.tgz"
 
-    def _legacy_path(self, session_id: str) -> Path:
-        """Return the pre-hash filename for migration of already-valid ids."""
-        return self._base / f"{session_id}.tgz"
-
-    def _read_owned_legacy(self, session_id: str) -> bytes | None:
-        """Read the pre-hash snapshot file, if it is this session's own.
-
-        For an id shaped like a storage key, the legacy name is another
-        session's current file, so the archive must prove its owner.
-        """
-        path = self._legacy_path(session_id)
-        if not path.is_file():
-            return None
-        blob = path.read_bytes()
-        if legacy_name_is_ambiguous(session_id) and not archive_belongs_to(
-            blob, session_id
-        ):
-            return None
-        return blob
-
     async def aclose(self) -> None:
         """Close any StateStore clients created by this snapshot store."""
-        for store in (self._store, self._legacy_store):
-            if store is not None:
-                await store.aclose()
+        if self._store is not None:
+            await self._store.aclose()
         self._store = None
-        self._legacy_store = None
 
 
 class InvocationStatusStore:

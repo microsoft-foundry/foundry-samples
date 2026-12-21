@@ -30,7 +30,6 @@ from store import (
     SessionSnapshotStore,
     SnapshotTooLargeError,
     _PIN_SCHEMA,
-    _pack_dir,
     todo_fingerprint,
 )
 
@@ -580,26 +579,6 @@ class RequiredOnlySnapshotTests(unittest.IsolatedAsyncioTestCase):
             await store.save("test", config, live=True)
         self.assertFalse(store._path("test").exists())
 
-    async def test_legacy_v2_and_v1_full_archives_still_restore(self):
-        for version in ("v2", "v1"):
-            with self.subTest(version=version):
-                root = self.root / version
-                source = root / "source"
-                source.mkdir(parents=True)
-                (source / "session-store.db").write_bytes(b"legacy")
-                (source / "old-optional.txt").write_text("legacy", encoding="utf-8")
-                store = SessionSnapshotStore(root / "snapshots")
-                store._use_state_store = False
-                path = (
-                    store._path("test")
-                    if version == "v2"
-                    else store._legacy_path("test")
-                )
-                path.write_bytes(_pack_dir(source))
-                restored = root / "restored"
-                self.assertTrue(await store.restore("test", restored))
-                self.assertTrue((restored / "old-optional.txt").exists())
-
 
 class TaskCheckpointTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -700,8 +679,6 @@ class TaskCheckpointTests(unittest.IsolatedAsyncioTestCase):
             self.agent.FoundryStateStore,
             "get_or_create",
             AsyncMock(return_value=state_store),
-        ), patch.object(
-            self.agent, "_get_legacy_state_item", AsyncMock(return_value=None)
         ):
             handler = self.agent.copilot_agent._fn
             if expected_exception is not None:

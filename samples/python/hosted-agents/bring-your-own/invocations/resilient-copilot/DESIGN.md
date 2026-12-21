@@ -67,21 +67,16 @@ There are three distinct persistence boundaries:
    wins; a stale writer also stops at its own lease check). It counts as lost
    ownership and ends the turn without further writes. The exception is
    startup, before the turn has done any work: while it still holds the
-   lease, it re-reads the state and re-applies its startup changes (legacy
-   migration, terminal re-entry cleanup, journaling its prompt) up to five
-   times, so a prompt the framework has already handed over is never dropped.
-   The state records the
-   snapshot ETag it last committed. A turn whose process can't vouch for its
-   local session directory (it never committed or restored this snapshot, or
-   another execution has since) prefers the durable snapshot: it restores the
-   snapshot, which also yields the ETag that later commits are conditioned
+   lease, it re-reads the state and re-applies its startup changes (terminal
+   re-entry cleanup and journaling its prompt) up to five times, so a prompt
+   the framework has already handed over is never dropped. The state records
+   the snapshot ETag it last committed. A turn whose process can't vouch for
+   its local session directory (it never committed or restored this snapshot,
+   or another execution has since) prefers the durable snapshot: it restores
+   the snapshot, which also yields the ETag that later commits are conditioned
    on. If no durable snapshot exists (never taken, or expired), the turn keeps
-   the local copy. Storage is named by `sha256(session_id)`; pre-hash (legacy)
-   data used the raw id. A valid id shaped like such a hash (in either case)
-   would name another session's current data under the legacy scheme, so its
-   legacy data is read only when it proves its owner: the config directory or
-   snapshot archive must hold `session-state/<session_id>`. Legacy control
-   records carry no owner, so they are never read for such an id.
+   the local copy. The per-session state store, local config directory and
+   offline snapshot file are named by `sha256(session_id)`.
 3. **Replay stream.** Copilot events are written to a file-backed stream with
    increasing sequence numbers. This is separate from the State Store snapshot;
    saving an event is not proof that the session snapshot was committed. Each
@@ -149,9 +144,8 @@ once.
 
 ### One required-only archive
 
-Keep the original `copilot-session-snapshots-v2` store and its single
-`tar_gz_b64` value per session. File selection changes, not the persistence
-protocol: consistent database backups, recovery history/configuration, plan
+The `copilot-session-snapshots-v2` store holds a single `tar_gz_b64` value per
+session: consistent database backups, recovery history/configuration, plan
 state and declared continuation artifacts share one archive.
 
 The required-file declaration and selected files must agree. A checkpoint
@@ -161,9 +155,7 @@ locks, and executables retain their file modes.
 
 All packing and validation completes before the one State Store write. Failure
 preserves the prior saved snapshot; success acknowledges that write. Offline
-mode uses the same archive with atomic local replacement. The archive format
-and v2/v1 read fallback remain compatible with existing snapshots. New writes
-omit unregistered optional data, even after restoring an older full archive.
+mode uses the same archive with atomic local replacement.
 
 Control/HITL receipts and invocation status remain in their existing stores.
 There are no new category stores, multi-item manifests or generation pointers.

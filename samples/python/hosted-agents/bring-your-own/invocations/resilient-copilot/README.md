@@ -237,7 +237,7 @@ instruction pointer.
 ### Required-only session snapshot
 
 The sample keeps one archive per session in `copilot-session-snapshots-v2`.
-New snapshots contain only the core CLI files needed for continuation:
+Snapshots contain only the core CLI files needed for continuation:
 
 - `session-store.db` and `session-state/<session_id>/session.db`, including
   todo/dependency state.
@@ -278,9 +278,6 @@ needed.
 The latest checkpoint is also saved at the turn boundary. Hosted writes use
 platform State Store; offline mode atomically replaces a local archive.
 Retention is 30 days from the last snapshot write, separate from task retention.
-Existing v2 and legacy v1 archives remain readable, including their previously
-saved artifacts. The next new snapshot applies the required-only selection.
-Expired legacy data cannot be recovered by changing the newer store's TTL.
 
 Hosted snapshots use the documented [1 MB State Store item limit](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-state-store),
 including base64 and JSON overhead. No additional Blob Storage resource is

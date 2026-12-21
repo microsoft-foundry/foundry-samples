@@ -517,20 +517,11 @@ async def handle_cancel(request: Request) -> Response:
                 "message": "Invocation does not belong to the supplied session.",
             }
         )
-    framework_input_id = invocation.get("framework_input_id")
-    if not isinstance(framework_input_id, str) or not framework_input_id:
-        return JSONResponse(
-            {
-                "status": "not_found",
-                "message": (
-                    "Invocation has no exact framework input identity and cannot "
-                    "be cancelled safely."
-                ),
-            }
-        )
+    # Cancel only the run for this invocation's exact framework input, never a
+    # later turn in the same session.
     run = await copilot_agent.get_active_run(
         expected_task_id,
-        framework_input_id,
+        invocation["framework_input_id"],
     )
     if run is None:
         return JSONResponse(

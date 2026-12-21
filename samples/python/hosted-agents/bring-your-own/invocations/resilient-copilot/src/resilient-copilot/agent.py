@@ -9,15 +9,12 @@ import json
 import logging
 import os
 from pathlib import Path
-import shutil
-import tempfile
 from typing import Any
 
 from azure.ai.agentserver.core import resolve_state_subdir
 from azure.ai.agentserver.core.storage import (
     FoundryStateStore,
     FoundryStorageConflictError,
-    FoundryStorageNotFoundError,
     FoundryStoragePreconditionError,
 )
 from azure.ai.agentserver.core.streaming import (
@@ -44,7 +41,6 @@ try:
         SessionSnapshotStore,
         SnapshotOwnershipError,
         landed_etag,
-        legacy_name_is_ambiguous,
         new_write_id,
         session_storage_key,
         validate_session_id,
@@ -66,7 +62,6 @@ except ImportError:  # allow `python main.py` from inside this directory
         SessionSnapshotStore,
         SnapshotOwnershipError,
         landed_etag,
-        legacy_name_is_ambiguous,
         new_write_id,
         session_storage_key,
         validate_session_id,
@@ -110,53 +105,15 @@ def session_state_store_name(session_id: str) -> str:
     return f"copilot-state-{session_storage_key(session_id)}"
 
 
-def _legacy_session_state_store_name(session_id: str) -> str:
-    """Find pre-hash control records stored under the raw session ID."""
-    return f"copilot-state-{validate_session_id(session_id)}"
-
-
 def _config_dir_for(session_id: str) -> Path:
     """Return a confined per-session Copilot configuration directory."""
     return _CONFIG_ROOT / session_storage_key(session_id)
-
-
-def _migrate_legacy_config_dir(session_id: str, target: Path) -> bool:
-    """Copy a validated pre-hash config directory into the confined hash path."""
-    validate_session_id(session_id)
-    root = _CONFIG_ROOT.resolve()
-    legacy = (_CONFIG_ROOT / session_id).resolve()
-    if not legacy.is_relative_to(root) or not (legacy / "session-store.db").is_file():
-        return False
-    if legacy_name_is_ambiguous(session_id) and not (
-        legacy / "session-state" / session_id
-    ).is_dir():
-        # This name is another session's current directory, not our legacy one.
-        return False
-    for item in legacy.rglob("*"):
-        if item.is_symlink():
-            raise ValueError("Legacy Copilot session directory contains a symlink")
-
-    _CONFIG_ROOT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        dir=_CONFIG_ROOT, prefix=f"{session_storage_key(session_id)}-migrate-"
-    ) as staging_root:
-        staged = Path(staging_root) / "config"
-        shutil.copytree(legacy, staged)
-        if not (staged / "session-store.db").is_file():
-            raise FileNotFoundError("Migrated legacy session has no session-store.db")
-        if target.exists():
-            shutil.rmtree(target)
-        staged.replace(target)
-    return True
 
 
 def _elicitations(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     markers = state.get("elicitations")
     if markers is None:
         markers = {}
-        legacy = state.get("pending_elicitation")
-        if isinstance(legacy, dict) and legacy.get("elicitation_id"):
-            markers[str(legacy["elicitation_id"])] = dict(legacy)
         state["elicitations"] = markers
     if not isinstance(markers, dict) or not all(
         isinstance(key, str) and isinstance(value, dict)
@@ -166,19 +123,12 @@ def _elicitations(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return markers
 
 
-def _sync_pending_elicitation(state: dict[str, Any]) -> None:
-    markers = _elicitations(state)
-    latest_id = next(reversed(markers), None)
-    state["pending_elicitation"] = markers.get(latest_id) if latest_id else None
-
-
 def _confirm_submitted_elicitations(state: dict[str, Any]) -> None:
     markers = _elicitations(state)
     for elicitation_id in [
         key for key, marker in markers.items() if marker.get("delivery") == "submitted"
     ]:
         del markers[elicitation_id]
-    _sync_pending_elicitation(state)
 
 
 # Invocation status -> terminal stream frame for an already-finished turn.
@@ -225,7 +175,6 @@ def _finalize_controls(
             if not inherited(marker.get("decision_invocation_id"), marker.get("delivery"))
         ]:
             del markers[elicitation_id]
-        _sync_pending_elicitation(state)
         return
     # Completed, or superseded after it started: what it delivered is consumed
     # (an aborted delivery is not replayed); undelivered controls stay.
@@ -237,21 +186,6 @@ def _finalize_controls(
         record for record in journal if record.get("status") != "covered"
     ]
     _confirm_submitted_elicitations(state)
-
-
-async def _get_legacy_state_item(session_id: str) -> Any:
-    if legacy_name_is_ambiguous(session_id):
-        # The raw-id name is another session's current store, and legacy
-        # control records carry no owner to validate, so there is none to read.
-        return None
-    legacy_state_store = FoundryStateStore(_legacy_session_state_store_name(session_id))
-    try:
-        try:
-            return await legacy_state_store.get_item("state")
-        except FoundryStorageNotFoundError:
-            return None
-    finally:
-        await legacy_state_store.aclose()
 
 
 @dataclass
@@ -680,8 +614,6 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 (prior_error or {}).get("message") or "This Copilot turn already failed."
             )
 
-        if not (config_dir / "session-store.db").exists():
-            await asyncio.to_thread(_migrate_legacy_config_dir, session_id, config_dir)
         state_store = await FoundryStateStore.get_or_create(
             session_state_store_name(session_id),
             item_ttl_seconds=30 * 24 * 60 * 60,
@@ -701,21 +633,13 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
         for _attempt in range(_STARTUP_STATE_ATTEMPTS):
             state_item = await state_store.get_item("state")
             state_etag = state_item.etag if state_item is not None else None
-            legacy_state_migrated = False
-            if state_item is None:
-                state_item = await _get_legacy_state_item(session_id)
-                legacy_state_migrated = state_item is not None
             state = (
                 dict(state_item.value)
                 if state_item is not None and isinstance(state_item.value, dict)
                 else {}
             )
             _elicitations(state)
-            _sync_pending_elicitation(state)
             try:
-                if legacy_state_migrated:
-                    await write_state(startup=True)
-
                 # A crash after the terminal record but before the framework
                 # commits the handler return re-enters this invocation. Finish
                 # it again instead of journaling and replaying a finished prompt.
@@ -874,7 +798,6 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                     "delivery": existing.get("delivery"),
                     "decision_invocation_id": existing.get("decision_invocation_id"),
                 }
-                _sync_pending_elicitation(state)
                 await persist_state()
                 await emit(
                     {
@@ -1072,7 +995,6 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 and (marker.get("decision") or {}).get("action") == action
             ):
                 marker["delivery"] = "submitted"
-            _sync_pending_elicitation(state)
             await persist_state()
             return delivery
 
@@ -1121,7 +1043,6 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
                 marker["decision"] = requested_decision
                 marker["delivery"] = "accepted"
                 marker["decision_invocation_id"] = inv_id
-                _sync_pending_elicitation(state)
                 try:
                     await persist_state()
                 except _LeaseLostError:
@@ -1186,10 +1107,7 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
             # committed since. A durable snapshot is current, and committing
             # over it from the local copy would lose that progress; restoring
             # it also learns the ETag that later commits are conditioned on.
-            # Never the legacy store: a local copy is at least as new as that.
-            if await _SNAPSHOT_STORE.restore(
-                session_id, config_dir, include_legacy=False
-            ):
+            if await _SNAPSHOT_STORE.restore(session_id, config_dir):
                 logger.info(
                     "resilient-copilot: replaced the local session copy with "
                     "the durable snapshot (session=%s)",
