@@ -26,19 +26,20 @@ logger = logging.getLogger(__name__)
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    async with FoundryCheckpointSaver() as checkpointer:
-        tools = await load_tools()
+    async with FoundryCheckpointSaver(user_isolation=True) as checkpointer:
         with DefaultAzureCredential() as credential:
+            tools = await load_tools(credential)
             report_export_tool = create_report_export_tool(credential)
-            agent = build_agent(
-                build_chat_model(), checkpointer, tools, report_export_tool
-            )
-            port = int(os.environ.get("PORT", "8088"))
-            host = ResponsesHostServer(agent)
-            logger.info(
-                "Starting Deep Agents host with Entra-authenticated report downloads"
-            )
-            await host.run_async(port=port)
+            model = build_chat_model(credential)
+            with model.root_client:
+                async with model.root_async_client:
+                    agent = build_agent(model, checkpointer, tools, report_export_tool)
+                    port = int(os.environ.get("PORT", "8088"))
+                    host = ResponsesHostServer(agent)
+                    logger.info(
+                        "Starting Deep Agents host with Entra-authenticated report downloads"
+                    )
+                    await host.run_async(port=port)
 
 
 if __name__ == "__main__":

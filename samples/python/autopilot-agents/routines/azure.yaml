@@ -29,7 +29,7 @@ services:
     displayName: Routines Autopilot
     description: >
       Microsoft 365 Autopilot for reminders, timers, and
-      recurring schedules in a personal Teams chat.
+      recurring schedules in Teams chats and channels.
     protocols:
       - protocol: activity
         version: 2.0.0
@@ -40,10 +40,10 @@ services:
         canRespondWithoutMention: true
         appVersion: 1.0.0
         agentDisplayName: Routines Autopilot
-        shortDescription: Schedule reminders in your personal Teams chat.
+        shortDescription: Schedule reminders in your Teams chats and channels.
         fullDescription: >
-          A Microsoft Foundry agent for timers and recurring reminders in a
-          personal Teams chat. Check status or stop a reminder before starting
+          A Microsoft Foundry agent for timers and recurring reminders in
+          Teams chats and channels. Check status or stop a reminder before starting
           a different one. Supply reminder text or let the model choose it when
           scheduling. Delivery sends the stored text without another model call.
         developerName: Microsoft
