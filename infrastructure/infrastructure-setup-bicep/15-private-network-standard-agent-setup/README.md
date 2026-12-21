@@ -224,6 +224,9 @@ To use an existing Cosmos DB for NoSQL resource, set cosmosDBResourceId paramete
 To use an existing Azure AI Search resource, set aiSearchServiceResourceId parameter to the full Azure resource Id of the target Azure AI Search resource. 
  - param aiSearchResourceId string = /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Search/searchServices/{searchServiceName}
 
+> A Search service created by this template has local (API key) auth disabled, so it
+> accepts only Microsoft Entra (RBAC) data-plane access.
+>
 > **AAD auth is required on the existing service.** Foundry connects to Search with
 > `authType=AAD`, so the service must accept Microsoft Entra (AAD) data-plane tokens
 > (local auth disabled, or `authOptions` includes an `aadOrApiKey` block). A new
