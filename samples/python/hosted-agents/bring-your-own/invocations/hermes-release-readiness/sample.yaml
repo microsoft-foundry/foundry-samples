@@ -1,0 +1,9 @@
+name: Hermes Release Readiness with Foundry Hosted Agents
+description: Hermes submits release evidence through MCP to a durable Foundry Invocations worker that returns a draft for human review.
+
+build: >-
+  uv sync --frozen --directory src/hermes-release-readiness &&
+  uv sync --frozen --directory mcp
+validate: >-
+  uv run --frozen --directory src/hermes-release-readiness python -m pytest -q &&
+  uv run --frozen --directory mcp python -m pytest -q
