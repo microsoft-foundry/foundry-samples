@@ -1,0 +1,26 @@
+# Codex CLI configuration for a Foundry model.
+# main.py copies this file into a sample-owned Codex home at startup and replaces the
+# placeholders with AZURE_OPENAI_BASE_URL and AZURE_AI_MODEL_DEPLOYMENT_NAME when set.
+model = "YOUR-MODEL-DEPLOYMENT"
+model_provider = "azure"
+
+[model_providers.azure]
+name = "Azure OpenAI in Foundry"
+base_url = "https://YOUR-RESOURCE.openai.azure.com/openai/v1"
+wire_api = "responses"
+
+# Get a Microsoft Entra token for the agent's managed identity instead of using an API key.
+# main.py replaces command and args with its own Python interpreter and local get_token.py path.
+[model_providers.azure.auth]
+command = "python3"
+args = ["/app/user_agent/get_token.py"]
+timeout_ms = 30000
+refresh_interval_ms = 300000
+
+# Applies only when CODEX_SANDBOX=workspace-write. By default Codex also makes /tmp and $TMPDIR
+# writable, and the sample's Codex home (this file, including the token command above) is a
+# temporary folder that every request reuses. Excluding both keeps it read-only to the commands
+# Codex runs; each request's working directory stays writable.
+[sandbox_workspace_write]
+exclude_slash_tmp = true
+exclude_tmpdir_env_var = true

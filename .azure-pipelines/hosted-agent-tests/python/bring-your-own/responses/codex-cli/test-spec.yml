@@ -1,0 +1,14 @@
+version: 1
+
+sample:
+  owner: muzzimam
+  experiences: [azd]
+
+tests:
+  - name: codex-cli-round-trip
+    turns:
+      - input: Reply with exactly this text and nothing else, CODEX-FOUNDRY-OK
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: CODEX-FOUNDRY-OK
