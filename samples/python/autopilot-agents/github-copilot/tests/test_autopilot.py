@@ -1,18 +1,21 @@
+import json
 import os
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx
 from aiohttp import ClientSession
+from mcp.types import CallToolResult, TextContent, Tool as McpTool
 from microsoft_agents.activity import Activity
 from microsoft_agents.authentication.msal import MsalAuth
-from microsoft_agents.hosting.core import MemoryStorage
+from microsoft_agents.hosting.core import ConversationState, MemoryStorage, TurnState
 from microsoft_agents.hosting.core.authorization import AuthenticationConstants
 
 import main
-from agent_tools import A365_SCOPE, ADO_SCOPE, configured_servers
+from agent_tools import A365_SCOPE, ADO_SCOPE, WORD_SERVER, Server, configured_servers
 
 
 class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +67,7 @@ class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
             json=AsyncMock(return_value={"id": "reply"}),
         )
         reply_response.__aenter__.return_value = reply_response
+        reply = "**Available tools**\n\n- Calendar\n- [Word](https://example.test/word)"
         with (
             patch.dict(os.environ, env, clear=True),
             patch("main.configure_observability"),
@@ -74,7 +78,7 @@ class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
             ) as mint,
             patch.object(ClientSession, "_request", autospec=True, return_value=reply_response) as send,
             patch("main.AgentTools.discover", autospec=True, side_effect=discover_without_mcp_network),
-            patch("main.ask_copilot", new_callable=AsyncMock, return_value="A reply") as ask,
+            patch("main.ask_copilot", new_callable=AsyncMock, return_value=reply) as ask,
         ):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=main.build_app()), base_url="http://testserver",
@@ -88,7 +92,8 @@ class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
         ask.assert_awaited_once()
         send.assert_awaited_once()
         self.assertEqual(send.call_args.args[0].headers["Authorization"], "Bearer connector-test-token")
-        self.assertEqual(send.call_args.kwargs["json"]["text"], "A reply")
+        self.assertEqual(send.call_args.kwargs["json"]["text"], reply)
+        self.assertEqual(send.call_args.kwargs["json"]["textFormat"], "extendedmarkdown")
 
 
 class TeamsRoutingTests(unittest.IsolatedAsyncioTestCase):
@@ -115,30 +120,195 @@ class TeamsRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("main.ask_copilot", new_callable=AsyncMock, return_value="A reply")
     async def test_replies_only_to_nonblank_text(self, ask_copilot):
+        state = Mock(get_value=Mock(return_value=None))
         context = SimpleNamespace(
             activity=Activity(type="message", text="  "), send_activity=AsyncMock()
         )
-        await self.handler(context, None)
+        await self.handler(context, state)
         ask_copilot.assert_not_awaited()
         context.send_activity.assert_not_awaited()
 
         context.activity.text = "  A question  "
-        await self.handler(context, None)
-        ask_copilot.assert_awaited_once_with("A question")
-        context.send_activity.assert_awaited_once_with("A reply")
+        await self.handler(context, state)
+        ask_copilot.assert_awaited_once_with("A question", history=[])
+        context.send_activity.assert_awaited_once_with(
+            Activity(type="message", text="A reply", text_format="extendedmarkdown")
+        )
 
     @patch("main.ask_copilot", new_callable=AsyncMock, side_effect=RuntimeError("private detail"))
     async def test_model_failure_sends_generic_reply(self, _ask_copilot):
+        state = Mock(get_value=Mock(return_value=None))
         context = SimpleNamespace(
             activity=Activity(type="message", text="A question"), send_activity=AsyncMock()
         )
         with self.assertLogs(main.logger, level="WARNING") as logs:
-            await self.handler(context, None)
+            await self.handler(context, state)
 
         context.send_activity.assert_awaited_once_with(
-            "Sorry, I couldn't answer that message. Try again shortly."
+            Activity(
+                type="message",
+                text="Sorry, I couldn't answer that message. Try again shortly.",
+                text_format="plain",
+            )
         )
         self.assertNotIn("private detail", logs.output[0])
+        state.set_value.assert_not_called()
+
+    @patch("main.ask_copilot", new_callable=AsyncMock, return_value="The project is Orion.")
+    async def test_history_survives_new_turns_and_stays_in_its_teams_chat(self, ask):
+        storage = MemoryStorage()
+
+        async def turn(handler, chat_id, prompt):
+            context = SimpleNamespace(
+                activity=Activity(
+                    type="message", text=prompt, channel_id="msteams",
+                    conversation={"id": chat_id, "conversationType": "personal"},
+                ),
+                turn_state={},
+                send_activity=AsyncMock(),
+            )
+            state = TurnState(ConversationState(storage))
+            await state.conversation.load(context)
+            await handler(context, state)
+            await state.conversation.save(context)
+
+        await turn(self.handler, "first", "The project is Orion.")
+        new_agent = Mock()
+        main.register_handlers(new_agent)
+        _, new_handler = new_agent.add_route.call_args.args
+        await turn(new_handler, "other", "What project?")
+        ask.assert_awaited_with("What project?", history=[])
+        await turn(new_handler, "first", "What project?")
+        ask.assert_awaited_with(
+            "What project?", history=[{"user": "The project is Orion.", "assistant": "The project is Orion."}],
+        )
+
+    @patch("main.ask_copilot", new_callable=AsyncMock)
+    async def test_history_keeps_only_recent_bounded_exchanges(self, ask):
+        history = [{"user": str(i), "assistant": "reply"} for i in range(8)]
+        state = Mock(get_value=Mock(return_value=history))
+        prompt, reply = "a" * 2001, "b" * 2001
+        ask.return_value = reply
+        context = SimpleNamespace(
+            activity=Activity(type="message", text=prompt), send_activity=AsyncMock()
+        )
+        await self.handler(context, state)
+        ask.assert_awaited_once_with(prompt, history=history)
+        self.assertEqual(context.send_activity.await_args.args[0].text, reply)
+        state.set_value.assert_called_once_with(
+            main.CHAT_HISTORY, history[1:] + [{"user": prompt[:2000], "assistant": reply[:2000]}],
+        )
+
+
+class OperatorReplyTests(unittest.IsolatedAsyncioTestCase):
+    async def approve_tool(self, server_name, tool_name, args, result):
+        agent = Mock()
+        agent.auth.exchange_token = AsyncMock(return_value=SimpleNamespace(token="synthetic"))
+        main.register_handlers(agent)
+        _, handler = agent.add_route.call_args_list[1].args
+        context = SimpleNamespace(
+            activity=Activity(type="message", text="Run the tool and send me its result."),
+            send_activity=AsyncMock(),
+        )
+        state = Mock(get_value=Mock(return_value=None))
+        server = Server(server_name, "https://example.test/mcp", A365_SCOPE)
+        tool = McpTool(name=tool_name, inputSchema={"type": "object"})
+        session = SimpleNamespace(
+            list_tools=AsyncMock(return_value=SimpleNamespace(tools=[tool], nextCursor=None)),
+            call_tool=AsyncMock(return_value=result),
+        )
+
+        @asynccontextmanager
+        async def connect(_server, _token):
+            yield session
+
+        async def propose_tool(_prompt, tools, *, history):
+            await tools[0].handler(SimpleNamespace(arguments=args))
+            return "Action proposed."
+
+        with (
+            patch("main.operator_key", return_value=("operator", "chat")),
+            patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef"),
+            patch("agent_tools.configured_servers", return_value=[server]),
+            patch("agent_tools.connect", connect),
+            patch("main.ask_copilot", side_effect=propose_tool) as ask,
+        ):
+            await handler(context, state)
+            session.call_tool.assert_not_awaited()
+            self.assertIn("APPROVE 0123456789abcdef", context.send_activity.await_args.args[0].text)
+            context.activity.text = "APPROVE 0123456789abcdef"
+            await handler(context, state)
+
+            reply = context.send_activity.await_args.args[0]
+            self.assertEqual(reply.text_format, "extendedmarkdown")
+            await handler(context, state)
+            session.call_tool.assert_awaited_once_with(tool_name, arguments=args)
+            ask.assert_awaited_once()
+            return reply.text
+
+    async def test_word_approval_returns_link_from_full_drive_item(self):
+        args = {"fileName": "Report.docx", "contentInHtml": "<p>Example report</p>"}
+        url = "https://tenant-my.sharepoint.com/personal/agent/Report.docx?arg=(report)&view=1"
+        result = CallToolResult(content=[TextContent(
+            type="text",
+            text=json.dumps({"driveItem": {
+                "BackingStore": "x" * 3100, "Id": "file-id", "Name": args["fileName"], "WebUrl": url,
+            }}),
+        )])
+        reply = await self.approve_tool(WORD_SERVER, "CreateDocument", args, result)
+        self.assertEqual(
+            reply, f"Created the document in the agent's OneDrive. [Open in Word](<{url}>).",
+        )
+
+    async def test_onedrive_search_approval_returns_clickable_file_names(self):
+        url = "https://tenant-my.sharepoint.com/_layouts/15/Doc.aspx?file=Report.docx&action=default"
+        result = CallToolResult(content=[
+            TextContent(type="text", text=json.dumps({
+                "value": [{
+                    "createdBy": {"user": {"email": "creator@example.test"}},
+                    "metadata": "x" * 3100,
+                    "name": "Report [draft].docx",
+                    "webUrl": url,
+                }],
+                "nextPageCursor": None,
+                "pageSize": 20,
+            }, indent=2)),
+            TextContent(type="text", text="CorrelationId: trace-id, TimeStamp: 2026-01-01"),
+        ])
+        reply = await self.approve_tool(
+            "mcp_ODSPRemoteServer", "findFileOrFolder", {"searchQuery": "Report.docx"}, result,
+        )
+        self.assertIn(rf"[Report \[draft\].docx](<{url}>)", reply)
+        self.assertNotIn("creator@example.test", reply)
+        self.assertNotIn("CorrelationId", reply)
+        self.assertNotIn('"value"', reply)
+
+    @patch("main.operator_key", return_value=("operator", "chat"))
+    @patch("main.AgentTools.discover", new_callable=AsyncMock, return_value=[])
+    async def test_reply_preserves_markdown_list_and_link(self, _discover, _operator_key):
+        agent = Mock()
+        main.register_handlers(agent)
+        _, handler = agent.add_route.call_args_list[1].args
+        context = SimpleNamespace(
+            activity=Activity(type="message", text="What tools can you call?"),
+            send_activity=AsyncMock(),
+        )
+        reply = "**Available tools**\n\n- Calendar\n- [Word](https://example.test/word)"
+        operator_history = [{"user": "What can you do?", "assistant": "I can help with Office."}]
+        state = Mock(get_value=Mock(side_effect={
+            main.CHAT_HISTORY: [{"user": "other mode", "assistant": "other reply"}],
+            main.OPERATOR_HISTORY: operator_history,
+        }.get))
+        with patch("main.ask_copilot", new=AsyncMock(return_value=reply)) as ask:
+            await handler(context, state)
+
+        self.assertEqual(ask.await_args.kwargs["history"], operator_history)
+        state.set_value.assert_called_once_with(main.OPERATOR_HISTORY, operator_history + [
+            {"user": context.activity.text, "assistant": reply},
+        ])
+        context.send_activity.assert_awaited_once_with(
+            Activity(type="message", text=reply, text_format="extendedmarkdown")
+        )
 
 
 class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
@@ -161,10 +331,15 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
             return_value=SimpleNamespace(data=SimpleNamespace(content="A reply"))
         )
         proposal_tool = main.routine_tool(Mock())
-        await main.ask_copilot("Schedule a recurring prompt.", [proposal_tool])
+        history = [{"user": "Can you schedule reminders?", "assistant": "Yes."}]
+        await main.ask_copilot("Schedule a recurring prompt.", [proposal_tool], history=history)
         config = client.create_session.call_args.kwargs
         self.assertIn("# Create a routine from chat", config["system_message"]["content"])
         self.assertEqual(config["tools"], [proposal_tool])
+        session = client.create_session.return_value.__aenter__.return_value
+        self.assertEqual(json.loads(session.send_and_wait.await_args.args[0]), {
+            "history": history, "current_message": "Schedule a recurring prompt.",
+        })
 
         await main.ask_copilot("This is a scheduled prompt.")
         config = client.create_session.call_args.kwargs
@@ -202,7 +377,11 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(config["available_tools"], [])
         self.assertEqual(set(config["excluded_tools"]), {"builtin:*", "mcp:*"})
-        session.send_and_wait.assert_awaited_once_with("A question", timeout=45)
+        session.send_and_wait.assert_awaited_once()
+        self.assertEqual(json.loads(session.send_and_wait.await_args.args[0]), {
+            "history": [], "current_message": "A question",
+        })
+        self.assertEqual(session.send_and_wait.await_args.kwargs, {"timeout": 45})
         client.create_session.return_value.__aexit__.assert_awaited_once()
         sdk.return_value.__aexit__.assert_awaited_once()
         self.assertFalse(Path(sdk.call_args.kwargs["base_directory"]).exists())

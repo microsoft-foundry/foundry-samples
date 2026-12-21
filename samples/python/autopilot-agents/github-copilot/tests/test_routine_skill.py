@@ -81,8 +81,10 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
         delivery_selector, deliver = routes[0]
         operator_selector, on_chat = routes[1]
         request = chat("Every five minutes, ask Copilot to write a short reminder to check the demo.")
+        state = Mock(get_value=Mock(return_value=None))
 
-        async def model(_prompt, tools):
+        async def model(_prompt, tools, *, history):
+            self.assertEqual(history, [])
             tool = next(tool for tool in tools if tool.name == TOOL_NAME)
             return await tool.handler(SimpleNamespace(arguments=ARGS))
 
@@ -98,20 +100,20 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             credential = credentials.return_value.__aenter__.return_value
             credential.get_token = AsyncMock(return_value=SimpleNamespace(token="synthetic"))
             self.assertTrue(operator_selector(request))
-            await on_chat(request, None)
+            await on_chat(request, state)
             self.assertEqual(requests, [])
             preview = request.send_activity.await_args.args[0].text
             self.assertIn("*/5 * * * * (UTC)", preview)
             self.assertIn(ARGS["prompt"], preview)
             code = re.search(r"APPROVE [0-9a-f]{16}", preview)[0]
 
-            await on_chat(chat(code, operator=OTHER_OPERATOR), None)
+            await on_chat(chat(code, operator=OTHER_OPERATOR), state)
             self.assertEqual(requests, [])
             confirmation = chat(code)
-            await on_chat(confirmation, None)
+            await on_chat(confirmation, state)
             self.assertEqual(requests, ["GET", "PUT"])
             self.assertIn("Created routine", confirmation.send_activity.await_args.args[0].text)
-            await on_chat(chat(code), None)
+            await on_chat(chat(code), state)
             self.assertEqual(requests, ["GET", "PUT"])
 
             body = bodies[0]
@@ -130,9 +132,12 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(delivery_selector(callback))
             ask.side_effect = None
             ask.return_value = "Time to check the demo."
-            await deliver(callback, None)
+            await deliver(callback, state)
             ask.assert_awaited_with(ARGS["prompt"])
-            self.assertEqual(callback.send_activity.await_args.args[0].text, "Time to check the demo.")
+            state.set_value.assert_not_called()
+            reply = callback.send_activity.await_args.args[0]
+            self.assertEqual(reply.text, "Time to check the demo.")
+            self.assertEqual(reply.text_format, "extendedmarkdown")
             self.assertEqual(requests, ["GET", "PUT"])
 
     async def test_model_cannot_supply_routing_or_propose_too_frequent_schedule(self):
