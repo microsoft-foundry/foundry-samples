@@ -107,6 +107,40 @@ azd provision
 azd deploy
 ```
 
+#### Deploying in a non-Model-Router region (or using a dedicated model)
+
+If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
+
+1. **For a new project (or `azd`-managed project):** Add a `deployments` entry under `services.ai-project` in `azure.yaml`, set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd provision` and `azd deploy`:
+
+   ```yaml
+   services:
+     ai-project:
+       host: azure.ai.project
+       deployments:
+         - name: gpt-5.4-mini
+           model:
+             format: OpenAI
+             name: gpt-5.4-mini
+             version: '2026-03-17'
+           sku:
+             name: GlobalStandard
+             capacity: 10
+   ```
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-5.4-mini"
+   azd provision
+   azd deploy
+   ```
+
+2. **For an existing Foundry project:** Deploy a model in your project (or pick an existing deployment), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd deploy`:
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
+   azd deploy
+   ```
+
 ### Invoke the deployed agent
 
 ```bash
