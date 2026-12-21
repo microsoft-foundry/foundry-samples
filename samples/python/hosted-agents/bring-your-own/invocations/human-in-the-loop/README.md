@@ -42,7 +42,7 @@ GET http://localhost:8088/invocations/docs/openapi.json
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 - Azure CLI installed and authenticated (`az login`)
-- Microsoft Foundry project in a [supported Model Router region](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (defaults to `"model-router"`, using Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router) with no model deployment required; leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset, or run `azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"` to target a dedicated deployment)
+- Microsoft Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with Auto enabled and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). The sample defaults to `"model-router"`, using Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router) with no model deployment required — leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset. If deploying to another region (such as `westus2`), or if Auto is unavailable or you prefer a dedicated deployment, deploy a model and run `azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"`.
 
 ### Run the agent locally
 
