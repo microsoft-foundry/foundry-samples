@@ -23,7 +23,10 @@ the last section lists what a production agent should add.
 
 1. `POST /invocations` with no live turn for the session calls
    `copilot_agent.start(task_id="copilot-<session_id>")`. A reused invocation id
-   is rejected (a best-effort check; see Production considerations).
+   is rejected (a best-effort check; see Production considerations). Only one
+   request per session starts a turn on a replica; a concurrent one gets `409`,
+   because a second `start()` would be framework steering, which cancels the
+   running turn.
 2. The task restores the latest session snapshot, if one exists, then creates
    or resumes the Copilot session. The snapshot is restored even when local
    files exist, because another replica may have run a later turn.
@@ -88,5 +91,6 @@ The sample omits the following on purpose. Add what your scenario needs:
 - **Authorization.** This sample scopes status, stream and cancel to the
   caller's session. Add an authorization model for your users, and treat tool
   permissions (`PermissionHandler.approve_all` here) as a security decision.
-- **Steering races.** Requests that arrive while a turn is finishing get `409`
-  and must be retried; a production agent can queue them durably instead.
+- **Steering races.** Requests that arrive while a turn is starting or
+  finishing get `409` and must be retried; a production agent can queue them
+  durably instead.

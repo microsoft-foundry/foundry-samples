@@ -171,7 +171,8 @@ uv run --frozen --project src/resilient-copilot python -m unittest discover -s t
 ## Troubleshooting
 
 - **`503` "Configure a Foundry model or GITHUB_TOKEN"**: set one backend in `.env`.
-- **`409` "Copilot is starting or closing"**: the turn is finishing; retry.
+- **`409` "Copilot is starting or closing"**: a turn for the session is starting
+  or finishing; retry.
 - **`404` on reconnect**: the replay is not on this replica or has expired; poll
   the status instead.
 - **Windows: a restarted run can't reopen a stream**: delete

@@ -105,6 +105,7 @@ class SampleTestCase(unittest.IsolatedAsyncioTestCase):
         FakeHarness.instances = []
         FakeHarness.block = False
         agent._LIVE.clear()
+        agent._STARTING.clear()
         for target, name, value in (
             (agent, "_CONFIG_ROOT", self.root / "config"),
             (agent, "_SNAPSHOT_STORE", self.snapshots),
@@ -199,8 +200,10 @@ class SnapshotTests(SampleTestCase):
 
 class TurnTests(SampleTestCase):
     async def test_turn_streams_checkpoints_and_completes(self):
+        self.assertTrue(agent.reserve_turn("session", "inv"))
         with self.assertLogs(agent.logger, "INFO") as logs:
             await agent.copilot_agent._fn(self.context())
+        self.assertNotIn("session", agent._STARTING)
         self.assertIn("resilient-copilot: turn completed and checkpointed",
                       "\n".join(logs.output))
         self.assertEqual(
@@ -393,6 +396,7 @@ class HttpTests(SampleTestCase):
             ) as start, patch.object(main.streams, "get_or_create",
                                      AsyncMock(return_value=FakeStream())):
                 invocation_id = f"inv-{type(body).__name__}"
+                agent._STARTING.clear()  # The mocked start never runs the turn.
                 response = await main.handle_invoke(
                     self.request(body, invocation_id=invocation_id)
                 )
@@ -476,6 +480,43 @@ class HttpTests(SampleTestCase):
             ))
         self.assertEqual(response.status_code, 503)
         self.assertIn("q1", (await self.controls.get(key))["questions"])
+        self.assertNotIn("session", agent._STARTING)
+
+    async def test_concurrent_requests_start_only_one_turn(self):
+        gate = asyncio.Event()
+
+        async def slow_stream(_invocation_id):
+            await gate.wait()
+            return FakeStream()
+
+        with patch.object(main.copilot_agent, "start", AsyncMock()) as start, patch.object(
+            main.streams, "get_or_create", AsyncMock(side_effect=slow_stream)
+        ):
+            first = asyncio.create_task(
+                main.handle_invoke(self.request("first", invocation_id="i1"))
+            )
+            while "session" not in agent._STARTING:
+                await asyncio.sleep(0)
+            second = await asyncio.wait_for(
+                main.handle_invoke(self.request("second", invocation_id="i2")), timeout=2
+            )
+            gate.set()
+            self.assertEqual((await first).status_code, 202)
+        self.assertEqual(second.status_code, 409)
+        start.assert_awaited_once()
+        # The started turn releases the reservation when it ends.
+        agent.release_turn("session", "i1")
+        self.assertNotIn("session", agent._STARTING)
+
+    def test_a_start_reservation_whose_turn_never_ran_expires(self):
+        with patch.object(agent.time, "monotonic", return_value=1000.0):
+            self.assertTrue(agent.reserve_turn("session", "i1"))
+            self.assertFalse(agent.reserve_turn("session", "i2"))
+        later = 1000.0 + agent._START_RESERVATION_SECONDS
+        with patch.object(agent.time, "monotonic", return_value=later):
+            self.assertTrue(agent.reserve_turn("session", "i2"))
+        agent.release_turn("session", "i1")  # A late exit must not free i2.
+        self.assertIn("session", agent._STARTING)
 
     async def test_answer_is_kept_when_its_stream_cannot_be_created(self):
         key = store.session_storage_key("session")

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 from azure.ai.agentserver.core import resolve_state_subdir
@@ -40,6 +41,11 @@ _SNAPSHOT_STORE = SessionSnapshotStore(resolve_state_subdir("copilot-snapshots")
 _CONTROL_STORE = ItemStore("copilot-controls", resolve_state_subdir("copilot-controls"))
 _INVOCATION_STORE = ItemStore("copilot-invocations", resolve_state_subdir("copilot-invocations"))
 _LIVE: dict[str, CopilotHarness] = {}
+# Sessions whose new turn was requested here: (invocation id, reserved at).
+_STARTING: dict[str, tuple[str, float]] = {}
+# Covers the gap until the turn appears in _LIVE; also frees a session whose
+# start() returned without running that input's handler here.
+_START_RESERVATION_SECONDS = 60.0
 # Serializes this process's read-modify-write of pending questions.
 _CONTROL_LOCK = asyncio.Lock()
 _SIMULATE_CRASH_AFTER_EVENTS = int(os.environ.get("SIMULATE_CRASH_AFTER_EVENTS", "-1"))
@@ -53,6 +59,26 @@ def _config_dir_for(session_id: str) -> Path:
 
 def live_harness(session_id: str) -> CopilotHarness | None:
     return _LIVE.get(session_id)
+
+
+def reserve_turn(session_id: str, invocation_id: str) -> bool:
+    """Let one request start a session's turn; the turn releases it on exit.
+
+    A second ``start()`` would be framework steering, which cancels the
+    running turn instead of queueing the prompt in Copilot.
+    """
+    now = time.monotonic()
+    held = _STARTING.get(session_id)
+    if session_id in _LIVE or (held and now - held[1] < _START_RESERVATION_SECONDS):
+        return False
+    _STARTING[session_id] = (invocation_id, now)
+    return True
+
+
+def release_turn(session_id: str, invocation_id: str) -> None:
+    held = _STARTING.get(session_id)
+    if held and held[0] == invocation_id:
+        del _STARTING[session_id]
 
 
 async def get_invocation_status(invocation_id: str) -> dict[str, Any] | None:
@@ -114,6 +140,13 @@ async def _run_turn(
 @multi_turn_task(name="copilot_agent", steerable=True)
 async def copilot_agent(ctx: TaskContext[dict]) -> None:
     """Keep one Copilot turn alive independently of its HTTP caller."""
+    try:
+        return await _copilot_turn(ctx)
+    finally:
+        release_turn(ctx.input["session_id"], ctx.input["invocation_id"])
+
+
+async def _copilot_turn(ctx: TaskContext[dict]) -> None:
     session_id = validate_session_id(ctx.input["session_id"])
     inv_id = ctx.input["invocation_id"]
     config_dir = _config_dir_for(session_id)

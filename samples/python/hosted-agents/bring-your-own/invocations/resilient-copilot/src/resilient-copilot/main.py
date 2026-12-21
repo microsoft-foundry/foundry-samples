@@ -27,6 +27,8 @@ try:
         copilot_agent,
         get_invocation_status,
         live_harness,
+        release_turn,
+        reserve_turn,
         restore_question,
         submit_elicitation_decision,
     )
@@ -38,6 +40,8 @@ except ImportError:  # allows running main.py from inside this directory
         copilot_agent,
         get_invocation_status,
         live_harness,
+        release_turn,
+        reserve_turn,
         restore_question,
         submit_elicitation_decision,
     )
@@ -157,6 +161,13 @@ async def handle_invoke(request: Request) -> Response:
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
 
+    if not reserve_turn(session_id, invocation_id):
+        # Another request is already starting this session's turn.
+        if answering and question is not None:
+            await restore_question(session_id, eid, question)
+        return JSONResponse(
+            {"error": "Copilot is starting or closing; retry shortly."}, status_code=409
+        )
     task_id = f"copilot-{session_id}"
     stream = None
     try:
@@ -175,6 +186,7 @@ async def handle_invoke(request: Request) -> Response:
         )
     except Exception:
         logger.exception("Could not start Copilot task")
+        release_turn(session_id, invocation_id)
         if answering and question is not None:
             await restore_question(session_id, eid, question)
         if stream is not None:
