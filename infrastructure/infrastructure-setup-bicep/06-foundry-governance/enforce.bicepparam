@@ -23,11 +23,9 @@ param enforcementMode = 'Default'
 
 param agents = {
   effect: 'Deny'
-  allowedAgentKinds: [
-    'prompt'
-    'hosted'
-    'workflow'
-  ]
+  // No allowedAgentKinds here: in the current preview, an allowed-kinds list in Deny
+  // rejects every new prompt agent (see README, Things to know). Keep it in the
+  // audit baseline, and block hosted agents through allowed container images.
   allowedContainerImages: [
     'contoso.azurecr.io/*'
   ]

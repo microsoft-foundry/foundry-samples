@@ -37,7 +37,7 @@ type agentControls = {
   @description('Audit (default), Deny or Disabled.')
   effect: effect?
 
-  @description('Only these agent kinds are allowed, for example ["prompt", "hosted", "workflow"]. Empty = not assigned.')
+  @description('Only these agent kinds are allowed, for example ["prompt", "hosted"]. Empty = not assigned. In the current preview, Deny with this list rejects every new prompt agent; see README, Things to know.')
   allowedAgentKinds: string[]?
 
   @description('These agent kinds are denied, for example ["external"]. Empty = not assigned.')
@@ -487,6 +487,11 @@ resource governanceInitiatives 'Microsoft.Authorization/policySetDefinitions@202
   name: initiativeNames[i]
   properties: {
     policyType: 'Custom'
+    // Azure stores 1.0.0 on a new custom initiative; setting it keeps what-if clean on re-runs.
+    version: '1.0.0'
+    versions: [
+      '1.0.0'
+    ]
     displayName: initiativeDisplayName
     description: 'Microsoft Foundry governance controls bundled by the 06-foundry-governance template.'
     metadata: {
@@ -522,6 +527,8 @@ var individualAssignments = [
 ]
 
 var initiativeAssignmentProperties = {
+  // Same major-version selector Azure stores for a custom initiative assignment (keeps what-if clean).
+  definitionVersion: '1.*.*'
   displayName: initiativeDisplayName
   description: 'Assigned by the Microsoft Foundry governance template (06-foundry-governance).'
   enforcementMode: enforcementMode

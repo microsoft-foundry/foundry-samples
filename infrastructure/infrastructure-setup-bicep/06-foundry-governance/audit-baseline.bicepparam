@@ -25,7 +25,6 @@ param agents = {
   allowedAgentKinds: [
     'prompt'
     'hosted'
-    'workflow'
   ]
   allowedContainerImages: [
     'contoso.azurecr.io/*'

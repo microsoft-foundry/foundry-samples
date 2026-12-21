@@ -17,7 +17,7 @@ enforce             = true
 
 agents = {
   effect                   = "Audit"
-  allowed_agent_kinds      = ["prompt", "hosted", "workflow"]
+  allowed_agent_kinds      = ["prompt", "hosted"]
   allowed_container_images = ["contoso.azurecr.io/*"]
 }
 

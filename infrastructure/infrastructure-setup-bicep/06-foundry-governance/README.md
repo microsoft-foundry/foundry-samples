@@ -97,7 +97,7 @@ Prerequisites:
 
 3. Wait for the assignments to take effect — up to **30 minutes** for tool, agent and model controls and **30–60 minutes** for hosted-agent egress. The same wait applies every time you change an assignment, including Audit → Deny. Then check **Azure Policy › Compliance** and the Foundry portal **Manage › Govern** page. Compliance reporting runs separately and can take up to **12 hours**; it also reports agents, toolboxes and deployments that existed before you assigned the policies.
 4. Verify before you enforce: in a test project, save a compliant and a non-compliant toolbox (or prompt agent), RAI policy and **new** hosted agent version, and confirm the results in compliance. Re-submitting an unchanged agent definition can return the existing version and isn't a new evaluation.
-5. When you're happy with the impact, switch to Deny by changing only the `effect` values in **your** parameter file (`enforce.bicepparam` shows which ones) and redeploy with the same scope arguments, so the scope and allow-lists stay the ones you piloted. Wait again and repeat the checks — non-compliant saves should now fail with an error that names the assignment. `enforcementMode=DoNotEnforce` turns off blocking for every control at once; it isn't the same as the `Audit` effect.
+5. When you're happy with the impact, switch to Deny by changing only the `effect` values in **your** parameter file (`enforce.bicepparam` shows which ones) and redeploy with the same scope arguments, so the scope and allow-lists stay the ones you piloted. If your file has `allowedAgentKinds`, remove it before you set `agents.effect` to `Deny`, as `enforce.bicepparam` does: effects are per area, so it would switch to Deny too (see [Things to know](#things-to-know) 15). The existing allowed-kinds assignment stays in place in Audit, because deployments are incremental. Wait again and repeat the checks — non-compliant saves should now fail with an error that names the assignment. `enforcementMode=DoNotEnforce` turns off blocking for every control at once; it isn't the same as the `Audit` effect.
 
 ## Parameters
 
@@ -137,7 +137,7 @@ Every `effect` defaults to `Audit`. **An empty list means the policy isn't assig
 
 ### Agents
 
-- Only prompt and workflow agents: `agents: { effect: 'Deny', allowedAgentKinds: ['prompt', 'workflow'] }`
+- Report agents that aren't prompt or hosted agents: `agents: { effect: 'Audit', allowedAgentKinds: ['prompt', 'hosted'] }` (keep this list in Audit for now; see [Things to know](#things-to-know))
 - Hosted agents only from your registry: `agents: { effect: 'Deny', allowedContainerImages: ['contoso.azurecr.io/*'] }`
 
 ### Models
@@ -227,13 +227,14 @@ MCP entries need a concrete `serverUrl` or `connectorId` (no wildcards, no bare 
 5. **The safety policy audits configuration; it doesn't apply filters** and only supports Audit/Disabled. Configure guardrails in Foundry.
 6. **Exceptions.** There are no custom non-compliance messages — Foundry shows the assignment display name, so keep `displayNamePrefix` clear. Exclude whole resources with `notScopes` or an [Azure Policy exemption](https://learn.microsoft.com/azure/governance/policy/concepts/exemption-structure); individual agents, toolboxes or tools can't be exempted.
 7. **Assign agent-kind policies directly**, not wrapped in your own initiative, so the Foundry create-agent experience can detect them up front. Initiative mode does this for you.
-8. **What a blocked request looks like.** A blocked model deployment fails with `InvalidResourceProperties` and a message that names the policy assignment and the failed condition. Blocked RAI-policy writes return an Azure Policy error naming the assignment. Agent and toolbox saves are rejected by Foundry with a policy error that references the assignment. A runtime egress block is different: the sandbox proxy returns `403` to the agent's outbound request.
+8. **What a blocked request looks like.** A blocked model deployment fails with `InvalidResourceProperties` and a message that names a policy assignment and the failed condition. It names the first assignment that finds the deployment non-compliant, which can be an Audit assignment; the block itself comes from a Deny assignment. Blocked RAI-policy writes return an Azure Policy error naming the assignment. Agent and toolbox saves are rejected by Foundry with a policy error that references the assignment. A runtime egress block is different: the sandbox proxy returns `403` to the agent's outbound request.
 9. **Preview controls can change.** Agent, container-image, tool, egress and safety controls are in preview, and their parameters and behavior can change. Until Deny is active for your subscription, Foundry still reports non-compliant agents and toolboxes but doesn't block the save, so confirm a Deny test in a sandbox before relying on it. If a non-compliant toolbox still saves more than 30 minutes after an enforced Deny assignment, capture the assignment and definition IDs, the target resource ID and the request, and contact support. Model-deployment and RAI-policy controls block the deployment or RAI-policy write itself once the assignment has taken effect.
 10. **Only new versions are admitted or denied.** Existing agent and toolbox versions are immutable: a new Deny assignment doesn't rewrite them, delete them or stop running sessions — they're reported as non-compliant instead. Fix the configuration and create a new compliant version. A configuration that passed before can be denied as a new version after you tighten the parameters.
-11. **Model router** needs `Microsoft` in `allowedPublishers` (or its asset ID) in addition to the publishers of every model it routes to.
+11. **Model router** needs `Microsoft` in `allowedPublishers` (or its asset ID) in addition to the publishers of every model it routes to. New Foundry resources include a deployment-less model router (`instant-model-router-*`) that the model policies evaluate, so without `Microsoft` every resource reports a non-compliant model before you deploy anything.
 12. **Egress rule hosts should be exact.** Wildcards are fine in `permittedDestinations`, but in testing an `Allow`, `Transform` or `Rewrite` rule whose `match.host` contains `*` was reported non-compliant by both the hosted-agent and the RAI-policy baseline checks. List each host (for example the regional Application Insights ingestion host) explicitly.
 13. **No RAI policy = non-compliant.** A hosted agent without `rai_config`, or one that points at a RAI policy without an egress section (for example `Microsoft.DefaultV2`), fails the egress check. Assigning the policies doesn't create or attach an RAI policy — agent authors attach a compliant one before they create the version. The RAI policy is resolved when a session starts, so changing its rules affects new sessions without a new agent version.
 14. **Egress governance isn't a network firewall** for arbitrary calls from hosted-agent code; combine it with [network isolation](https://learn.microsoft.com/azure/foundry/agents/how-to/virtual-networks).
+15. **Known issue (preview): allowed agent kinds in Deny block prompt agents.** With `allowedAgentKinds` and the `Deny` effect, Foundry currently rejects every new prompt agent version, even when `prompt` is in the list; the error reports `Operator Exists returned True for Field ...agents/agentKind`. Hosted agents are evaluated correctly, and compliance reporting marks prompt agents compliant. Until this is fixed, don't combine `allowedAgentKinds` with `agents.effect: 'Deny'`: remove the list before you switch the agents area to Deny (the enforce profiles leave it out), and restrict hosted agents with `allowedContainerImages` or `deniedAgentKinds`. Because effects are per area, the list can't stay in Audit in the same rollout as other agent controls in Deny; a Bicep redeploy leaves the earlier Audit assignment in place, while Terraform deletes it. Workflow agents are retired, so don't plan around the `workflow` kind.
 
 ## Change or roll back
 
@@ -280,15 +281,20 @@ done
 Before you change the scope, prefix or initiative setting of an existing rollout, run this clean-up (or save the outputs), or deploy the new settings under a different `--name`; otherwise the old assignments stay in place, possibly still enforcing, and the new deployment's outputs no longer list them. If the outputs are already overwritten, find every assignment this template created from the `metadata.source` it stamps on each one:
 
 ```bash
-# Lists assignments at the subscription and every resource group and resource below it
-az policy assignment list --scope /subscriptions/<subscription-id> --disable-scope-strict-match \
-  --query "[?metadata.source=='foundry-samples/06-foundry-governance'].{name:name, scope:scope, displayName:displayName}" -o table
+# The subscription, resource group or Foundry resource you deployed to. In a shared subscription,
+# use your own resource group or Foundry resource: other teams' deployments of this sample carry
+# the same metadata.
+SCOPE=<scope>
 
-# Review the list, then delete them
-for id in $(az policy assignment list --scope /subscriptions/<subscription-id> --disable-scope-strict-match \
-    --query "[?metadata.source=='foundry-samples/06-foundry-governance'].id" -o tsv); do
+# The list also returns assignments inherited from parent scopes, so keep only IDs at or below $SCOPE.
+az policy assignment list --scope "$SCOPE" --disable-scope-strict-match \
+    --query "[?metadata.source=='foundry-samples/06-foundry-governance'].id" -o tsv |
+  awk -v s="$SCOPE/" 'index(tolower($0), tolower(s)) == 1' > assignments.txt
+cat assignments.txt   # review the list
+
+while read -r id; do
   az policy assignment delete --name "${id##*/}" --scope "${id%/providers/Microsoft.Authorization/policyAssignments/*}"
-done
+done < assignments.txt
 
 # Custom initiatives this template created
 az policy set-definition list --query "[?metadata.source=='foundry-samples/06-foundry-governance'].name" -o tsv

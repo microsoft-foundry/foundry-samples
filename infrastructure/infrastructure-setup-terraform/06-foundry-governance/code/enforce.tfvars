@@ -18,8 +18,10 @@ enforce             = true
 # ]
 
 agents = {
-  effect                   = "Deny"
-  allowed_agent_kinds      = ["prompt", "hosted", "workflow"]
+  effect = "Deny"
+  # No allowed_agent_kinds here: in the current preview, an allowed-kinds list in Deny
+  # rejects every new prompt agent (see the Bicep README, Things to know). Keep it in
+  # the audit baseline, and block hosted agents through allowed container images.
   allowed_container_images = ["contoso.azurecr.io/*"]
 }
 
