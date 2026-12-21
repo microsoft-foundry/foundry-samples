@@ -32,7 +32,9 @@ mkdir my-tools-agent && cd my-tools-agent
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/02-tools/azure.yaml
 ```
 
-Follow the prompts to select or create a Foundry project in a [supported Model Router region](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset to use Model Router Auto with no model deployment required. To target an existing dedicated deployment instead, set:
+Follow the prompts to select or create a Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with [Auto enabled](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#turn-off-auto) and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset to use Model Router Auto with no model deployment required.
+
+If you deploy to another region (such as `westus2`), or if Auto is unavailable or you prefer a dedicated deployment, deploy a model in your project and set:
 
 ```bash
 azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
