@@ -32,6 +32,9 @@
         "westus3",
         "uksouth",
         "southindia",
+        "canadacentral",
+        "northcentralus",
+        "southeastasia",
         "koreacentral",
         "polandcentral",
         "switzerlandnorth",
@@ -1192,7 +1195,9 @@
               "type": "array",
               "defaultValue": [
                 "southindia",
-                "westus"
+                "westus",
+                "canadaeast",
+                "northcentralus"
               ]
             },
             "sku": {
