@@ -34,12 +34,6 @@ azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/m
 
 Follow the prompts to select or create a Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with [Auto enabled](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#turn-off-auto) and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset to use Model Router Auto with no model deployment required.
 
-If you deploy to another region (such as `westus2`), or if Auto is unavailable or you prefer a dedicated deployment, deploy a model in your project and set:
-
-```bash
-azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
-```
-
 ### Provision Azure resources (if needed)
 
 If you don't already have a Foundry project:
@@ -47,6 +41,38 @@ If you don't already have a Foundry project:
 ```bash
 azd provision
 ```
+
+#### Deploying in a non-Model-Router region (or using a dedicated model)
+
+If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
+
+1. **For a new project (or `azd`-managed project):** Add a `deployments` entry under `services.ai-project` in `azure.yaml`, set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd provision` to create the project and model deployment together:
+
+   ```yaml
+   services:
+     ai-project:
+       host: azure.ai.project
+       deployments:
+         - name: gpt-5.4-mini
+           model:
+             format: OpenAI
+             name: gpt-5.4-mini
+             version: '2026-03-17'
+           sku:
+             name: GlobalStandard
+             capacity: 10
+   ```
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-5.4-mini"
+   azd provision
+   ```
+
+2. **For an existing Foundry project:** Deploy a model in your project (or pick an existing deployment) and set:
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
+   ```
 
 ### Run the agent locally
 
