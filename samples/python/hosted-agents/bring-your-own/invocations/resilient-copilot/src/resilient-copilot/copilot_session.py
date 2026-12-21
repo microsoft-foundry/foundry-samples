@@ -11,6 +11,7 @@ from typing import Any
 import uuid
 
 from copilot import CopilotClient, PermissionHandler, ProviderConfig
+from copilot._telemetry import get_trace_context
 from copilot.session_events import SessionEventType
 
 logger = logging.getLogger(__name__)
@@ -104,17 +105,35 @@ class CopilotHarness:
         )
 
     def _on_event(self, event: Any) -> None:
-        """Queue an event with the send generation it arrived in."""
+        """Queue an event with the send generation it arrived in.
+
+        The SDK schedules session events on the event loop with
+        ``call_soon_threadsafe``, so this runs on the loop thread.
+        """
         self._queue.put_nowait((self._generation, event))
+
+    def _next_generation(self) -> None:
+        self._generation += 1
 
     async def send(self, prompt: str, mode: str = "enqueue") -> str:
         async with self._send_lock:
             if not self.accepting or self.session is None:
                 raise RuntimeError("Copilot is starting or closing; retry shortly.")
-            message_id = await self.session.send(prompt, mode=mode)
-            # Only idles that arrive after this send can end the turn.
-            self._generation += 1
-            return message_id
+            loop = asyncio.get_running_loop()
+
+            def accepted(_result: Any) -> None:
+                # The SDK calls this on its reader thread before reading the next
+                # event, so the bump is queued after older events and before any
+                # idle that follows this send. Only those later idles end the turn.
+                loop.call_soon_threadsafe(self._next_generation)
+
+            # Same RPC as session.send, plus the SDK's response-boundary hook.
+            params = {"sessionId": self.session.session_id, "prompt": prompt, "mode": mode}
+            params.update(get_trace_context())
+            response = await self.session._client.request(
+                "session.send", params, on_response_inline=accepted
+            )
+            return response["messageId"]
 
     async def events(self) -> AsyncIterator[Any]:
         while True:

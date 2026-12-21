@@ -271,12 +271,36 @@ class TurnTests(SampleTestCase):
         self.assertEqual((await self.invocations.get("inv"))["status"], "failed")
         self.assertEqual(self.stream.frames[-1]["type"], "turn_failed")
 
+    @staticmethod
+    def rpc_session(*, fail=False, after_response=None):
+        """Fake session whose RPC client orders work like the SDK reader thread."""
+
+        async def request(method, params, *, on_response_inline):
+            loop = asyncio.get_running_loop()
+            future = loop.create_future()
+            if fail:
+                loop.call_soon_threadsafe(future.set_exception, RuntimeError("x"))
+            else:
+                result = {"messageId": "m"}
+                on_response_inline(result)
+                loop.call_soon_threadsafe(future.set_result, result)
+                if after_response is not None:
+                    # An event read right after the response, before send() resumes.
+                    loop.call_soon_threadsafe(after_response)
+            return await future
+
+        return SimpleNamespace(session_id="s", _client=SimpleNamespace(request=request))
+
+    @staticmethod
+    def idle():
+        return SimpleNamespace(type=SessionEventType.SESSION_IDLE,
+                               data=SimpleNamespace(), agent_id=None)
+
     async def test_harness_ends_on_an_idle_from_a_failed_send(self):
         # A send that fails must not make an earlier idle look stale.
         harness = copilot_session.CopilotHarness("inv", "task", AsyncMock())
-        harness.session = SimpleNamespace(send=AsyncMock(side_effect=RuntimeError("x")))
-        idle = SimpleNamespace(type=SessionEventType.SESSION_IDLE,
-                               data=SimpleNamespace(), agent_id=None)
+        harness.session = self.rpc_session(fail=True)
+        idle = self.idle()
         harness._on_event(idle)
         with self.assertRaises(RuntimeError):
             await harness.send("steer", mode="immediate")
@@ -285,16 +309,26 @@ class TurnTests(SampleTestCase):
 
     async def test_idle_queued_before_a_native_send_does_not_end_the_turn(self):
         harness = copilot_session.CopilotHarness("inv", "task", AsyncMock())
-        harness.session = SimpleNamespace(send=AsyncMock(return_value="m"))
-        stale = SimpleNamespace(type=SessionEventType.SESSION_IDLE,
-                                data=SimpleNamespace(), agent_id=None)
+        harness.session = self.rpc_session()
+        stale = self.idle()
         harness._on_event(stale)
         await harness.send("steer", mode="immediate")
-        fresh = SimpleNamespace(type=SessionEventType.SESSION_IDLE,
-                                data=SimpleNamespace(), agent_id=None)
+        fresh = self.idle()
         harness._on_event(fresh)
         events = [event async for event in harness.events()]
         self.assertEqual(events, [stale, fresh])
+
+    async def test_idle_right_after_the_send_response_ends_the_turn(self):
+        harness = copilot_session.CopilotHarness("inv", "task", AsyncMock())
+        idle = self.idle()
+        harness.session = self.rpc_session(after_response=lambda: harness._on_event(idle))
+        await harness.send("steer", mode="immediate")
+
+        async def collect():
+            return [event async for event in harness.events()]
+
+        self.assertEqual(await asyncio.wait_for(collect(), timeout=2), [idle])
+
 
 class HttpTests(SampleTestCase):
     def setUp(self):
@@ -392,6 +426,19 @@ class HttpTests(SampleTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("q1", (await self.controls.get(key))["questions"])
 
+    async def test_answer_is_kept_when_its_stream_cannot_be_created(self):
+        key = store.session_storage_key("session")
+        await self.controls.put(key, {"questions": {"q1": {"elicitation_id": "q1"}}})
+        with patch.object(main.copilot_agent, "start", AsyncMock()) as start, patch.object(
+            main.streams, "get_or_create", AsyncMock(side_effect=RuntimeError("down"))
+        ):
+            response = await main.handle_invoke(self.request(
+                {"elicitation_id": "q1", "action": "accept"}, invocation_id="answer"
+            ))
+        self.assertEqual(response.status_code, 503)
+        start.assert_not_awaited()
+        self.assertIn("q1", (await self.controls.get(key))["questions"])
+
     async def test_cancel_targets_only_the_invocations_own_run(self):
         await self.invocations.put("inv", {
             "status": "running", "task_id": "copilot-session",
@@ -417,6 +464,8 @@ class HttpTests(SampleTestCase):
         self.assertNotIn("framework_input_id", json.loads(own.body))
         other = await main.handle_get(self.request(session_id="other"))
         self.assertEqual(other.status_code, 404)
+        missing = await main.handle_get(self.request(session_id=""))
+        self.assertEqual(missing.status_code, 400)
 
     async def test_sse_reconnect_replays_after_last_event_id(self):
         await self.invocations.put("inv", {"status": "completed", "task_id": "copilot-session"})

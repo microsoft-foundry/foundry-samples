@@ -158,12 +158,13 @@ async def handle_invoke(request: Request) -> Response:
         return JSONResponse({"error": str(exc)}, status_code=409)
 
     task_id = f"copilot-{session_id}"
-    stream = await streams.get_or_create(invocation_id)
-    await _INVOCATION_STORE.put(
-        invocation_id,
-        {"invocation_id": invocation_id, "task_id": task_id, "status": "running"},
-    )
+    stream = None
     try:
+        stream = await streams.get_or_create(invocation_id)
+        await _INVOCATION_STORE.put(
+            invocation_id,
+            {"invocation_id": invocation_id, "task_id": task_id, "status": "running"},
+        )
         await copilot_agent.start(
             task_id=task_id,
             input={
@@ -176,11 +177,12 @@ async def handle_invoke(request: Request) -> Response:
         logger.exception("Could not start Copilot task")
         if answering and question is not None:
             await restore_question(session_id, eid, question)
+        if stream is not None:
+            await stream.close()
         await _INVOCATION_STORE.put(
             invocation_id,
             {"invocation_id": invocation_id, "task_id": task_id, "status": "failed"},
         )
-        await stream.close()
         return JSONResponse({"error": "Could not start Copilot task."}, status_code=503)
     if "text/event-stream" in request.headers.get("accept", ""):
         return _stream_response(stream, invocation_id)
@@ -201,13 +203,13 @@ async def _replay_stream(invocation_id: str, running: bool) -> EventStream | Non
 @app.get_invocation_handler
 async def handle_get(request: Request) -> Response:
     """Replay then tail with SSE, or return the invocation's own JSON status."""
-    invocation_id = request.state.invocation_id
-    status = await get_invocation_status(invocation_id)
     try:
         session_id = _session_id(request)
-    except ValueError:
-        session_id = None
-    if status is not None and session_id and status["task_id"] != f"copilot-{session_id}":
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    invocation_id = request.state.invocation_id
+    status = await get_invocation_status(invocation_id)
+    if status is not None and status["task_id"] != f"copilot-{session_id}":
         # Never serve another session's turn.
         status = None
     if status is None:

@@ -23,12 +23,13 @@ the last section lists what a production agent should add.
 
 1. `POST /invocations` with no live turn for the session calls
    `copilot_agent.start(task_id="copilot-<session_id>")`. A reused invocation id
-   is rejected.
+   is rejected (a best-effort check; see Production considerations).
 2. The task restores the latest session snapshot, if one exists, then creates
    or resumes the Copilot session. The snapshot is restored even when local
    files exist, because another replica may have run a later turn.
 3. It sends the prompt and writes every Copilot event to the invocation's
-   stream until the parent session is idle.
+   stream until the parent session is idle. Only an idle that follows the
+   latest accepted send ends the turn.
 4. It stops the CLI, so the files are quiescent, and saves the session
    directory as one archive item. Values larger than 1 MB are handled by the
    State Store service.
@@ -69,7 +70,9 @@ The sample omits the following on purpose. Add what your scenario needs:
 
 - **Idempotent inputs.** Accept a client `input_id` and deduplicate retries; keep
   a durable journal of accepted inputs so none is lost between acceptance and
-  delivery.
+  delivery. Claim each invocation id atomically (for example with a conditional
+  write), including ids used for steer, queue and answer requests; the sample's
+  reused-id check is a plain read, so concurrent requests with one id can race.
 - **Concurrency between replicas.** Use ETag preconditions (`If-Match`) on state
   and snapshot writes so a stale execution cannot overwrite a newer one, and
   handle lease loss by stopping without writing.
