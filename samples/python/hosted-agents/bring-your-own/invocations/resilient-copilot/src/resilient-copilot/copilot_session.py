@@ -136,6 +136,7 @@ class CopilotHarness:
             return response["messageId"]
 
     async def events(self) -> AsyncIterator[Any]:
+        idle_generation: int | None = None
         while True:
             generation, event = await self._queue.get()
             yield event
@@ -148,9 +149,12 @@ class CopilotHarness:
             if parent and event.type == SessionEventType.SESSION_ERROR:
                 raise RuntimeError(str(data))
             if parent and event.type == SessionEventType.SESSION_IDLE:
+                idle_generation = generation
+            if idle_generation is not None:
                 async with self._send_lock:
-                    # Ignore an idle queued before a newer native send.
-                    if generation == self._generation and self._queue.empty():
+                    # End after the events already queued behind the parent idle,
+                    # unless a newer native send made that idle stale.
+                    if idle_generation == self._generation and self._queue.empty():
                         self.accepting = False
                         return
 

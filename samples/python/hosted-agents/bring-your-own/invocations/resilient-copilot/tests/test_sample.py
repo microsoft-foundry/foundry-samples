@@ -365,6 +365,19 @@ class TurnTests(SampleTestCase):
 
         self.assertEqual(await asyncio.wait_for(collect(), timeout=2), [idle])
 
+    async def test_events_queued_behind_the_parent_idle_still_end_the_turn(self):
+        harness = copilot_session.CopilotHarness("inv", "task", AsyncMock())
+        parent = self.idle()
+        child = SimpleNamespace(type=SessionEventType.SESSION_IDLE,
+                                data=SimpleNamespace(), agent_id="subagent")
+        harness._on_event(parent)
+        harness._on_event(child)
+
+        async def collect():
+            return [event async for event in harness.events()]
+
+        self.assertEqual(await asyncio.wait_for(collect(), timeout=2), [parent, child])
+
 
 class HttpTests(SampleTestCase):
     def setUp(self):
