@@ -185,6 +185,8 @@ def _select(prompt, labels, required=True, searchable=False, confirmation=False)
             elif key == "enter" and matches:
                 selected = matches[index]
                 return selected
+            elif key == "escape" and not confirmation:
+                raise KeyboardInterrupt
             elif key in ("escape", "timeout"):
                 if required:
                     raise RuntimeError("A selection is required after opting in; capability configuration cancelled.")
