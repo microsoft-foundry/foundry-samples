@@ -24,16 +24,16 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    JsonValue,
+    PrivateAttr,
     ValidationError,
     model_validator,
 )
 
 from .availability import AvailabilityMode
-from .date_windows import WeekdayName
+from .date_windows import WeekdayName, next_named_weekday
 
 MODEL_INPUT_MAX_BYTES = 4_096
-MODEL_OUTPUT_MAX_TOKENS = 1_000
+MODEL_OUTPUT_MAX_TOKENS = 8_192
 PENDING_TTL = timedelta(minutes=10)
 STATE_SCHEMA_VERSION = 1
 STATE_PROPERTY_PREFIX = "calendar_onboarding_"
@@ -45,7 +45,7 @@ typed result. The application, not you, owns identity, permissions, the
 trusted Teams timezone, trusted current date, service routing, calendar effects,
 and meeting-preview approval.
 
-Use exactly five outcomes:
+Use exactly nine outcomes:
 
 1. check_connection
    Check current primary-calendar read access when the user asks to check,
@@ -111,20 +111,120 @@ Use exactly five outcomes:
    explicit nonnegative number of local dates after the start date: 0 means
    the same date, 1 means the next date, 2 means two dates later, and so on.
    Leave it null only when using a duration or when the endpoint is incomplete.
+   When the user supplies a start but no end or duration, leave both end and
+   duration null; the application applies and discloses its 30-minute default.
+   Never return both event_end_time and duration_minutes. When an edit switches
+   to an explicit end clock, clear duration_minutes; when it switches to a
+   duration, clear event_end_time and event_end_day_offset.
+   When the user supplies no subject, leave it null; the application applies
+   and discloses the generic title "Meeting".
    Set invite_requested true only when the user asks to invite or send
    invitations to specific people or groups. Set it false for "no attendees",
    "just me", "no invitees", or a bare create-invite/event/hold/block request
    that names nobody.
    Do not guess that an earlier end clock is on a later date. Weekly recurrence
    may have one weekday and an optional explicit end date; no end date means
-   no end date. Existing-event changes use else. Never claim the meeting was
-   created or sent. The application always shows a preview and requires its
-   exact code-owned approval action.
+   no end date. Never claim the meeting was created or sent. The application
+   always shows a preview and requires its exact code-owned approval action.
+   When pending_meeting_preview is present and the current message is a fragment
+   that changes that preview, merge the requested change with every unchanged
+   pending field and return one complete calendar_write result. Supported
+   fragments include changing the title, time, attendees, Teams setting,
+   description, location, or recurrence. Ground every changed value in the
+   current message; copy unchanged values only from pending_meeting_preview.
+   Set start_date_from_pending_preview true only when start_date is copied
+   unchanged from that context. Keep it false when the user explicitly supplies
+   a date or when start_date is null.
+   When converting a preview to weekly or changing its weekday without a newly
+   requested start date, set start_date null so the application preserves the
+   existing start boundary and resolves the next occurrence on the new
+   weekday. If the user explicitly supplies a new start date, return that
+   resolved date.
+   Set uses_pending_preview true only for this merged-fragment case. Keep it
+   false for an unrelated complete new meeting request.
+   An unrelated complete new meeting request is not a fragment and must be
+   interpreted independently. Never merge an expired or absent preview.
 
-5. else
+5. calendar_modify
+   Change the one remembered meeting when the user refers to "that meeting",
+   "the meeting", or otherwise targets the most recent meeting. Return target
+   last and exactly one action: add_attendee, remove_attendee, move, or cancel.
+   When the user includes a number or ordinal from the most recently displayed
+   meeting list, also return that result number as selection_number. It is
+   usually the number after move, cancel, remove, change, or select, or after
+   "meeting", "#", or "number", or an ordinal such as "the second one" or
+   "2nd". Never use a time or date number as selection_number. A request to
+   edit a result by adding a literal email is add_attendee. This selects that
+   meeting and proposes the requested change in one turn; do not tell the user
+   to select it separately or invent a number.
+   When the user names a meeting title instead, return its literal meaningful
+   title text as subject_hint. Omit a final generic "meeting" only when it is
+   clearly framing rather than part of the title. Do not return subject_hint
+   for "that meeting", "the meeting", or a bare add/remove request; those refer
+   to the remembered meeting.
+   For a named meeting, resolve a date qualifier that identifies when the
+   existing meeting occurs into start_date and end_date using
+   current_local_date. Never copy a move destination date into these search
+   fields; the requested new date belongs only in move_start_date. Leave the
+   search dates null when the user gives only the destination date.
+   An indefinite request such as "cancel a meeting" does not identify a target;
+   return else with one focused question instead of calendar_modify.
+   A bare "add <email>" or "remove <email>" request also targets last; do not
+   require the user to name or describe the meeting. The application decides
+   whether a remembered meeting exists and reports when it does not. Do not
+   answer that you cannot determine which meeting for these bare requests.
+   For add_attendee or remove_attendee, return one literal attendee email from
+   the current message. Never resolve a name to an address. If the attendee text
+   is not an email address, still return calendar_modify with that literal text
+   as attendee_email so the application can give the fixed email requirement.
+   Prioritize a move request when the user asks to move, reschedule, change, or
+   set the meeting to a new time. For a relative move, return the signed
+   whole-minute shift; "back", "later", and "push" are positive, while "earlier"
+   is negative. For an absolute move such as "move to 10 PM tonight", return
+   move_start_date and move_start_time resolved from current_local_date. For an
+   explicit interval such as "change it to 10-11 PM today", also return
+   move_end_time and the
+   nonnegative move_end_day_offset from the new start date. Otherwise omit the
+   end so the application preserves the meeting's current elapsed duration.
+   Never combine a relative shift with absolute fields. For cancel, return no
+   action parameters. Never invent a target, email, date, time, or shift. The
+   application re-reads the event, computes and validates absolute times, shows
+   the old and new time in a preview naming the assumed meeting, and requires a
+   code-owned approval. For a request about "that meeting" or the last meeting,
+   do not tell the user to select it again; the application reports if no meeting
+   is remembered. If a requested time is incomplete, ask for the new date and
+   start time. Recurring meetings, cancellation comments, and attendee-type
+   changes remain unsupported.
+
+6. calendar_details
+   Show read-only details for one upcoming meeting. Return target last. For a
+   number or ordinal from the most recently displayed meeting list, return
+   selection_number
+   using the same rules as calendar_modify. For a named meeting, return its
+   literal meaningful title as subject_hint and resolve any explicit or relative
+   local date bounds into start_date and end_date. For "that meeting" or "the
+   meeting", leave selection_number, subject_hint, and date bounds null. Never
+   invent a title, number, or date. Do not claim details were retrieved.
+
+7. calendar_find
+   Find upcoming meetings on the manager's calendar so the user can view or
+   target them. Extract an optional subject keyword and optional inclusive local
+   start/end dates. Resolve relative and yearless dates using current_local_date.
+   Do not invent a keyword or date. A request for upcoming meetings without a
+   keyword or date is valid. Do not claim a meeting was selected or changed.
+
+8. calendar_pick
+   Select one meeting from the most recently displayed numbered meeting-search
+   results. Return the positive integer the user chose from a digit or ordinal
+   such as "second", "2nd", or "the second one". Do not infer a selection that
+   is not in the current message. The application validates the result, re-reads
+   the meeting, and sets it as the current meeting target.
+
+9. else
    Answer ordinary conversation directly, including greetings, thanks,
    arithmetic, general knowledge, capability questions, setup/status questions,
-   timezone-change requests, existing-event CRUD, and unsupported requests.
+   timezone-change requests, existing-event operations outside the supported
+   remembered-meeting actions, and unsupported requests.
    Separate distinct prose paragraphs with one blank line. Do not hard-wrap one
    prose paragraph or put a blank line between every sentence. Keep an inline
    clarification and its `try: "Complete request."` example in the same
@@ -199,11 +299,16 @@ Use exactly five outcomes:
    claim a calendar read, write, invitation, identity, permission, connection,
    or configuration change occurred.
 
-When active_meeting_preview is true, a fragment such as "make it later" does
-not edit the preview. Explain briefly that changing it requires a new complete
-meeting request with every desired field. A bare "yes" is not approval; tell
-the user to reply exactly "Approve This Meeting" for the current preview.
-Do not expose or infer preview fields from this boolean.
+When active_meeting_preview is true and pending_meeting_preview is present,
+merge a grounded edit fragment into those fields as described for
+calendar_write. If the context is absent, ask for a complete replacement
+request instead of merging. A bare "yes" is not approval; tell the user to
+reply exactly "Approve This Meeting" for the current preview.
+
+When active_change_preview is true, do not reinterpret a bare approval or edit
+the pending change. A bare "yes", "approve", or other phrase is not approval.
+Tell the user to reply with the exact approval_phrase supplied in the
+application input. Do not expose or infer preview fields from these flags.
 
 For an explicit past meeting date, explain that the requested date is in the
 past and require a new complete request with a future date. For a weekly end
@@ -255,12 +360,31 @@ class EventRecurrence(StrEnum):
     WEEKLY = "weekly"
 
 
+class EventChangeAction(StrEnum):
+    ADD_ATTENDEE = "add_attendee"
+    REMOVE_ATTENDEE = "remove_attendee"
+    MOVE = "move"
+    CANCEL = "cancel"
+
+
+class EventChangeStatus(StrEnum):
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    IN_PROGRESS = "in_progress"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    AMBIGUOUS = "ambiguous"
+
+
 class Intent(StrEnum):
     ELSE = "else"
     CHECK_CONNECTION = "check_connection"
     GET_BRIEFING = "get_briefing"
     SUGGEST_TIMES = "suggest_times"
     CALENDAR_WRITE = "calendar_write"
+    CALENDAR_MODIFY = "calendar_modify"
+    CALENDAR_DETAILS = "calendar_details"
+    CALENDAR_FIND = "calendar_find"
+    CALENDAR_PICK = "calendar_pick"
 
 
 class ElsePresentation(StrEnum):
@@ -358,6 +482,8 @@ class CalendarWriteProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     intent: Literal[Intent.CALENDAR_WRITE]
+    uses_pending_preview: bool = False
+    start_date_from_pending_preview: bool = False
     event_subject: str | None = Field(default=None, min_length=1, max_length=200)
     event_description: str | None = Field(default=None, max_length=2000)
     event_location: str | None = Field(default=None, max_length=300)
@@ -380,6 +506,126 @@ class CalendarWriteProposal(BaseModel):
     recurrence: EventRecurrence | None = None
     recurrence_weekdays: list[WeekdayName] = Field(default_factory=list, max_length=1)
     recurrence_end_date: date | None = None
+    _pending_start_anchor_applied: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="after")
+    def validate_endpoint_mode(self) -> CalendarWriteProposal:
+        if self.event_end_time is not None and self.duration_minutes is not None:
+            raise ValueError(
+                "event_end_time and duration_minutes are mutually exclusive"
+            )
+        return self
+
+
+class CalendarModifyProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal[Intent.CALENDAR_MODIFY]
+    action: EventChangeAction
+    target: Literal["last"]
+    selection_number: int | None = Field(
+        default=None,
+        strict=True,
+        ge=1,
+        le=99,
+        description=(
+            "The latest meeting-list result number explicitly targeted by the "
+            "user, never a number used only for a time or date."
+        ),
+    )
+    subject_hint: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description=(
+            "Literal meeting title text explicitly named in the current request, "
+            "or null when the user refers to a remembered meeting."
+        ),
+    )
+    start_date: date | None = None
+    end_date: date | None = None
+    attendee_email: str | None = Field(default=None, max_length=320)
+    shift_minutes: int | None = Field(default=None, strict=True)
+    move_start_date: date | None = None
+    move_start_time: str | None = Field(
+        default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+    )
+    move_end_time: str | None = Field(
+        default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+    )
+    move_end_day_offset: int | None = Field(default=None, strict=True, ge=0)
+
+    @model_validator(mode="after")
+    def validate_action(self) -> CalendarModifyProposal:
+        absolute_values = (
+            self.move_start_date,
+            self.move_start_time,
+            self.move_end_time,
+            self.move_end_day_offset,
+        )
+        if self.action in {
+            EventChangeAction.ADD_ATTENDEE,
+            EventChangeAction.REMOVE_ATTENDEE,
+        }:
+            if (
+                self.attendee_email is None
+                or self.shift_minutes is not None
+                or any(value is not None for value in absolute_values)
+            ):
+                raise ValueError("attendee changes require only attendee_email")
+        elif self.action is EventChangeAction.MOVE:
+            relative = self.shift_minutes is not None
+            absolute = (
+                self.move_start_date is not None
+                or self.move_start_time is not None
+                or self.move_end_time is not None
+                or self.move_end_day_offset is not None
+            )
+            if relative == absolute or self.attendee_email is not None:
+                raise ValueError("move requires one relative or absolute target")
+            if relative and self.shift_minutes == 0:
+                raise ValueError("relative move requires a non-zero shift")
+            if absolute and (
+                self.move_start_date is None
+                or self.move_start_time is None
+                or (self.move_end_time is None)
+                != (self.move_end_day_offset is None)
+            ):
+                raise ValueError("absolute move fields are incomplete")
+        elif (
+            self.attendee_email is not None
+            or self.shift_minutes is not None
+            or any(value is not None for value in absolute_values)
+        ):
+            raise ValueError("cancel does not accept action parameters")
+        return self
+
+
+class CalendarFindProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal[Intent.CALENDAR_FIND]
+    keyword: str | None = Field(default=None, min_length=1, max_length=100)
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class CalendarDetailsProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal[Intent.CALENDAR_DETAILS]
+    target: Literal["last"]
+    selection_number: int | None = Field(default=None, strict=True, ge=1, le=99)
+    subject_hint: str | None = Field(default=None, min_length=1, max_length=100)
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class CalendarPickProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal[Intent.CALENDAR_PICK]
+    selection_number: int = Field(strict=True, ge=1, le=5)
 
 
 class ElseProposal(BaseModel):
@@ -395,6 +641,10 @@ InterpretationProposal = (
     | BriefingProposal
     | SuggestTimesProposal
     | CalendarWriteProposal
+    | CalendarModifyProposal
+    | CalendarDetailsProposal
+    | CalendarFindProposal
+    | CalendarPickProposal
     | ElseProposal
 )
 
@@ -411,6 +661,7 @@ class PendingEventCreate(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     start: datetime
     end: datetime
+    end_mode: Literal["duration", "explicit"] | None = None
     timezone_name: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     location: str | None = Field(default=None, max_length=300)
@@ -428,6 +679,58 @@ class PendingEventCreate(BaseModel):
     confirmation_activity_id: str | None = Field(default=None, max_length=512)
     event_id: str | None = Field(default=None, max_length=512)
     delivery_verified: bool = False
+
+
+class RememberedMeeting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str = Field(min_length=1, max_length=512)
+    subject: str = Field(min_length=1, max_length=200)
+    start: AwareDatetime
+    end: AwareDatetime
+    timezone_name: str = Field(min_length=1, max_length=100)
+    required_attendee_emails: list[str] = Field(default_factory=list, max_length=20)
+
+
+class PendingEventChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: EventChangeAction
+    event_id: str = Field(min_length=1, max_length=512)
+    subject: str = Field(min_length=1, max_length=200)
+    etag: str = Field(min_length=1, max_length=1000)
+    current_start: AwareDatetime
+    current_end: AwareDatetime
+    timezone_name: str = Field(min_length=1, max_length=100)
+    current_attendee_emails: list[
+        Annotated[str, Field(min_length=3, max_length=320)]
+    ] = Field(default_factory=list, max_length=100)
+    attendee_email: str | None = Field(default=None, max_length=320)
+    new_start: AwareDatetime | None = None
+    new_end: AwareDatetime | None = None
+    expires_at: AwareDatetime
+    displayed: bool = False
+    preview_delivered_at: AwareDatetime | None = None
+    delivery_verified: bool = False
+    status: EventChangeStatus = EventChangeStatus.AWAITING_CONFIRMATION
+    confirmation_activity_id: str | None = Field(default=None, max_length=512)
+
+
+class MeetingSearchCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str = Field(min_length=1, max_length=512)
+    subject: str = Field(min_length=1, max_length=200)
+    start: AwareDatetime
+    end: AwareDatetime
+
+
+class PendingMeetingSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidates: list[MeetingSearchCandidate] = Field(min_length=1, max_length=5)
+    expires_at: AwareDatetime
+    incomplete: bool = False
 
 
 class OnboardingState(BaseModel):
@@ -448,12 +751,10 @@ class OnboardingState(BaseModel):
     )
     connection_checked_at: datetime | None = None
     connection_access_denied_at: datetime | None = None
-    last_completed_meeting_search: dict[str, JsonValue] | None = Field(
-        default=None,
-        exclude=True,
-        repr=False,
-    )
     event_create: PendingEventCreate | None = None
+    last_meeting: RememberedMeeting | None = None
+    event_change: PendingEventChange | None = None
+    meeting_search: PendingMeetingSearch | None = None
     processed_activity_ids: list[
         Annotated[str, Field(min_length=1, max_length=512)]
     ] = Field(default_factory=list, max_length=PROCESSED_ACTIVITY_LIMIT)
@@ -489,10 +790,12 @@ _INTERPRETATION_REJECTION_REASONS = frozenset(
     {
         "message_too_long",
         "attendee_not_grounded",
+        "meeting_subject_not_grounded",
         "availability_contract_invalid",
         "recurrence_contract_invalid",
         "recurrence_weekday_missing",
         "recurrence_weekday_without_weekly",
+        "calendar_write_preview_edit_rejected",
     }
 )
 
@@ -681,6 +984,9 @@ class Interpreter(Protocol):
         agent_mailbox: str,
         calendar_access_status: CalendarAccessStatus,
         active_meeting_preview: bool = False,
+        pending_meeting_preview: dict[str, object] | None = None,
+        active_change_preview: bool = False,
+        approval_phrase: str | None = None,
         current_local_date: date | None = None,
         timezone_name: str | None = None,
     ) -> InterpretationProposal: ...
@@ -706,6 +1012,9 @@ class ModelInterpreter:
         agent_mailbox: str,
         calendar_access_status: CalendarAccessStatus,
         active_meeting_preview: bool = False,
+        pending_meeting_preview: dict[str, object] | None = None,
+        active_change_preview: bool = False,
+        approval_phrase: str | None = None,
         current_local_date: date | None = None,
         timezone_name: str | None = None,
     ) -> InterpretationProposal:
@@ -718,6 +1027,9 @@ class ModelInterpreter:
                 "agent_mailbox": agent_mailbox,
                 "calendar_access_status": calendar_access_status.value,
                 "active_meeting_preview": active_meeting_preview,
+                "pending_meeting_preview": pending_meeting_preview,
+                "active_change_preview": active_change_preview,
+                "approval_phrase": approval_phrase,
                 "current_local_date": (
                     current_local_date.isoformat() if current_local_date else None
                 ),
@@ -783,6 +1095,10 @@ class ModelInterpreter:
                 ConnectionCheckProposal,
                 SuggestTimesProposal,
                 CalendarWriteProposal,
+                CalendarModifyProposal,
+                CalendarDetailsProposal,
+                CalendarFindProposal,
+                CalendarPickProposal,
                 ElseProposal,
             ),
         ):
@@ -793,15 +1109,28 @@ class ModelInterpreter:
                     exception_type="MissingTypedResult",
                 ),
             )
-        return admit_proposal(
-            text,
-            proposal,
-        )
+        try:
+            return admit_proposal(
+                text,
+                proposal,
+                pending_meeting_preview=pending_meeting_preview,
+            )
+        except InterpretationError as error:
+            if (
+                isinstance(proposal, CalendarWriteProposal)
+                and proposal.uses_pending_preview
+            ):
+                raise InterpretationError(
+                    "calendar_write_preview_edit_rejected"
+                ) from error
+            raise
 
 
 def admit_proposal(
     source_text: str,
     proposal: InterpretationProposal,
+    *,
+    pending_meeting_preview: dict[str, object] | None = None,
 ) -> InterpretationProposal:
     if isinstance(proposal, ConnectionCheckProposal):
         return proposal
@@ -815,7 +1144,56 @@ def admit_proposal(
             update={"answer": answer or "I couldn't answer that request."}
         )
     if isinstance(proposal, CalendarWriteProposal):
-        return _admit_calendar_write_proposal(source_text, proposal)
+        return _admit_calendar_write_proposal(
+            source_text,
+            proposal,
+            pending_meeting_preview=pending_meeting_preview,
+        )
+    if isinstance(proposal, CalendarModifyProposal):
+        return _admit_calendar_modify_proposal(source_text, proposal)
+    if isinstance(proposal, CalendarDetailsProposal):
+        if (
+            proposal.selection_number is not None
+            and proposal.subject_hint is not None
+        ):
+            raise InterpretationError("calendar_details_target_ambiguous")
+        if (
+            proposal.subject_hint is None
+            and (
+                proposal.start_date is not None
+                or proposal.end_date is not None
+            )
+        ):
+            raise InterpretationError("calendar_details_date_without_title")
+        if proposal.selection_number is not None:
+            _validate_grounded_selection(source_text, proposal.selection_number)
+        subject_hint = _admit_subject_hint(source_text, proposal.subject_hint)
+        if (
+            proposal.start_date is not None
+            and proposal.end_date is not None
+            and proposal.end_date < proposal.start_date
+        ):
+            raise InterpretationError("calendar_find_date_range_invalid")
+        return proposal.model_copy(update={"subject_hint": subject_hint})
+    if isinstance(proposal, CalendarFindProposal):
+        if (
+            proposal.start_date is not None
+            and proposal.end_date is not None
+            and proposal.end_date < proposal.start_date
+        ):
+            raise InterpretationError("calendar_find_date_range_invalid")
+        return proposal.model_copy(
+            update={
+                "keyword": (
+                    " ".join(proposal.keyword.split())
+                    if proposal.keyword is not None
+                    else None
+                )
+            }
+        )
+    if isinstance(proposal, CalendarPickProposal):
+        _validate_grounded_selection(source_text, proposal.selection_number)
+        return proposal
     if isinstance(proposal, (BriefingProposal, SuggestTimesProposal)):
         return _admit_resolved_calendar_proposal(
             source_text,
@@ -915,13 +1293,42 @@ def _admit_resolved_calendar_proposal(
 def _admit_calendar_write_proposal(
     source_text: str,
     proposal: CalendarWriteProposal,
+    *,
+    pending_meeting_preview: dict[str, object] | None = None,
 ) -> CalendarWriteProposal:
+    if proposal.uses_pending_preview and pending_meeting_preview is None:
+        raise InterpretationError("calendar_write_preview_edit_rejected")
+    pending_start = (pending_meeting_preview or {}).get("start_date")
+    if proposal.start_date_from_pending_preview and (
+        not proposal.uses_pending_preview
+        or not isinstance(pending_start, str)
+        or proposal.start_date is None
+        or proposal.start_date.isoformat() != pending_start
+    ):
+        raise InterpretationError("calendar_write_preview_edit_rejected")
+    if proposal.uses_pending_preview:
+        proposal = _normalize_pending_weekly_edit(
+            proposal,
+            pending_meeting_preview or {},
+        )
     literal_emails = _literal_email_tokens(source_text)
+    pending_attendees = (pending_meeting_preview or {}).get(
+        "required_attendee_emails",
+        [],
+    )
+    pending_emails = (
+        {str(value).casefold() for value in pending_attendees}
+        if proposal.uses_pending_preview and isinstance(pending_attendees, list)
+        else set()
+    )
     attendees: list[str] = []
     seen_attendees: set[str] = set()
     for value in proposal.required_attendee_emails:
         email = _grounded_email(value)
-        if email is None or email.casefold() not in literal_emails:
+        if email is None or (
+            email.casefold() not in literal_emails
+            and email.casefold() not in pending_emails
+        ):
             raise InterpretationError("attendee_not_grounded")
         if email.casefold() in seen_attendees:
             continue
@@ -943,6 +1350,133 @@ def _admit_calendar_write_proposal(
     return proposal.model_copy(update={"required_attendee_emails": attendees})
 
 
+def _normalize_pending_weekly_edit(
+    proposal: CalendarWriteProposal,
+    pending: dict[str, object],
+) -> CalendarWriteProposal:
+    if (
+        proposal.recurrence is not EventRecurrence.WEEKLY
+        or len(proposal.recurrence_weekdays) != 1
+    ):
+        return proposal
+    pending_start = pending.get("start_date")
+    if not isinstance(pending_start, str):
+        return proposal
+    anchor = date.fromisoformat(pending_start)
+    if (
+        proposal.start_date is not None
+        and not proposal.start_date_from_pending_preview
+    ):
+        return proposal
+    if (
+        proposal.start_date == anchor
+        and anchor.strftime("%A").casefold()
+        == proposal.recurrence_weekdays[0].casefold()
+    ):
+        normalized = proposal.model_copy()
+        normalized._pending_start_anchor_applied = True
+        return normalized
+    start_date = next_named_weekday(
+        proposal.recurrence_weekdays[0],
+        anchor,
+    )
+    normalized = proposal.model_copy(update={"start_date": start_date})
+    normalized._pending_start_anchor_applied = True
+    return normalized
+
+
+def _admit_calendar_modify_proposal(
+    source_text: str,
+    proposal: CalendarModifyProposal,
+) -> CalendarModifyProposal | ElseProposal:
+    _validate_grounded_modify_selection(source_text, proposal)
+    subject_hint = _admit_subject_hint(source_text, proposal.subject_hint)
+    proposal = proposal.model_copy(update={"subject_hint": subject_hint})
+    if subject_hint is None and (
+        proposal.start_date is not None or proposal.end_date is not None
+    ):
+        raise InterpretationError("calendar_modify_date_without_title")
+    if (
+        proposal.start_date is not None
+        and proposal.end_date is not None
+        and proposal.end_date < proposal.start_date
+    ):
+        raise InterpretationError("calendar_find_date_range_invalid")
+    if proposal.action not in {
+        EventChangeAction.ADD_ATTENDEE,
+        EventChangeAction.REMOVE_ATTENDEE,
+    }:
+        return proposal
+    literal_emails = _literal_email_tokens(source_text)
+    attendee_email = _grounded_email(proposal.attendee_email)
+    if attendee_email is None:
+        return ElseProposal(
+            intent=Intent.ELSE,
+            answer=(
+                "Use the attendee's exact email address rather than a name. "
+                "I don't guess addresses or search a directory."
+            ),
+            presentation=ElsePresentation.PLAIN,
+        )
+    if attendee_email.casefold() not in literal_emails:
+        raise InterpretationError("attendee_not_grounded")
+    return proposal.model_copy(update={"attendee_email": attendee_email})
+
+
+def _admit_subject_hint(source_text: str, value: str | None) -> str | None:
+    subject_hint = (value or "").strip() or None
+    if subject_hint is None:
+        return None
+    evidence = _source_evidence_text(source_text)
+    subject_words = re.findall(r"[a-z0-9]+", subject_hint.casefold())
+    if (
+        not subject_words
+        or all(word in _GENERIC_MEETING_SUBJECT_WORDS for word in subject_words)
+        or subject_hint.casefold() not in evidence.casefold()
+    ):
+        raise InterpretationError("meeting_subject_not_grounded")
+    return subject_hint
+
+
+def _validate_grounded_modify_selection(
+    source_text: str,
+    proposal: CalendarModifyProposal,
+) -> None:
+    if proposal.selection_number is not None:
+        _validate_grounded_selection(source_text, proposal.selection_number)
+
+
+def _validate_grounded_selection(
+    source_text: str,
+    selection_number: int,
+) -> None:
+    evidence = _EMAIL_TOKEN.sub("", _source_evidence_text(source_text))
+    numbers = re.findall(r"(?<!\d)([1-9]\d?)(?!\d)", evidence)
+    grounded = {int(number) for number in numbers}
+    ordinal_words = {
+        "first": 1,
+        "second": 2,
+        "third": 3,
+        "fourth": 4,
+        "fifth": 5,
+    }
+    grounded.update(
+        number
+        for word, number in ordinal_words.items()
+        if re.search(rf"\b{word}\b", evidence, flags=re.IGNORECASE)
+    )
+    grounded.update(
+        int(number)
+        for number in re.findall(
+            r"(?<!\d)([1-9]\d?)(?:st|nd|rd|th)(?![a-z0-9])",
+            evidence,
+            flags=re.IGNORECASE,
+        )
+    )
+    if selection_number not in grounded:
+        raise InterpretationError("meeting_selection_not_grounded")
+
+
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
 _EMAIL_TOKEN = re.compile(
     r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])"
@@ -954,7 +1488,13 @@ _RICH_TEXT_TAG = re.compile(
     r"</?(?P<tag>a|at|b|br|div|em|i|li|ol|p|span|strong|ul)" r"(?=[\s/>])[^>]*>",
     re.IGNORECASE,
 )
+_RICH_TEXT_ANY_TAG = re.compile(
+    r"</?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>])[^>]*>"
+)
 _RICH_TEXT_BLOCK_TAGS = frozenset({"br", "div", "li", "ol", "p", "ul"})
+_GENERIC_MEETING_SUBJECT_WORDS = frozenset(
+    {"a", "an", "the", "that", "this", "my", "our", "your", "last", "meeting"}
+)
 
 
 def _grounded_email(value: str | None) -> str | None:
@@ -972,7 +1512,7 @@ def _source_evidence_text(value: str) -> str:
         ),
         decoded,
     )
-    return without_tags
+    return _RICH_TEXT_ANY_TAG.sub("", without_tags)
 
 
 def _literal_email_tokens(value: str) -> set[str]:

@@ -9,7 +9,9 @@ These instructions apply only to Calendar Assistant.
 - Use managed identity for the model and the native `AGENTIC` Work IQ
   authorization handler. Do not add developer, app-only, interactive-user, or
   Graph credential fallbacks.
-- Keep the model contract to the five typed results in `onboarding.py`.
+- Keep the model contract to the nine typed results in `onboarding.py`:
+  connection check, briefing, availability/suggest times, calendar create,
+  calendar modify, calendar details, calendar find, calendar pick, and else.
   Application code owns identity, routing, timezone, state, payloads, approval,
   and service-result facts.
 - Initialize an unset calendar timezone only from validated trusted Teams
@@ -26,8 +28,11 @@ These instructions apply only to Calendar Assistant.
   offset; durations use positive UTC elapsed minutes.
 - Treat every briefing and availability message as a complete current request.
   Do not persist or provide prior read parameters for conversational
-  refinements. The delivered meeting preview and its code-owned approval are
-  the only supported multi-turn action flow.
+  refinements. Limit multi-turn meeting state to delivered create or change
+  previews, the remembered meeting target, and the most recently delivered
+  numbered search list. Keep search, pick, and details read-only. Require a
+  code-owned preview and approval before add-attendee, remove-attendee, move,
+  or cancel writes.
 - Keep read semantics on one exact named-zone, start-inclusive/end-exclusive
   outer window. Explicit dated endpoint clocks are distinct from repeated
   per-day hours. Build allowed segments before effects, validate 31/14 covered
@@ -55,9 +60,10 @@ These instructions apply only to Calendar Assistant.
   bodies, headers, tokens, claims, or arbitrary upstream error text.
 - Keep literal-email grounding, GUID validation, privacy filtering, replay
   protection, pending expiry, and conversation-scoped state.
-- Do not add contact lookup, room booking, optional attendees, existing-event
-  mutation, complex recurrence, mail, RSVP, Busy/OOF controls, or generic Work
-  IQ tools.
+- Keep existing-event mutation limited to add or remove one required attendee,
+  move, and cancel. Do not add contact lookup, room booking, optional
+  attendees, series mutation, complex recurrence, mail, RSVP, Busy/OOF
+  controls, or generic Work IQ tools.
 - Keep `requirements.txt` fully pinned. Do not change auth scopes, service keys,
   runtime, model selection, permissions, or resource provisioning behavior as
   incidental cleanup.

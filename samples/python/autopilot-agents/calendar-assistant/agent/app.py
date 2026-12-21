@@ -33,6 +33,8 @@ from .calendar import (
     WORKIQ_SCOPE,
     CalendarPage,
     CalendarWorkIQ,
+    MeetingSearchEvent,
+    MutableCalendarEvent,
     ScheduleProbeRequest,
     CreatedEventReceipt,
     IdentityBinding,
@@ -68,10 +70,16 @@ from .date_windows import (
 from .onboarding import (
     ActivityCoordinates,
     BriefingProposal,
+    CalendarDetailsProposal,
+    CalendarFindProposal,
+    CalendarPickProposal,
     CalendarWriteProposal,
+    CalendarModifyProposal,
     ConnectionCheckProposal,
     ElseProposal,
     EventCreateStatus,
+    EventChangeAction,
+    EventChangeStatus,
     EventRecurrence,
     InterpretationError,
     InterpretationFailureCategory,
@@ -82,6 +90,10 @@ from .onboarding import (
     OnboardingState,
     PENDING_TTL,
     PendingEventCreate,
+    PendingEventChange,
+    MeetingSearchCandidate,
+    PendingMeetingSearch,
+    RememberedMeeting,
     SuggestTimesProposal,
     calendar_access_status,
     load_state,
@@ -99,13 +111,30 @@ logger = logging.getLogger(__name__)
 GUID = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 EVENT_CREATE_NAMESPACE = UUID("82de4269-5fd2-45e0-88f6-fde5bbc7767e")
 MEETING_CREATE_APPROVAL = "Approve This Meeting"
+MEETING_CHANGE_APPROVAL = "Approve This Change"
+MEETING_CANCEL_APPROVAL = "Approve Cancellation"
+DEFAULT_EVENT_DURATION_MINUTES = 30
+DEFAULT_EVENT_SUBJECT = "Meeting"
+MAX_MEETING_SEARCH_DAYS = 31
+MAX_MEETING_SEARCH_RESULTS = 5
 MAX_CONVERSATION_ID_LENGTH = 1024
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 def _is_meeting_approval(value: str) -> bool:
-    normalized = " ".join(value.strip().casefold().split())
-    return normalized == MEETING_CREATE_APPROVAL.casefold()
+    return _normalized_phrase(value) == MEETING_CREATE_APPROVAL.casefold()
+
+
+def _normalized_phrase(value: str) -> str:
+    return " ".join(value.strip().casefold().split())
+
+
+def _is_change_approval(value: str) -> bool:
+    return _normalized_phrase(value) == MEETING_CHANGE_APPROVAL.casefold()
+
+
+def _is_cancel_approval(value: str) -> bool:
+    return _normalized_phrase(value) == MEETING_CANCEL_APPROVAL.casefold()
 
 
 class WorkIQAuthorizationUnavailable(Exception):
@@ -174,11 +203,104 @@ def _event_create_confirmation(event: PendingEventCreate) -> str:
         (
             f'<p>Reply exactly <strong>"{MEETING_CREATE_APPROVAL}"</strong> '
             "to create it. "
-            "To change details, send a new complete meeting request. Only the "
-            "latest preview can be approved.</p>"
+            "To change details, say what to change and I will show the full "
+            "updated preview. Only the latest preview can be approved.</p>"
         )
     )
     return "".join(sections)
+
+
+def _pending_meeting_preview_context(
+    state: OnboardingState,
+) -> dict[str, object] | None:
+    event = state.event_create
+    if (
+        not _has_active_meeting_preview(state)
+        or event is None
+        or event.end_mode is None
+    ):
+        return None
+    explicit_end = event.end_mode == "explicit"
+    duration_minutes = (
+        None
+        if explicit_end
+        else int(
+            (
+                event.end.astimezone(timezone.utc)
+                - event.start.astimezone(timezone.utc)
+            ).total_seconds()
+            // 60
+        )
+    )
+    return {
+        "event_subject": event.subject,
+        "event_description": event.description,
+        "event_location": event.location,
+        "start_date": event.start.date().isoformat(),
+        "event_start_time": event.start.strftime("%H:%M"),
+        "event_end_time": event.end.strftime("%H:%M") if explicit_end else None,
+        "event_end_day_offset": (
+            (event.end.date() - event.start.date()).days
+            if explicit_end
+            else None
+        ),
+        "duration_minutes": duration_minutes,
+        "required_attendee_emails": list(event.required_attendee_emails),
+        "invite_requested": bool(event.required_attendee_emails),
+        "teams_meeting": event.teams_meeting,
+        "recurrence": event.recurrence.value,
+        "recurrence_weekdays": list(event.recurrence_weekdays),
+        "recurrence_end_date": (
+            event.recurrence_end_date.isoformat()
+            if event.recurrence_end_date is not None
+            else None
+        ),
+    }
+
+
+def _pending_meeting_request_example(event: PendingEventCreate) -> str:
+    request = (
+        f'Create a meeting called "{event.subject}" on '
+        f"{_display_date(event.start.date())} at "
+        f"{_display_clock(event.start)}"
+    )
+    if event.end_mode == "duration":
+        request += f" for {_elapsed_text(event.start, event.end)}"
+    else:
+        request += f" ending at {_display_clock(event.end)}"
+        if event.end.date() != event.start.date():
+            request += f" on {_display_date(event.end.date())}"
+    if event.required_attendee_emails:
+        request += " with " + ", ".join(event.required_attendee_emails)
+    if event.teams_meeting:
+        request += " as a Teams meeting"
+    else:
+        request += " without a Teams meeting"
+    if event.location is not None:
+        request += f' at "{event.location}"'
+    if event.description is not None:
+        request += f' with description "{event.description}"'
+    if event.recurrence is EventRecurrence.WEEKLY:
+        request += (
+            " repeating every "
+            + ", ".join(day.title() for day in event.recurrence_weekdays)
+        )
+        if event.recurrence_end_date is not None:
+            request += f" through {_display_date(event.recurrence_end_date)}"
+        else:
+            request += " with no end date"
+    return request + "."
+
+
+def _pending_preview_edit_fallback(event: PendingEventCreate) -> str:
+    example = _escape_markdown_text(_pending_meeting_request_example(event))
+    return (
+        "I couldn't apply that change to the current preview. Send a complete "
+        "request, for example: "
+        f"{example} "
+        f'Or reply exactly **"{MEETING_CREATE_APPROVAL}"** to approve the '
+        "current preview."
+    )
 
 
 def expire_pending_event_create(state: OnboardingState, now: datetime) -> bool:
@@ -214,27 +336,397 @@ def _aware_utc_timestamp(value: datetime | None) -> datetime | None:
 
 
 def _event_elapsed_text(event: PendingEventCreate) -> str:
-    elapsed = event.end.astimezone(timezone.utc) - event.start.astimezone(timezone.utc)
+    return _elapsed_text(event.start, event.end)
+
+
+def _elapsed_text(start: datetime, end: datetime) -> str:
+    elapsed = end.astimezone(timezone.utc) - start.astimezone(timezone.utc)
     total_minutes = int(elapsed.total_seconds() // 60)
     suffix = "" if total_minutes == 1 else "s"
-    return f"{total_minutes} minute{suffix} elapsed"
+    return f"{total_minutes} minute{suffix}"
 
 
-def _event_time_text(event: PendingEventCreate) -> str:
-    start = _display_clock(event.start)
-    end = _display_clock(event.end)
-    if event.start.date() != event.end.date():
+def _meeting_time_text(start_at: datetime, end_at: datetime) -> str:
+    start = _display_clock(start_at)
+    end = _display_clock(end_at)
+    if start_at.date() != end_at.date():
         return (
-            f"{event.start.strftime('%A, %B')} {event.start.day}, "
-            f"{event.start.year}, {start}–"
-            f"{event.end.strftime('%A, %B')} {event.end.day}, "
-            f"{event.end.year}, {end}"
+            f"{start_at.strftime('%A, %B')} {start_at.day}, "
+            f"{start_at.year}, {start}–"
+            f"{end_at.strftime('%A, %B')} {end_at.day}, "
+            f"{end_at.year}, {end}"
         )
     if start[-2:] == end[-2:]:
         start = start[:-3]
     return (
-        f"{event.start.strftime('%A, %B')} {event.start.day}, "
-        f"{event.start.year}, {start}–{end}"
+        f"{start_at.strftime('%A, %B')} {start_at.day}, "
+        f"{start_at.year}, {start}–{end}"
+    )
+
+
+def _event_time_text(event: PendingEventCreate) -> str:
+    return _meeting_time_text(event.start, event.end)
+
+
+def _utc_offset_text(value: datetime) -> str:
+    offset = value.utcoffset()
+    if offset is None:
+        return "UTC offset unavailable"
+    total_minutes = int(offset.total_seconds() // 60)
+    sign = "+" if total_minutes >= 0 else "-"
+    hours, minutes = divmod(abs(total_minutes), 60)
+    return f"UTC{sign}{hours:02d}:{minutes:02d}"
+
+
+def _remembered_meeting(event: MutableCalendarEvent) -> RememberedMeeting:
+    return RememberedMeeting(
+        event_id=event.event_id,
+        subject=event.subject[:200],
+        start=event.start,
+        end=event.end,
+        timezone_name=event.timezone_name,
+        required_attendee_emails=[
+            attendee.address for attendee in event.attendees if attendee.address
+        ][:20],
+    )
+
+
+def _remembered_changed_meeting(change: PendingEventChange) -> RememberedMeeting:
+    attendees = list(change.current_attendee_emails)
+    if change.action is EventChangeAction.ADD_ATTENDEE:
+        attendees.append(change.attendee_email or "")
+    elif change.action is EventChangeAction.REMOVE_ATTENDEE:
+        attendees = [
+            attendee
+            for attendee in attendees
+            if attendee.casefold() != (change.attendee_email or "").casefold()
+        ]
+    start = change.new_start or change.current_start
+    end = change.new_end or change.current_end
+    return RememberedMeeting(
+        event_id=change.event_id,
+        subject=change.subject,
+        start=start,
+        end=end,
+        timezone_name=change.timezone_name,
+        required_attendee_emails=attendees[:20],
+    )
+
+
+def _meeting_search_suggestion(state: OnboardingState) -> str:
+    remembered_title = (
+        state.last_meeting.subject.strip()
+        if state.last_meeting is not None
+        else ""
+    )
+    searchable_title = " ".join(remembered_title.split())
+    if (
+        remembered_title
+        and remembered_title == searchable_title
+        and len(remembered_title) <= 100
+    ):
+        return f"find my meetings titled {escape(remembered_title)}"
+    return "find my upcoming meetings"
+
+
+def _event_change_confirmation(change: PendingEventChange) -> str:
+    subject = escape(change.subject)
+    current_offset = _utc_offset_text(change.current_start)
+    current_end_offset = _utc_offset_text(change.current_end)
+    if current_end_offset != current_offset:
+        current_offset = f"{current_offset} to {current_end_offset}"
+    if change.action in {
+        EventChangeAction.ADD_ATTENDEE,
+        EventChangeAction.REMOVE_ATTENDEE,
+    }:
+        resulting_attendees = list(change.current_attendee_emails)
+        if change.action is EventChangeAction.ADD_ATTENDEE:
+            resulting_attendees.append(change.attendee_email or "")
+            action_detail = (
+                "<li><strong>Add required attendee:</strong> "
+                f"{escape(change.attendee_email or '')}</li>"
+            )
+        else:
+            resulting_attendees = [
+                attendee
+                for attendee in resulting_attendees
+                if attendee.casefold() != (change.attendee_email or "").casefold()
+            ]
+            action_detail = (
+                "<li><strong>Remove attendee:</strong> "
+                f"{escape(change.attendee_email or '')}</li>"
+            )
+        attendee_text = ", ".join(resulting_attendees) or "None"
+        detail = (
+            f"{action_detail}"
+            "<li><strong>Resulting attendees:</strong> "
+            f"{escape(attendee_text)}</li>"
+        )
+        approval = MEETING_CHANGE_APPROVAL
+        heading = "Meeting change preview"
+    elif change.action is EventChangeAction.MOVE:
+        new_offset = _utc_offset_text(change.new_start)
+        new_end_offset = _utc_offset_text(change.new_end)
+        if new_end_offset != new_offset:
+            new_offset = f"{new_offset} to {new_end_offset}"
+        detail = (
+            "<li><strong>New time:</strong> "
+            f"{escape(_meeting_time_text(change.new_start, change.new_end))} "
+            f"({escape(change.timezone_name)}, "
+            f"{escape(new_offset)})</li>"
+        )
+        approval = MEETING_CHANGE_APPROVAL
+        heading = "Meeting change preview"
+    else:
+        detail = "<li><strong>Action:</strong> Cancel this meeting</li>"
+        approval = MEETING_CANCEL_APPROVAL
+        heading = "Cancellation preview"
+    return (
+        f"<strong>{heading}</strong><ul>"
+        f"<li><strong>Assumed meeting:</strong> {subject}</li>"
+        f"<li><strong>Current time:</strong> "
+        f"{escape(_meeting_time_text(change.current_start, change.current_end))} "
+        f"({escape(change.timezone_name)}, "
+        f"{escape(current_offset)})</li>"
+        f"{detail}</ul>"
+        f"Reply with exactly <strong>{escape(approval)}</strong> to continue."
+    )
+
+
+def _event_change_existing_message(change: PendingEventChange) -> str:
+    if change.status is EventChangeStatus.AWAITING_CONFIRMATION:
+        return _event_change_confirmation(change)
+    if change.status is EventChangeStatus.IN_PROGRESS:
+        return (
+            "The approved meeting change is still marked as in progress. "
+            "I won't repeat it automatically."
+        )
+    if change.status is EventChangeStatus.AMBIGUOUS:
+        return (
+            "I couldn't confirm whether that meeting change completed. I won't "
+            "retry it. Check the meeting before making another change."
+        )
+    if change.status is EventChangeStatus.SUCCEEDED:
+        return "That meeting change was already requested. I won't repeat it."
+    return "That meeting change is closed. Send a new request to try again."
+
+
+def _change_preview_active(state: OnboardingState) -> bool:
+    return (
+        state.event_change is not None
+        and state.event_change.status is EventChangeStatus.AWAITING_CONFIRMATION
+    )
+
+
+def _change_approval_phrase(state: OnboardingState) -> str | None:
+    if not _change_preview_active(state):
+        return None
+    return (
+        MEETING_CANCEL_APPROVAL
+        if state.event_change.action is EventChangeAction.CANCEL
+        else MEETING_CHANGE_APPROVAL
+    )
+
+
+def _expire_pending_event_change(state: OnboardingState, now: datetime) -> bool:
+    pending = state.event_change
+    if (
+        pending is None
+        or pending.status is not EventChangeStatus.AWAITING_CONFIRMATION
+        or now.astimezone(timezone.utc) < pending.expires_at.astimezone(timezone.utc)
+    ):
+        return False
+    state.event_change = None
+    return True
+
+
+def _event_is_changeable(
+    event: MutableCalendarEvent | MeetingSearchEvent,
+    now: datetime,
+) -> str | None:
+    if event.is_cancelled:
+        return "That meeting is already cancelled."
+    if event.event_type != "singleInstance":
+        return "This sample only changes one-time meetings, not a series."
+    if not event.is_organizer:
+        return "Only meetings organized by this calendar can be changed."
+    if event.start.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+        return "That meeting has already started or passed."
+    return None
+
+
+def _event_is_viewable(
+    event: MutableCalendarEvent | MeetingSearchEvent,
+    now: datetime,
+) -> str | None:
+    if event.is_cancelled:
+        return "That meeting is already cancelled."
+    if (
+        isinstance(event, MutableCalendarEvent)
+        and event.event_type == "seriesMaster"
+    ):
+        if (
+            event.recurrence_open_ended
+            or (
+                event.recurrence_end_date is not None
+                and event.recurrence_end_date
+                >= now.astimezone(ZoneInfo(event.timezone_name)).date()
+            )
+        ):
+            return None
+    if event.end.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+        return "That meeting has already ended."
+    return None
+
+
+def _meeting_search_results(
+    search: PendingMeetingSearch,
+    timezone_name: str,
+) -> str:
+    items = "".join(
+        (
+            f"<li>{escape(candidate.subject)} — "
+            f"{escape(_meeting_time_text(candidate.start, candidate.end))}</li>"
+        )
+        for candidate in search.candidates
+    )
+    return (
+        "<strong>Upcoming meetings</strong><ol>"
+        f"{items}</ol>"
+        f"Times are shown in {escape(timezone_name)}."
+    )
+
+
+def _numbered_change_example(
+    request: CalendarModifyProposal | CalendarDetailsProposal,
+    option_number: int,
+) -> str:
+    if isinstance(request, CalendarDetailsProposal):
+        return f"Show details for {option_number}."
+    if request.action is EventChangeAction.CANCEL:
+        return f"Cancel {option_number}."
+    if request.action is EventChangeAction.MOVE:
+        return f"Move {option_number} to 3 PM today."
+    attendee = request.attendee_email or "person@example.com"
+    if request.action is EventChangeAction.ADD_ATTENDEE:
+        return f"Add {attendee} to {option_number}."
+    return f"Remove {attendee} from {option_number}."
+
+
+def _meeting_details(event: MutableCalendarEvent) -> str:
+    attendees = ", ".join(
+        attendee.address for attendee in event.attendees if attendee.address
+    ) or "None"
+    if event.recurrence_weekdays:
+        recurrence_end = (
+            "through " + _display_date(event.recurrence_end_date)
+            if event.recurrence_end_date is not None
+            else "no end date"
+        )
+        repeats = (
+            "Every "
+            + ", ".join(day.title() for day in event.recurrence_weekdays)
+            + f"; {recurrence_end}"
+        )
+    elif event.is_recurring:
+        repeats = "Recurring series"
+    else:
+        repeats = "None"
+    description = _details_description(event.description)
+    items = (
+        f"<li><strong>Title:</strong> {escape(event.subject)}</li>",
+        (
+            f"<li><strong>When:</strong> "
+            f"{escape(_meeting_time_text(event.start, event.end))} "
+            f"({escape(event.timezone_name)}; "
+            f"{escape(_elapsed_text(event.start, event.end))})</li>"
+        ),
+        f"<li><strong>Attendees:</strong> {escape(attendees)}</li>",
+        (
+            "<li><strong>Teams Meeting:</strong> "
+            f"{'Yes' if event.teams_meeting else 'No'}</li>"
+        ),
+        f"<li><strong>Location:</strong> {escape(event.location or 'None')}</li>",
+        (
+            "<li><strong>Description:</strong> "
+            f"{escape(description or 'None')}</li>"
+        ),
+        f"<li><strong>Repeats:</strong> {escape(repeats)}</li>",
+    )
+    return (
+        "<p><strong>Meeting details</strong></p><ul>"
+        + "".join(items)
+        + "</ul>"
+    )
+
+
+_DETAILS_DIVIDER = re.compile(r"(?:_{10,}|-{10,})")
+_DETAILS_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+_DETAILS_TEAMS_URL = re.compile(
+    r"https?://(?:"
+    r"(?:www\.)?teams\.microsoft\.com/(?:l/meetup-join|meet|meetingOptions)"
+    r"|aka\.ms/JoinTeamsMeeting"
+    r")\S*",
+    re.IGNORECASE,
+)
+
+
+def _details_description(value: str | None) -> str | None:
+    description = " ".join((value or "").split())
+    if not description:
+        return None
+    markers = [
+        match
+        for pattern in (_DETAILS_DIVIDER, _DETAILS_URL)
+        if (match := pattern.search(description)) is not None
+    ]
+    if not markers:
+        return description[:300]
+    marker = min(markers, key=lambda match: match.start())
+    prefix = description[: marker.start()].rstrip(" :-|")
+    if _DETAILS_TEAMS_URL.match(marker.group()):
+        sentence_break, separator_length = max(
+            (
+                (prefix.rfind(separator), len(separator))
+                for separator in (". ", "! ", "? ", "。", "！", "？")
+            ),
+            key=lambda item: item[0],
+        )
+        remnant_start = (
+            sentence_break + separator_length
+            if sentence_break >= 0
+            else 0
+        )
+        remnant = prefix[remnant_start:].strip(" :-|")
+        if len(remnant) <= 40:
+            prefix = prefix[:remnant_start].rstrip(" :-|")
+    return prefix[:300] or None
+
+
+def _named_meeting_not_found(
+    subject: str,
+    start_date: date | None,
+    end_date: date | None,
+    local_date: date,
+    *,
+    changeable: bool = False,
+) -> str:
+    if start_date is None and end_date is None:
+        window = f"in the next {MAX_MEETING_SEARCH_DAYS} days"
+    else:
+        effective_start = start_date or local_date
+        effective_end = end_date or effective_start
+        if effective_start == effective_end:
+            window = f"on {_display_date(effective_start)}"
+        else:
+            window = (
+                f"from {_display_date(effective_start)} through "
+                f"{_display_date(effective_end)}"
+            )
+    return (
+        f"I found no {'changeable ' if changeable else ''}upcoming meeting titled "
+        f'"{_escape_markdown_text(subject)}" '
+        f"{window}."
     )
 
 
@@ -261,6 +753,32 @@ def _event_create_existing_message(event: PendingEventCreate) -> str:
         "The meeting wasn't created, and this request is closed. A new meeting "
         "requires a new preview and approval."
     )
+
+
+def _unresolved_write_barrier(
+    state: OnboardingState,
+) -> tuple[str, str, str] | None:
+    event_create = state.event_create
+    if event_create is not None and event_create.status in {
+        EventCreateStatus.IN_PROGRESS,
+        EventCreateStatus.AMBIGUOUS,
+    }:
+        return (
+            "create",
+            _event_create_existing_message(event_create),
+            "event_create_write_barrier",
+        )
+    event_change = state.event_change
+    if event_change is not None and event_change.status in {
+        EventChangeStatus.IN_PROGRESS,
+        EventChangeStatus.AMBIGUOUS,
+    }:
+        return (
+            "change",
+            _event_change_existing_message(event_change),
+            "event_change_write_barrier",
+        )
+    return None
 
 
 def _proposal_date_selection(
@@ -320,8 +838,6 @@ def _availability_constraints(
 
 def _event_request_missing_fields(request: CalendarWriteProposal) -> list[str]:
     missing: list[str] = []
-    if request.event_subject is None:
-        missing.append("title")
     if request.recurrence is EventRecurrence.WEEKLY:
         if not request.recurrence_weekdays:
             missing.append("weekly weekday")
@@ -329,13 +845,7 @@ def _event_request_missing_fields(request: CalendarWriteProposal) -> list[str]:
         missing.append("date")
     if request.event_start_time is None:
         missing.append("start time")
-    if (
-        request.event_end_time is None
-        and request.duration_minutes is None
-        and request.event_end_day_offset is None
-    ):
-        missing.append("end time or duration")
-    elif request.event_end_day_offset is not None and request.event_end_time is None:
+    if request.event_end_day_offset is not None and request.event_end_time is None:
         missing.append("end time")
     elif request.event_end_time is not None and request.event_end_day_offset is None:
         missing.append("which local date contains the end time")
@@ -416,17 +926,26 @@ def _event_request_datetimes(
         if (selected.end_date - selected.start_date).days != 1:
             raise ValueError("unsupported_date_range")
         start_date = selected.start_date
-    if start_date < now.astimezone(zone).date():
+    can_roll_weekly_anchor = (
+        request.recurrence is EventRecurrence.WEEKLY
+        and (
+            request.start_date is None
+            or request._pending_start_anchor_applied
+        )
+    )
+    if (
+        start_date < now.astimezone(zone).date()
+        and not can_roll_weekly_anchor
+    ):
         raise ValueError("past_date")
     start = _explicit_local_datetime(start_date, start_time, zone)
-    if (
-        request.recurrence is EventRecurrence.WEEKLY
-        and request.start_date is None
+    while (
+        can_roll_weekly_anchor
         and start.astimezone(timezone.utc) <= now.astimezone(timezone.utc)
     ):
         try:
             start = _explicit_local_datetime(
-                start_date + timedelta(days=7),
+                start.date() + timedelta(days=7),
                 start_time,
                 zone,
             )
@@ -446,7 +965,11 @@ def _event_request_datetimes(
             zone,
         )
     else:
-        duration_minutes = request.duration_minutes or 0
+        duration_minutes = (
+            request.duration_minutes
+            if request.duration_minutes is not None
+            else DEFAULT_EVENT_DURATION_MINUTES
+        )
         if duration_minutes <= 0:
             raise ValueError("invalid_interval")
         try:
@@ -664,6 +1187,10 @@ _INTERPRETATION_FAILURE_MESSAGES = {
     "attendee_not_grounded": (
         "I couldn't match the attendee email to your request. Please include "
         "the exact email address. No meeting request was submitted."
+    ),
+    "meeting_subject_not_grounded": (
+        "I couldn't match the meeting title to your request. Please include "
+        "the title exactly as you know it. No calendar change was made."
     ),
     "availability_contract_invalid": (
         "I couldn't determine whose availability to check. Please ask for your "
@@ -948,18 +1475,11 @@ class CalendarHandlers:
         identity: IdentityBinding,
         now: datetime,
     ) -> tuple[str, str]:
+        barrier = _unresolved_write_barrier(state)
+        if barrier is not None:
+            return barrier[1], barrier[2]
         current_event = state.event_create
         if current_event is not None:
-            if current_event.status is EventCreateStatus.IN_PROGRESS:
-                return (
-                    _event_create_existing_message(current_event),
-                    "event_create_already_recorded",
-                )
-            elif current_event.status is EventCreateStatus.AMBIGUOUS:
-                return (
-                    _event_create_existing_message(current_event),
-                    "event_create_already_recorded",
-                )
             if current_event.status is not EventCreateStatus.AWAITING_CONFIRMATION:
                 state.event_create = None
         missing_fields = _event_request_missing_fields(request)
@@ -1021,9 +1541,14 @@ class CalendarHandlers:
             if probe_outcome != "calendar_probe_succeeded":
                 return probe_message, probe_outcome
         event = PendingEventCreate(
-            subject=request.event_subject or "",
+            subject=request.event_subject or DEFAULT_EVENT_SUBJECT,
             start=start,
             end=end,
+            end_mode=(
+                "explicit"
+                if request.event_end_time is not None
+                else "duration"
+            ),
             timezone_name=state.timezone_name,
             description=request.event_description,
             location=request.event_location,
@@ -1046,6 +1571,643 @@ class CalendarHandlers:
         return (
             _event_create_confirmation(event),
             "event_create_confirmation_required",
+        )
+
+    async def _handle_event_change_request(
+        self,
+        workiq: CalendarWorkIQ,
+        state: OnboardingState,
+        request: CalendarModifyProposal,
+        now: datetime,
+    ) -> tuple[str, str]:
+        barrier = _unresolved_write_barrier(state)
+        if barrier is not None:
+            return barrier[1], barrier[2]
+        state.event_change = None
+        if request.selection_number is not None:
+            event, refusal = await self._select_meeting(
+                workiq,
+                state,
+                request.selection_number,
+                now,
+            )
+            if refusal is not None:
+                return refusal
+            if event is None:
+                raise RuntimeError("Meeting selection did not return an event.")
+        elif request.subject_hint is not None:
+            search_reply, search_outcome = await self._handle_meeting_search(
+                workiq,
+                state,
+                CalendarFindProposal(
+                    intent="calendar_find",
+                    keyword=request.subject_hint,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                ),
+                now,
+            )
+            search = state.meeting_search
+            if search is None:
+                if search_outcome == "meeting_find_no_matches":
+                    return (
+                        _named_meeting_not_found(
+                            request.subject_hint,
+                            request.start_date,
+                            request.end_date,
+                            now.astimezone(
+                                ZoneInfo(state.timezone_name)
+                            ).date(),
+                            changeable=True,
+                        ),
+                        "event_change_target_not_found",
+                    )
+                return search_reply, search_outcome
+            if search.incomplete or len(search.candidates) != 1:
+                option_number = min(2, len(search.candidates))
+                return (
+                    search_reply
+                    + " Try: <strong>"
+                    + escape(_numbered_change_example(request, option_number))
+                    + "</strong>",
+                    "event_change_target_multiple",
+                )
+            event, refusal = await self._select_meeting(workiq, state, 1, now)
+            if refusal is not None:
+                state.meeting_search = None
+                return refusal
+            if event is None:
+                raise RuntimeError("Meeting title search did not return an event.")
+            state.meeting_search = None
+        else:
+            remembered = state.last_meeting
+            if remembered is None:
+                return (
+                    "I don't have a recent meeting from this chat to change. "
+                    "Create a meeting here first.",
+                    "event_change_target_missing",
+                )
+            if state.timezone_name is None:
+                return stage_guidance(state), "event_change_timezone_required"
+            try:
+                event = await workiq.get_event(
+                    state.manager_id,
+                    remembered.event_id,
+                    ZoneInfo(state.timezone_name),
+                )
+            except WorkIQError as error:
+                if error.status == 404:
+                    if (
+                        state.last_meeting is not None
+                        and state.last_meeting.event_id == remembered.event_id
+                    ):
+                        state.last_meeting = None
+                    state.event_change = None
+                    return (
+                        "That remembered meeting is no longer available. Create or "
+                        "change another meeting before referring to \"that meeting\".",
+                        "event_change_target_not_found",
+                    )
+                if error.status == 403:
+                    return (
+                        "Calendar edit access is not available for that meeting. I "
+                        "did not change it.",
+                        "event_change_access_denied",
+                    )
+                return (
+                    "I couldn't retrieve that meeting right now, so I did not "
+                    "change it. Retry later.",
+                    "event_change_read_unavailable",
+                )
+            ineligible = _event_is_changeable(event, now)
+            if ineligible is not None:
+                if event.is_cancelled or event.event_type != "singleInstance":
+                    state.last_meeting = None
+                state.event_change = None
+                return (
+                    ineligible + " I did not change it.",
+                    "event_change_ineligible",
+                )
+
+        attendee_email: str | None = None
+        new_start: datetime | None = None
+        new_end: datetime | None = None
+        if request.action in {
+            EventChangeAction.ADD_ATTENDEE,
+            EventChangeAction.REMOVE_ATTENDEE,
+        }:
+            attendee_email = request.attendee_email
+            if attendee_email is None:
+                raise TypeError("Admitted attendee change is missing an email.")
+            attendee_present = any(
+                attendee.address.casefold() == attendee_email.casefold()
+                for attendee in event.attendees
+            )
+            if (
+                request.action is EventChangeAction.ADD_ATTENDEE
+                and attendee_present
+            ):
+                state.last_meeting = _remembered_meeting(event)
+                if request.selection_number is not None:
+                    state.meeting_search = None
+                state.event_change = None
+                return (
+                    f"{attendee_email} is already an attendee on "
+                    f"**{_escape_markdown_text(event.subject)}**. I did not "
+                    "send another update.",
+                    "event_change_attendee_already_present",
+                )
+            if (
+                request.action is EventChangeAction.REMOVE_ATTENDEE
+                and not attendee_present
+            ):
+                state.last_meeting = _remembered_meeting(event)
+                if request.selection_number is not None:
+                    state.meeting_search = None
+                state.event_change = None
+                return (
+                    f"{attendee_email} is not an attendee on "
+                    f"**{_escape_markdown_text(event.subject)}**. I did not "
+                    "send an update.",
+                    "event_change_attendee_not_present",
+                )
+            if (
+                request.action is EventChangeAction.ADD_ATTENDEE
+                and len(event.attendees) >= 20
+            ):
+                return (
+                    "That meeting already has the maximum 20 attendees supported "
+                    "by this sample. I did not change it.",
+                    "event_change_attendee_limit",
+                )
+        elif request.action is EventChangeAction.MOVE:
+            if request.shift_minutes is not None:
+                delta = timedelta(minutes=request.shift_minutes)
+                try:
+                    new_start = (
+                        event.start.astimezone(timezone.utc) + delta
+                    ).astimezone(event.start.tzinfo)
+                    new_end = (
+                        event.end.astimezone(timezone.utc) + delta
+                    ).astimezone(event.end.tzinfo)
+                except (OverflowError, ValueError):
+                    return (
+                        "That time change is outside the supported calendar range. "
+                        "I did not change the meeting.",
+                        "event_change_time_invalid",
+                    )
+            else:
+                if (
+                    request.move_start_date is None
+                    or request.move_start_time is None
+                ):
+                    raise TypeError("Admitted absolute move is missing its start.")
+                manager_zone = ZoneInfo(state.timezone_name)
+                try:
+                    new_start = _explicit_local_datetime(
+                        request.move_start_date,
+                        datetime.strptime(
+                            request.move_start_time,
+                            "%H:%M",
+                        ).time(),
+                        manager_zone,
+                    )
+                    if request.move_end_time is not None:
+                        if request.move_end_day_offset is None:
+                            raise TypeError(
+                                "Admitted absolute move is missing its end date."
+                            )
+                        new_end_date = request.move_start_date + timedelta(
+                            days=request.move_end_day_offset
+                        )
+                        new_end = _explicit_local_datetime(
+                            new_end_date,
+                            datetime.strptime(
+                                request.move_end_time,
+                                "%H:%M",
+                            ).time(),
+                            manager_zone,
+                        )
+                    else:
+                        duration = (
+                            event.end.astimezone(timezone.utc)
+                            - event.start.astimezone(timezone.utc)
+                        )
+                        new_end = (
+                            new_start.astimezone(timezone.utc) + duration
+                        ).astimezone(manager_zone)
+                except (OverflowError, ValueError):
+                    return (
+                        "That new date or time is invalid or ambiguous in "
+                        f"{state.timezone_name}. I did not change the meeting.",
+                        "event_change_time_invalid",
+                    )
+            if new_end.astimezone(timezone.utc) <= new_start.astimezone(timezone.utc):
+                return (
+                    "The new meeting end must be after its start. I did not "
+                    "change the meeting.",
+                    "event_change_time_invalid",
+                )
+            if (
+                new_start.astimezone(timezone.utc)
+                == event.start.astimezone(timezone.utc)
+                and new_end.astimezone(timezone.utc)
+                == event.end.astimezone(timezone.utc)
+            ):
+                state.last_meeting = _remembered_meeting(event)
+                if request.selection_number is not None:
+                    state.meeting_search = None
+                state.event_change = None
+                return (
+                    f"**{_escape_markdown_text(event.subject)}** is already at "
+                    f"{_meeting_time_text(event.start, event.end)}. I did not "
+                    "send an update.",
+                    "event_change_time_unchanged",
+                )
+            if new_start.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+                return (
+                    "That change would move the meeting into the past. I did "
+                    "not change it.",
+                    "event_change_time_in_past",
+                )
+
+        state.last_meeting = _remembered_meeting(event)
+        if request.selection_number is not None:
+            state.meeting_search = None
+        state.event_change = PendingEventChange(
+            action=request.action,
+            event_id=event.event_id,
+            subject=event.subject[:200],
+            etag=event.etag,
+            current_start=event.start,
+            current_end=event.end,
+            timezone_name=event.timezone_name,
+            current_attendee_emails=[
+                attendee.address for attendee in event.attendees if attendee.address
+            ],
+            attendee_email=attendee_email,
+            new_start=new_start,
+            new_end=new_end,
+            expires_at=now + PENDING_TTL,
+        )
+        return (
+            _event_change_confirmation(state.event_change),
+            "event_change_confirmation_required",
+        )
+
+    async def _handle_meeting_search(
+        self,
+        workiq: CalendarWorkIQ,
+        state: OnboardingState,
+        request: CalendarFindProposal,
+        now: datetime,
+        *,
+        read_only: bool = False,
+    ) -> tuple[str, str]:
+        if state.timezone_name is None:
+            return stage_guidance(state), "meeting_find_timezone_required"
+        manager_zone = ZoneInfo(state.timezone_name)
+        local_now = now.astimezone(manager_zone)
+        start_date = request.start_date or local_now.date()
+        end_date = request.end_date or (
+            start_date
+            if request.start_date is not None
+            else start_date + timedelta(days=MAX_MEETING_SEARCH_DAYS - 1)
+        )
+        if end_date < start_date:
+            state.meeting_search = None
+            return (
+                "The meeting search end date must be on or after its start date.",
+                "meeting_find_date_range_invalid",
+            )
+        if (end_date - start_date).days + 1 > MAX_MEETING_SEARCH_DAYS:
+            state.meeting_search = None
+            return (
+                f"Search at most {MAX_MEETING_SEARCH_DAYS} days at a time.",
+                "meeting_find_range_too_wide",
+            )
+        if end_date < local_now.date():
+            state.meeting_search = None
+            return (
+                "This picker searches upcoming meetings, not past meetings.",
+                "meeting_find_past_only",
+            )
+        start = max(
+            local_now,
+            datetime.combine(start_date, time.min, manager_zone),
+        )
+        try:
+            exclusive_end_date = end_date + timedelta(days=1)
+        except OverflowError:
+            state.meeting_search = None
+            return (
+                "That meeting search date is outside the supported calendar range.",
+                "meeting_find_date_out_of_range",
+            )
+        end = datetime.combine(exclusive_end_date, time.min, manager_zone)
+        try:
+            page = await workiq.upcoming_meetings(
+                state.manager_id,
+                start,
+                end,
+                manager_zone,
+            )
+        except WorkIQError as error:
+            state.meeting_search = None
+            if error.status == 403:
+                return (
+                    "Calendar read access is not available, so I couldn't find "
+                    "upcoming meetings.",
+                    "meeting_find_access_denied",
+                )
+            return (
+                "I couldn't retrieve upcoming meetings right now. Try again later.",
+                "meeting_find_unavailable",
+            )
+        keyword = request.keyword.casefold() if request.keyword is not None else None
+        matches = [
+            event
+            for event in page.events
+            if (
+                _event_is_viewable(event, now)
+                if read_only
+                else _event_is_changeable(event, now)
+            )
+            is None
+            and (keyword is None or keyword in event.subject.casefold())
+        ]
+        if not matches:
+            state.meeting_search = None
+            if page.incomplete:
+                return (
+                    "The calendar returned a partial result set, so I couldn't "
+                    "safely confirm there were no matches. Use a shorter date "
+                    "range or a more specific title.",
+                    "meeting_find_incomplete",
+                )
+            return (
+                "I found no eligible upcoming meetings in that window.",
+                "meeting_find_no_matches",
+            )
+        candidates = [
+            MeetingSearchCandidate(
+                event_id=event.event_id,
+                subject=event.subject[:200],
+                start=event.start,
+                end=event.end,
+            )
+            for event in matches[:MAX_MEETING_SEARCH_RESULTS]
+        ]
+        state.meeting_search = PendingMeetingSearch(
+            candidates=candidates,
+            expires_at=now + PENDING_TTL,
+            incomplete=page.incomplete,
+        )
+        reply = _meeting_search_results(
+            state.meeting_search,
+            state.timezone_name,
+        )
+        if len(matches) > MAX_MEETING_SEARCH_RESULTS:
+            reply += (
+                " Showing the first five eligible matches; refine the title or "
+                "date range if the meeting is not listed."
+            )
+        if page.incomplete:
+            reply += (
+                " The calendar returned a partial page, so additional matches "
+                "may exist; use a shorter date range or a more specific title."
+            )
+        return reply, "meeting_find_results"
+
+    async def _handle_meeting_details(
+        self,
+        workiq: CalendarWorkIQ,
+        state: OnboardingState,
+        request: CalendarDetailsProposal,
+        now: datetime,
+    ) -> tuple[str, str]:
+        selected_target = False
+        if request.selection_number is not None:
+            event, refusal = await self._select_meeting(
+                workiq,
+                state,
+                request.selection_number,
+                now,
+                read_only=True,
+            )
+            if refusal is not None:
+                return refusal
+            selected_target = True
+        elif request.subject_hint is not None:
+            search_reply, search_outcome = await self._handle_meeting_search(
+                workiq,
+                state,
+                CalendarFindProposal(
+                    intent="calendar_find",
+                    keyword=request.subject_hint,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                ),
+                now,
+                read_only=True,
+            )
+            search = state.meeting_search
+            if search is None:
+                if search_outcome == "meeting_find_no_matches":
+                    if state.timezone_name is None:
+                        return (
+                            stage_guidance(state),
+                            "meeting_details_timezone_required",
+                        )
+                    return (
+                        _named_meeting_not_found(
+                            request.subject_hint,
+                            request.start_date,
+                            request.end_date,
+                            now.astimezone(
+                                ZoneInfo(state.timezone_name)
+                            ).date(),
+                        ),
+                        "meeting_details_target_not_found",
+                    )
+                return search_reply, search_outcome
+            if search.incomplete or len(search.candidates) != 1:
+                option_number = min(2, len(search.candidates))
+                return (
+                    search_reply
+                    + " Try: <strong>"
+                    + escape(_numbered_change_example(request, option_number))
+                    + "</strong>",
+                    "meeting_details_target_multiple",
+                )
+            event, refusal = await self._select_meeting(
+                workiq,
+                state,
+                1,
+                now,
+                read_only=True,
+            )
+            if refusal is not None:
+                state.meeting_search = None
+                return refusal
+            state.meeting_search = None
+            selected_target = True
+        else:
+            remembered = state.last_meeting
+            if remembered is None:
+                return (
+                    "I don't have a current meeting target in this chat. Find a "
+                    "meeting or name its title first.",
+                    "meeting_details_target_missing",
+                )
+            if state.timezone_name is None:
+                return (
+                    stage_guidance(state),
+                    "meeting_details_timezone_required",
+                )
+            try:
+                event = await workiq.get_event(
+                    state.manager_id,
+                    remembered.event_id,
+                    ZoneInfo(state.timezone_name),
+                )
+            except WorkIQError as error:
+                if error.status == 404:
+                    state.last_meeting = None
+                    return (
+                        "That meeting is no longer available.",
+                        "meeting_details_target_not_found",
+                    )
+                return (
+                    "I couldn't retrieve that meeting's details right now. "
+                    "Try again later.",
+                    "meeting_details_unavailable",
+                )
+            refusal = _event_is_viewable(event, now)
+            if refusal is not None:
+                return refusal, "meeting_details_ineligible"
+        if event is None:
+            raise RuntimeError("Meeting details targeting did not return an event.")
+        if selected_target:
+            state.last_meeting = _remembered_meeting(event)
+            state.meeting_search = None
+        return _meeting_details(event), "meeting_details_returned"
+
+    async def _select_meeting(
+        self,
+        workiq: CalendarWorkIQ,
+        state: OnboardingState,
+        selection_number: int,
+        now: datetime,
+        *,
+        read_only: bool = False,
+    ) -> tuple[MutableCalendarEvent | None, tuple[str, str] | None]:
+        search = state.meeting_search
+        if search is None:
+            return None, (
+                "There isn't a current numbered meeting list. Try: "
+                f"<strong>{_meeting_search_suggestion(state)}</strong> first.",
+                "meeting_pick_missing_search",
+            )
+        if now.astimezone(timezone.utc) >= search.expires_at.astimezone(timezone.utc):
+            state.meeting_search = None
+            return None, (
+                "That numbered meeting list expired. Try: "
+                f"<strong>{_meeting_search_suggestion(state)}</strong> first.",
+                "meeting_pick_expired",
+            )
+        index = selection_number - 1
+        if index >= len(search.candidates):
+            option_count = len(search.candidates)
+            return None, (
+                (
+                    "There is only 1 meeting in this list. Use "
+                    "<strong>1</strong> or <strong>first</strong> to identify it."
+                    if option_count == 1
+                    else (
+                        f"There are only {option_count} meetings in this list. "
+                        "Choose an option from <strong>1</strong> to "
+                        f"<strong>{option_count}</strong>."
+                    )
+                ),
+                "meeting_pick_out_of_range",
+            )
+        if state.timezone_name is None:
+            return None, (
+                stage_guidance(state),
+                "meeting_pick_timezone_required",
+            )
+        candidate = search.candidates[index]
+        try:
+            event = await workiq.get_event(
+                state.manager_id,
+                candidate.event_id,
+                ZoneInfo(state.timezone_name),
+            )
+        except WorkIQError as error:
+            if error.status == 404:
+                state.meeting_search = None
+                return None, (
+                    "That meeting is no longer available. Find upcoming meetings "
+                    "again.",
+                    "meeting_pick_not_found",
+                )
+            return None, (
+                "I couldn't re-check that meeting. Try again later.",
+                "meeting_pick_unavailable",
+            )
+        refusal = (
+            _event_is_viewable(event, now)
+            if read_only
+            else _event_is_changeable(event, now)
+        )
+        if refusal is not None:
+            state.meeting_search = None
+            return None, (
+                refusal
+                + (
+                    " I couldn't show its details."
+                    if read_only
+                    else " No change was made."
+                ),
+                "meeting_pick_ineligible",
+            )
+        return event, None
+
+    async def _handle_meeting_pick(
+        self,
+        workiq: CalendarWorkIQ,
+        state: OnboardingState,
+        request: CalendarPickProposal,
+        now: datetime,
+    ) -> tuple[str, str]:
+        event, refusal = await self._select_meeting(
+            workiq,
+            state,
+            request.selection_number,
+            now,
+        )
+        if refusal is not None:
+            return refusal
+        if event is None:
+            raise RuntimeError("Meeting selection did not return an event.")
+        state.last_meeting = _remembered_meeting(event)
+        state.meeting_search = None
+        if (
+            state.event_change is None
+            or state.event_change.status
+            not in {
+                EventChangeStatus.IN_PROGRESS,
+                EventChangeStatus.AMBIGUOUS,
+            }
+        ):
+            state.event_change = None
+        return (
+            f"I'll use **{_escape_markdown_text(event.subject)}** at "
+            f"{_meeting_time_text(event.start, event.end)} "
+            f"({_escape_markdown_text(event.timezone_name)}) when you refer to "
+            '"that meeting".',
+            "meeting_pick_selected",
         )
 
     async def _handle_calendar_request(
@@ -1590,13 +2752,33 @@ class CalendarHandlers:
                     )
                 )
             )
+            is_event_change_preview = (
+                state is not None
+                and state.event_change is not None
+                and state.event_change.status
+                is EventChangeStatus.AWAITING_CONFIRMATION
+                and outcome in {
+                    "event_change_confirmation_required",
+                    "activity_replayed",
+                }
+            )
             delivered = await send_reply(
                 context,
                 reply,
                 text_format=(
                     "xml"
                     if outcome == "calendar_briefing_returned"
+                    or outcome in {
+                        "meeting_find_results",
+                        "meeting_pick_expired",
+                        "meeting_pick_missing_search",
+                        "meeting_pick_out_of_range",
+                        "event_change_target_multiple",
+                        "meeting_details_target_multiple",
+                        "meeting_details_returned",
+                    }
                     or is_event_create_preview
+                    or is_event_change_preview
                     else None
                 ),
             )
@@ -1617,6 +2799,35 @@ class CalendarHandlers:
                         state.event_create.delivery_verified = True
                         save_state(turn_state, coordinates, state)
                         await turn_state.conversation.save(context, force=True)
+                if (
+                    state.event_change is not None
+                    and not state.event_change.displayed
+                    and outcome == "event_change_confirmation_required"
+                ):
+                    delivered_at = _aware_utc_timestamp(self.clock())
+                    if delivered_at is None:
+                        logger.error(
+                            "Calendar change preview delivery clock was not "
+                            "timezone-aware"
+                        )
+                    else:
+                        state.event_change.preview_delivered_at = delivered_at
+                        state.event_change.displayed = True
+                        state.event_change.delivery_verified = True
+                        save_state(turn_state, coordinates, state)
+                        await turn_state.conversation.save(context, force=True)
+            elif (
+                state is not None
+                and outcome in {
+                    "meeting_find_results",
+                    "event_change_target_multiple",
+                    "meeting_details_target_multiple",
+                }
+                and state.meeting_search is not None
+            ):
+                state.meeting_search = None
+                save_state(turn_state, coordinates, state)
+                await turn_state.conversation.save(context, force=True)
 
     async def _process_turn(
         self,
@@ -1626,6 +2837,7 @@ class CalendarHandlers:
         workiq: CalendarWorkIQ,
         ingress_at: datetime,
     ) -> tuple[str, str, OnboardingState | None]:
+        incoming_text = context.activity.text or ""
         try:
             identity = await workiq.resolve_identity()
         except WorkIQError as error:
@@ -1706,6 +2918,16 @@ class CalendarHandlers:
 
         if coordinates.activity_id in state.processed_activity_ids:
             if (
+                state.event_change is not None
+                and state.event_change.confirmation_activity_id
+                == coordinates.activity_id
+            ):
+                return (
+                    _event_change_existing_message(state.event_change),
+                    "activity_replayed",
+                    state,
+                )
+            if (
                 state.event_create is not None
                 and state.event_create.confirmation_activity_id
                 == coordinates.activity_id
@@ -1721,16 +2943,322 @@ class CalendarHandlers:
                 state,
             )
 
-        incoming_text = context.activity.text or ""
         expired_natural_preview = expire_pending_event_create(state, now)
-        if expired_natural_preview:
+        expired_change_preview = _expire_pending_event_change(state, now)
+        if expired_natural_preview or expired_change_preview:
             save_state(turn_state, coordinates, state)
             await turn_state.conversation.save(context, force=True)
-        if _is_meeting_approval(incoming_text):
-            pending = state.event_create
+        if _is_change_approval(incoming_text) or _is_cancel_approval(incoming_text):
+            pending = state.event_change
+            barrier = _unresolved_write_barrier(state)
             approval_sent_at = _aware_utc_timestamp(context.activity.timestamp)
             approval_ingress_at = _aware_utc_timestamp(ingress_at)
-            if pending is None:
+            expected_action = (
+                EventChangeAction.CANCEL
+                if _is_cancel_approval(incoming_text)
+                else None
+            )
+            if barrier is not None and barrier[0] == "create":
+                reply, outcome = barrier[1], barrier[2]
+            elif pending is None:
+                reply = (
+                    "That change preview has expired. Nothing was changed. Send "
+                    "a new request for a fresh preview."
+                    if expired_change_preview
+                    else "There isn't a current meeting change preview to approve."
+                )
+                outcome = "event_change_approval_without_preview"
+            elif pending.status in {
+                EventChangeStatus.IN_PROGRESS,
+                EventChangeStatus.AMBIGUOUS,
+                EventChangeStatus.SUCCEEDED,
+                EventChangeStatus.FAILED,
+            }:
+                reply = _event_change_existing_message(pending)
+                outcome = "event_change_already_recorded"
+            elif (
+                expected_action is EventChangeAction.CANCEL
+                and pending.action is not EventChangeAction.CANCEL
+            ) or (
+                expected_action is None
+                and pending.action is EventChangeAction.CANCEL
+            ):
+                reply = (
+                    "That approval phrase does not match the current preview. "
+                    f"Reply with exactly **{_change_approval_phrase(state)}**."
+                )
+                outcome = "event_change_wrong_approval"
+            elif (
+                not pending.displayed
+                or not pending.delivery_verified
+                or pending.preview_delivered_at is None
+            ):
+                state.event_change = None
+                reply = (
+                    "The complete change preview was not delivered successfully, "
+                    "so I did not change the meeting. Send the request again."
+                )
+                outcome = "event_change_preview_not_delivered"
+            elif approval_sent_at is None or approval_ingress_at is None:
+                reply = (
+                    "I couldn't verify when that approval was sent, so I did not "
+                    "change the meeting. The current preview is still waiting."
+                )
+                outcome = "event_change_approval_time_unverified"
+            elif not (
+                pending.preview_delivered_at.astimezone(timezone.utc)
+                < approval_sent_at
+                <= approval_ingress_at
+            ):
+                reply = (
+                    "That approval was not sent after the current preview, so I "
+                    "did not change the meeting. The current preview is still waiting."
+                )
+                outcome = "event_change_approval_before_preview"
+            else:
+                try:
+                    current = await workiq.get_event(
+                        state.manager_id,
+                        pending.event_id,
+                        ZoneInfo(state.timezone_name or pending.timezone_name),
+                    )
+                except WorkIQError as error:
+                    if error.status == 404:
+                        state.last_meeting = None
+                        state.event_change = None
+                        reply = (
+                            "That meeting is no longer available. I did not retry "
+                            "or change another meeting."
+                        )
+                        outcome = "event_change_target_not_found"
+                    else:
+                        reply = (
+                            "I couldn't re-check that meeting, so I did not "
+                            "change it. The current preview is still waiting."
+                        )
+                        outcome = "event_change_read_unavailable"
+                else:
+                    refusal = _event_is_changeable(current, now)
+                    if refusal is not None:
+                        if current.is_cancelled or current.event_type != "singleInstance":
+                            if (
+                                state.last_meeting is not None
+                                and state.last_meeting.event_id == pending.event_id
+                            ):
+                                state.last_meeting = None
+                        state.event_change = None
+                        reply = refusal + " I did not change it."
+                        outcome = "event_change_ineligible"
+                    elif current.etag != pending.etag:
+                        state.last_meeting = _remembered_meeting(current)
+                        state.event_change = None
+                        reply = (
+                            "That meeting changed after the preview, so I did not "
+                            "overwrite it. Send the change request again to review "
+                            "the latest version."
+                        )
+                        outcome = "event_change_drifted"
+                    else:
+                        write_now = self.clock()
+                        refusal = _event_is_changeable(current, write_now)
+                        if refusal is not None:
+                            if (
+                                current.is_cancelled
+                                or current.event_type != "singleInstance"
+                            ):
+                                if (
+                                    state.last_meeting is not None
+                                    and state.last_meeting.event_id
+                                    == pending.event_id
+                                ):
+                                    state.last_meeting = None
+                            state.event_change = None
+                            reply = refusal + " I did not change it."
+                            outcome = "event_change_ineligible"
+                            remember_activity(state, coordinates.activity_id)
+                            save_state(turn_state, coordinates, state)
+                            await turn_state.conversation.save(context, force=True)
+                            return reply, outcome, state
+                        if (
+                            write_now.astimezone(timezone.utc)
+                            >= pending.expires_at.astimezone(timezone.utc)
+                        ):
+                            state.event_change = None
+                            remember_activity(state, coordinates.activity_id)
+                            save_state(turn_state, coordinates, state)
+                            await turn_state.conversation.save(context, force=True)
+                            return (
+                                "That change preview expired while I was "
+                                "re-checking the meeting. I did not change it.",
+                                "event_change_preview_expired",
+                                state,
+                            )
+                        if (
+                            pending.action is EventChangeAction.MOVE
+                            and pending.new_start is not None
+                            and pending.new_start.astimezone(timezone.utc)
+                            <= write_now.astimezone(timezone.utc)
+                        ):
+                            state.event_change = None
+                            remember_activity(state, coordinates.activity_id)
+                            save_state(turn_state, coordinates, state)
+                            await turn_state.conversation.save(context, force=True)
+                            return (
+                                "That proposed time has already arrived or "
+                                "passed. I did not change the meeting.",
+                                "event_change_time_in_past",
+                                state,
+                            )
+                        pending.status = EventChangeStatus.IN_PROGRESS
+                        pending.confirmation_activity_id = coordinates.activity_id
+                        remember_activity(state, coordinates.activity_id)
+                        save_state(turn_state, coordinates, state)
+                        await turn_state.conversation.save(context, force=True)
+                        try:
+                            if pending.action in {
+                                EventChangeAction.ADD_ATTENDEE,
+                                EventChangeAction.REMOVE_ATTENDEE,
+                            }:
+                                if pending.attendee_email is None:
+                                    raise RuntimeError(
+                                        "Stored attendee preview is missing its email."
+                                    )
+                                attendees = [
+                                    attendee.payload()
+                                    for attendee in current.attendees
+                                    if (
+                                        pending.action
+                                        is not EventChangeAction.REMOVE_ATTENDEE
+                                        or attendee.address.casefold()
+                                        != pending.attendee_email.casefold()
+                                    )
+                                ]
+                                if (
+                                    pending.action
+                                    is EventChangeAction.ADD_ATTENDEE
+                                ):
+                                    attendees.append(
+                                        {
+                                            "emailAddress": {
+                                                "address": pending.attendee_email
+                                            },
+                                            "type": "required",
+                                        }
+                                    )
+                                await workiq.update_event(
+                                    state.manager_id,
+                                    pending.event_id,
+                                    etag=pending.etag,
+                                    payload={"attendees": attendees},
+                                )
+                            elif pending.action is EventChangeAction.MOVE:
+                                if pending.new_start is None or pending.new_end is None:
+                                    raise RuntimeError(
+                                        "Stored move preview is missing its interval."
+                                    )
+                                await workiq.update_event(
+                                    state.manager_id,
+                                    pending.event_id,
+                                    etag=pending.etag,
+                                    payload={
+                                        "start": {
+                                            "dateTime": pending.new_start.astimezone(
+                                                timezone.utc
+                                            ).replace(tzinfo=None).isoformat(),
+                                            "timeZone": "UTC",
+                                        },
+                                        "end": {
+                                            "dateTime": pending.new_end.astimezone(
+                                                timezone.utc
+                                            ).replace(tzinfo=None).isoformat(),
+                                            "timeZone": "UTC",
+                                        },
+                                    },
+                                )
+                            else:
+                                await workiq.cancel_event(
+                                    state.manager_id,
+                                    pending.event_id,
+                                    etag=pending.etag,
+                                )
+                        except WorkIQError as error:
+                            if error.status == 412:
+                                pending.status = EventChangeStatus.FAILED
+                                state.event_change = None
+                                reply = (
+                                    "That meeting changed during approval, so I "
+                                    "did not overwrite it. Send the request again "
+                                    "for a fresh preview."
+                                )
+                                outcome = "event_change_conflict"
+                            elif (
+                                400 <= error.status < 500
+                                and error.status not in {408, 429}
+                            ):
+                                pending.status = EventChangeStatus.FAILED
+                                reply = (
+                                    "The calendar rejected that meeting change, "
+                                    "so it was not completed."
+                                )
+                                outcome = "event_change_failed"
+                            else:
+                                pending.status = EventChangeStatus.AMBIGUOUS
+                                reply = (
+                                    "I couldn't confirm whether that meeting "
+                                    "change completed. I won't retry it. Check "
+                                    "the meeting before making another change."
+                                )
+                                outcome = "event_change_ambiguous"
+                        except (asyncio.TimeoutError, httpx.HTTPError):
+                            pending.status = EventChangeStatus.AMBIGUOUS
+                            reply = (
+                                "I couldn't confirm whether that meeting change "
+                                "completed. I won't retry it. Check the meeting "
+                                "before making another change."
+                            )
+                            outcome = "event_change_ambiguous"
+                        else:
+                            pending.status = EventChangeStatus.SUCCEEDED
+                            if pending.action is EventChangeAction.CANCEL:
+                                if (
+                                    state.last_meeting is not None
+                                    and state.last_meeting.event_id
+                                    == pending.event_id
+                                ):
+                                    state.last_meeting = None
+                                reply = (
+                                    f"Cancellation requested for "
+                                    f"**{_escape_markdown_text(pending.subject)}**. "
+                                    "Delivery to attendees was not verified."
+                                )
+                                outcome = "event_cancel_requested"
+                            else:
+                                state.last_meeting = _remembered_changed_meeting(
+                                    pending
+                                )
+                                reply = (
+                                    f"Update requested for "
+                                    f"**{_escape_markdown_text(pending.subject)}**. "
+                                    "Delivery to attendees was not verified."
+                                )
+                                outcome = "event_change_requested"
+
+            if (
+                pending is None
+                or pending.status is not EventChangeStatus.IN_PROGRESS
+            ):
+                remember_activity(state, coordinates.activity_id)
+            save_state(turn_state, coordinates, state)
+            await turn_state.conversation.save(context, force=True)
+            return reply, outcome, state
+        if _is_meeting_approval(incoming_text):
+            pending = state.event_create
+            barrier = _unresolved_write_barrier(state)
+            approval_sent_at = _aware_utc_timestamp(context.activity.timestamp)
+            approval_ingress_at = _aware_utc_timestamp(ingress_at)
+            if barrier is not None and barrier[0] == "change":
+                reply, outcome = barrier[1], barrier[2]
+            elif pending is None:
                 reply = (
                     "That preview has expired. Nothing was sent. Please send a "
                     "new complete meeting request for a fresh preview."
@@ -1834,6 +3362,28 @@ class CalendarHandlers:
                 else:
                     pending.status = EventCreateStatus.CREATED
                     pending.event_id = receipt.event_id
+                    if pending.recurrence is EventRecurrence.NONE:
+                        state.last_meeting = RememberedMeeting(
+                            event_id=receipt.event_id,
+                            subject=pending.subject,
+                            start=pending.start,
+                            end=pending.end,
+                            timezone_name=pending.timezone_name,
+                            required_attendee_emails=list(
+                                pending.required_attendee_emails
+                            ),
+                        )
+                    else:
+                        state.last_meeting = None
+                    if not (
+                        state.event_change is not None
+                        and state.event_change.status
+                        in {
+                            EventChangeStatus.IN_PROGRESS,
+                            EventChangeStatus.AMBIGUOUS,
+                        }
+                    ):
+                        state.event_change = None
                 if pending.status is EventCreateStatus.CREATED:
                     reply = self._event_create_success_message(pending, receipt)
                     outcome = "event_create_succeeded"
@@ -1893,6 +3443,9 @@ class CalendarHandlers:
                 agent_mailbox=state.agent_mailbox,
                 calendar_access_status=calendar_access_status(state),
                 active_meeting_preview=_has_active_meeting_preview(state),
+                pending_meeting_preview=_pending_meeting_preview_context(state),
+                active_change_preview=_change_preview_active(state),
+                approval_phrase=_change_approval_phrase(state),
                 current_local_date=(
                     now.astimezone(manager_zone).date()
                     if manager_zone is not None
@@ -1905,7 +3458,22 @@ class CalendarHandlers:
                 "Calendar onboarding interpretation was rejected: reason=%s",
                 error.reason,
             )
-            reply = _interpretation_failure_message(error.reason)
+            if (
+                state.event_change is not None
+                and state.event_change.status
+                is EventChangeStatus.AWAITING_CONFIRMATION
+            ):
+                state.event_change = None
+            pending_create = state.event_create
+            reply = (
+                _pending_preview_edit_fallback(pending_create)
+                if (
+                    error.reason == "calendar_write_preview_edit_rejected"
+                    and pending_create is not None
+                    and _has_active_meeting_preview(state)
+                )
+                else _interpretation_failure_message(error.reason)
+            )
             outcome = "interpretation_rejected"
         except InterpretationUnavailable as error:
             diagnostic = error.diagnostic
@@ -1921,6 +3489,13 @@ class CalendarHandlers:
                 diagnostic.cause_types if diagnostic else (),
                 diagnostic.validation_errors if diagnostic else (),
             )
+            if (
+                error.category is InterpretationFailureCategory.INVALID_RESULT
+                and state.event_change is not None
+                and state.event_change.status
+                is EventChangeStatus.AWAITING_CONFIRMATION
+            ):
+                state.event_change = None
             reply = _interpretation_unavailable_message(error.category)
             outcome = f"interpretation_{error.category.value}"
         else:
@@ -1931,6 +3506,34 @@ class CalendarHandlers:
                     request,
                     coordinates,
                     identity,
+                    now,
+                )
+            elif isinstance(request, CalendarModifyProposal):
+                reply, outcome = await self._handle_event_change_request(
+                    workiq,
+                    state,
+                    request,
+                    now,
+                )
+            elif isinstance(request, CalendarDetailsProposal):
+                reply, outcome = await self._handle_meeting_details(
+                    workiq,
+                    state,
+                    request,
+                    now,
+                )
+            elif isinstance(request, CalendarFindProposal):
+                reply, outcome = await self._handle_meeting_search(
+                    workiq,
+                    state,
+                    request,
+                    now,
+                )
+            elif isinstance(request, CalendarPickProposal):
+                reply, outcome = await self._handle_meeting_pick(
+                    workiq,
+                    state,
+                    request,
                     now,
                 )
             elif isinstance(
