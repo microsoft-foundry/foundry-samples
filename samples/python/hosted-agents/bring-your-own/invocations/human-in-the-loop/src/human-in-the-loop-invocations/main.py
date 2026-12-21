@@ -68,7 +68,6 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -100,18 +99,12 @@ if not FOUNDRY_PROJECT_ENDPOINT:
     )
 
 AZURE_AI_MODEL_DEPLOYMENT_NAME = (
-    os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "auto"
+    os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "model-router"
 )
-
-_client_endpoint = FOUNDRY_PROJECT_ENDPOINT
-if AZURE_AI_MODEL_DEPLOYMENT_NAME == "auto":
-    # Model Router Auto uses the Foundry resource endpoint (/openai/v1/responses).
-    _parts = urlsplit(FOUNDRY_PROJECT_ENDPOINT)
-    _client_endpoint = f"{_parts.scheme}://{_parts.netloc}"
 
 _credential = DefaultAzureCredential()
 _project_client = AIProjectClient(
-    endpoint=_client_endpoint, credential=_credential)
+    endpoint=FOUNDRY_PROJECT_ENDPOINT, credential=_credential)
 
 # Use the Responses API — not chat.completions (Chat Completions API is legacy).
 _openai_client = _project_client.get_openai_client()

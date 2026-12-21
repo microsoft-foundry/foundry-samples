@@ -42,7 +42,7 @@ GET http://localhost:8088/invocations/docs/openapi.json
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 - Azure CLI installed and authenticated (`az login`)
-- Microsoft Foundry project in a [supported Model Router region](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (uses `model="auto"` by default with no model deployment required; override `AZURE_AI_MODEL_DEPLOYMENT_NAME` for a dedicated deployment)
+- Microsoft Foundry project in a [supported Model Router region](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (defaults to `"model-router"`, using Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router) with no model deployment required; leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset, or run `azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"` to target a dedicated deployment)
 
 ### Run the agent locally
 
@@ -100,14 +100,12 @@ curl -X POST http://localhost:8088/invocations/<invocation_id>/cancel
 
 ### Deploy to Foundry
 
-Once tested locally, deploy to Microsoft Foundry:
+Once tested locally, deploy to Microsoft Foundry (run `azd provision` only if you need to create a new Foundry project):
 
 ```bash
 azd provision
 azd deploy
 ```
-
-> **Permissions for `model="auto"`:** Because Auto calls the Foundry resource endpoint (`/openai/v1/responses`), grant the deployed agent's managed identity (`instance_identity.principal_id` from `azd ai agent show --output json`) the **Foundry User** role on the parent Foundry account (`/subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>`) if remote invocation returns `401 PermissionDenied`.
 
 ### Invoke the deployed agent
 
