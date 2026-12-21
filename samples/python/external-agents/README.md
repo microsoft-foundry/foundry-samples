@@ -64,7 +64,7 @@ description and policy text.
 | Trace evaluations, continuous evaluation | GA | A judge model deployment | Project managed identity: Log Analytics Reader and Privileged Monitoring Data Reader on Application Insights |
 | Agent Insights | GA | GPT-5 or later | Same as trace evaluations |
 | Dataset and rubric generation from traces | GA | GPT-5 or later recommended | Same as trace evaluations; [supported regions](https://learn.microsoft.com/azure/foundry/concepts/evaluation-regions-limits-virtual-network) |
-| Annotations, task-level rubrics, custom evaluators, intelligent sampling, skill optimization | Preview | GPT-5 or later for skill optimization | Same as trace evaluations |
+| Annotations, task-level rubrics, custom code evaluators, intelligent sampling, skill optimization | Preview | GPT-5 or later for skill optimization | Same as trace evaluations |
 
 Run `az login` before the scripts; they use your Azure CLI sign-in. Role
 assignments can take several minutes to apply.

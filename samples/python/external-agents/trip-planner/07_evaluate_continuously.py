@@ -1,6 +1,6 @@
 """Step 7: Evaluate production traces continuously.
 
-Creates a custom evaluator (preview) that checks each answer against the current policy
+Creates a custom evaluator that checks each answer against the current policy
 (a fact a general-purpose judge wouldn't know), then an hourly evaluation rule
 that scores a sample of the agent's recent traces with that evaluator and the
 shared rubric from step 6. Each run records its scores, so you can see when
@@ -58,10 +58,8 @@ Return JSON: {"result": <integer 1-5>, "reason": "<one sentence naming any wrong
 
 def create_policy_evaluator(project) -> str:
     """Create a new version of the custom policy-accuracy evaluator and return the version."""
-    # Custom prompt evaluators are in preview, so this call opts in explicitly.
     evaluator = project.evaluators.create_version(
         name=POLICY_EVALUATOR,
-        headers={"Foundry-Features": "Evaluations=V1Preview"},
         evaluator_version={
             "display_name": "Policy accuracy",
             "description": "Fails answers that state outdated or wrong bag, fee, change, or seat policy.",
