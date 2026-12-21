@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -138,9 +139,12 @@ def enabled(properties, field):
 def configure(resource_id, env, interactive):
     stored_resource = env.get(RESOURCE_ENV)
     if stored_resource and stored_resource.casefold() != resource_id.casefold():
-        print("Workspace changed; previous capability selections will not be reused.", file=sys.stderr)
-        env = {key: value for key, value in env.items()
-               if key not in {RECORDING_ENV, *(option[4] for option in OPTIONS)}}
+        raise RuntimeError(
+            "Workspace changed. Review or reset PLAYWRIGHT_BROWSER_PROFILE_ID, "
+            "PLAYWRIGHT_PROXY_CONFIG_ID, PLAYWRIGHT_SECRET_STORE_ID, and "
+            f'{RECORDING_ENV} for the new workspace, then run '
+            f'azd env set {RESOURCE_ENV} "" and rerun setup. '
+            "Existing selections have not been changed.")
     if not resource_id:
         if any(env.get(option[4]) for option in OPTIONS) or env.get(RECORDING_ENV, "").lower() == "true":
             raise RuntimeError("Configure capabilities on an existing workspace before selecting them for the agent.")
@@ -218,7 +222,7 @@ def configure(resource_id, env, interactive):
 def persist(resource_id, metadata):
     for _, _, _, key, env_key in OPTIONS:
         command("azd", "env", "set", env_key, metadata.get(key, ""))
-    command("azd", "env", "set", RECORDING_ENV, metadata.get("enableRecording", "false"))
+    command("azd", "env", "set", RECORDING_ENV, metadata.get("enableRecording", ""))
     command("azd", "env", "set", RESOURCE_ENV, resource_id)
 
 
@@ -231,6 +235,11 @@ def main():
     parser.add_argument("--file", required=True)
     args = parser.parse_args()
     path = Path(args.file)
+    if args.action != "persist":
+        env = environment()
+        for key in ("AZD_NO_PROMPT", "AZD_NON_INTERACTIVE", "CI"):
+            if key in env:
+                os.environ.setdefault(key, env[key])
     if args.action == "auth":
         path.write_text(select_authentication(args.existing), encoding="utf-8")
     elif args.action == "region":
@@ -238,7 +247,7 @@ def main():
     elif args.action == "persist":
         persist(args.resource_id, json.loads(path.read_text(encoding="utf-8-sig")))
     else:
-        metadata = configure(args.resource_id, environment(), is_interactive())
+        metadata = configure(args.resource_id, env, is_interactive())
         path.write_text(json.dumps(metadata), encoding="utf-8")
 
 

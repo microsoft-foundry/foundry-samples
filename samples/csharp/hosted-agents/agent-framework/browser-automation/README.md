@@ -147,6 +147,8 @@ Unset capabilities remain off. Supplied IDs must belong to the existing workspac
 
 To change an already configured connection, run `hooks/setup-playwright.*`, then `hooks/setup-toolbox.*` from the sample directory (`.ps1` on Windows, `.sh` on POSIX). Otherwise, `postprovision` skips configured connections.
 
+When switching workspaces, review or reset capability values, then clear the saved scope with `azd env set PLAYWRIGHT_CAPABILITIES_RESOURCE_ID ""` before rerunning setup.
+
 ## Customize the sample
 
 - Change agent behavior in `prompts/base.md`.
