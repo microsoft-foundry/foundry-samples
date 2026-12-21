@@ -5,14 +5,15 @@ This project is a **Microsoft Foundry hosted agent** — a containerized AI agen
 This particular sample combines two layers:
 
 - **GitHub Copilot SDK** (`github-copilot-sdk`) — the agent brain. It spawns the bundled Copilot CLI subprocess and runs its own model + tool-calling loop, and provides native steering (`send(mode="immediate")`), queueing (`send(mode="enqueue")`), durable sessions (`resume_session`), and human-in-the-loop (`on_elicitation_request`).
-- **Resilient `@multi_turn_task`** (`azure-ai-agentserver-core`) — the durable host. It keeps the Copilot session alive with no client traffic, re-invokes the task with `entry_mode="recovered"` after a crash, and exposes a file-backed SSE stream that clients can reconnect to without missing events.
+- **Resilient `@multi_turn_task`** (`azure-ai-agentserver-core`) — the durable host. It keeps the Copilot session alive with no client traffic, re-invokes the task with `entry_mode="recovered"` after a crash, and exposes a file-backed SSE stream that clients can reconnect to without missing events. Keep the sample simple; production hardening belongs in DESIGN.md "Production considerations".
 
 ## Key files
 
-- `src/resilient-copilot/main.py` — HTTP surface (POST / GET-SSE / `/elicit` / cancel)
-- `src/resilient-copilot/agent.py` — the resilient `@multi_turn_task` supervising the Copilot session
+- `src/resilient-copilot/main.py` — HTTP surface (POST start/steer/queue/answer, GET SSE or status, cancel)
+- `src/resilient-copilot/agent.py` — the resilient `@multi_turn_task` that runs one Copilot turn and snapshots it
 - `src/resilient-copilot/copilot_session.py` — thin Copilot SDK harness (create/resume, event pump, elicitation bridge)
-- `src/resilient-copilot/copilot_background.py` — keeps a turn open past parent idle until SDK background subagents and shell commands drain
+- `src/resilient-copilot/store.py` — State Store items and session snapshots, with a local-file fallback
+- `tests/test_sample.py` — focused unit tests (no network)
 - `Dockerfile` — container definition
 
 ## Development workflow
