@@ -81,23 +81,23 @@ class State(TypedDict):
 
 def _build_graph(model: ChatOpenAI):
     async def writer(state: State) -> dict:
-        topic = state["messages"][-1].content
+        topic = state["messages"][-1].text
         result = await model.ainvoke(
             [SystemMessage(content=_WRITER_PROMPT), HumanMessage(content=topic)]
         )
-        return {"draft": result.content}
+        return {"draft": result.text}
 
     async def legal_reviewer(state: State) -> dict:
         result = await model.ainvoke(
             [SystemMessage(content=_LEGAL_PROMPT), HumanMessage(content=state["draft"])]
         )
-        return {"draft": result.content}
+        return {"draft": result.text}
 
     async def formatter(state: State) -> dict:
         result = await model.ainvoke(
             [SystemMessage(content=_FORMAT_PROMPT), HumanMessage(content=state["draft"])]
         )
-        return {"messages": [AIMessage(content=result.content)]}
+        return {"messages": [AIMessage(content=result.text)]}
 
     builder = StateGraph(State)
     builder.add_node("writer", writer)

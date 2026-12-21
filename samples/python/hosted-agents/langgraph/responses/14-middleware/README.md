@@ -24,7 +24,7 @@ for a standard LangChain agent.
   with a custom `@before_model` hook. The hook stops the turn at 50 accumulated
   messages before calling the model. It is not a pre-tool limit: a reviewed
   tool can execute on resume before the following model call is stopped.
-- [main.py](src/langgraph-middleware/main.py) connects `ChatOpenAI` to the Foundry
+- [main.py](src/langgraph-middleware/main.py) connects `AzureAIOpenAIApiChatModel` to the Foundry
   project endpoint using `DefaultAzureCredential`, `use_responses_api=True`, and
   `output_version="responses/v1"`.
 - `ResponsesHostServer` handles interrupt serialization and resume translation;
