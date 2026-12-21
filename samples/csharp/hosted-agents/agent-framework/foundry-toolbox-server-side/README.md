@@ -99,6 +99,8 @@ azd deploy
 
 For the full deployment guide, see [Deploy a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent).
 
+For BYO-AKS or cross-account model setups where the chat deployment lives on a separate Azure OpenAI or Foundry resource outside `FOUNDRY_PROJECT_ENDPOINT`, set `azd env set AZURE_OPENAI_ENDPOINT "https://<external-openai>.openai.azure.com"` before `azd deploy` and grant **Cognitive Services OpenAI User** on that external resource to the hosted agent's runtime identity; `Program.cs` routes model inference to `AZURE_OPENAI_ENDPOINT` while `AddFoundryToolboxes` continues to resolve server-side toolbox tools from `FOUNDRY_PROJECT_ENDPOINT`.
+
 ### Invoke the deployed agent
 
 ```bash

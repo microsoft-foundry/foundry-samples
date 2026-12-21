@@ -6,6 +6,7 @@ import logging
 import os
 from copy import deepcopy
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from azure.ai.agentserver.responses import (
     CreateResponse,
@@ -16,8 +17,9 @@ from azure.ai.agentserver.responses import (
 )
 from azure.ai.agentserver.responses.models import get_input_expanded
 from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from dotenv import load_dotenv
+from openai import OpenAI
 
 from utils.constants import LOAD_SKILL_TOOL, SESSION_TOOLS, SYSTEM_PROMPT
 from utils.skills import list_skills, load_skill
@@ -29,13 +31,71 @@ load_dotenv(override=False)
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
+_AZURE_AI_HOST_SUFFIXES = (
+    ".services.ai.azure.com",
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+)
+
+
+def _resource_key(endpoint: str) -> str:
+    host = (urlparse(endpoint).hostname or "").lower()
+    for suffix in _AZURE_AI_HOST_SUFFIXES:
+        if host.endswith(suffix) and len(host) > len(suffix):
+            return host[: -len(suffix)]
+    return host
+
+
+def _resolve_external_openai_endpoint(
+    project_endpoint: str,
+    azure_openai_endpoint: str | None = None,
+) -> str | None:
+    raw = (
+        os.environ.get("AZURE_OPENAI_ENDPOINT", "")
+        if azure_openai_endpoint is None
+        else azure_openai_endpoint
+    ).strip()
+    if not raw or raw.startswith(("${", "{{")):
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("AZURE_OPENAI_ENDPOINT must be a valid HTTP(S) URL.")
+    if project_endpoint and _resource_key(raw) == _resource_key(project_endpoint):
+        return None
+    path = parsed.path.rstrip("/")
+    if "/api/projects/" in path:
+        path = path.split("/api/projects/", 1)[0]
+    if path.endswith("/openai/v1"):
+        path = path[: -len("/openai/v1")]
+    return f"{parsed.scheme}://{parsed.netloc}{path}".rstrip("/")
+
+
+def _create_responses_client(
+    project_endpoint: str,
+    credential: DefaultAzureCredential,
+    azure_openai_endpoint: str | None = None,
+):
+    external_endpoint = _resolve_external_openai_endpoint(
+        project_endpoint, azure_openai_endpoint
+    )
+    if external_endpoint:
+        return OpenAI(
+            base_url=f"{external_endpoint.rstrip('/')}/openai/v1/",
+            api_key=get_bearer_token_provider(
+                credential, "https://cognitiveservices.azure.com/.default"
+            ),
+        ).responses
+    return AIProjectClient(
+        endpoint=project_endpoint, credential=credential
+    ).get_openai_client().responses
+
+
 _endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
 _model = os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"]
 _toolbox_name = os.getenv("TOOLBOX_NAME", "browser-automation-tools")
 
 _credential = DefaultAzureCredential()
-_project_client = AIProjectClient(endpoint=_endpoint, credential=_credential)
-_responses_client = _project_client.get_openai_client().responses
+_responses_client = _create_responses_client(_endpoint, _credential)
 _toolbox = ToolboxClient(
     f"{_endpoint.rstrip('/')}/toolboxes/{_toolbox_name}/mcp",
     _credential,

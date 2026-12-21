@@ -17,9 +17,11 @@ instance and authentication context.
 import asyncio
 import logging
 import os
+from urllib.parse import urlparse
 
 from agent_framework import Agent
 from agent_framework.foundry import FoundryChatClient, FoundryMemoryProvider
+from agent_framework.openai import OpenAIChatClient
 from agent_framework_foundry_hosting import ResponsesHostServer
 from azure.identity.aio import DefaultAzureCredential
 from dotenv import load_dotenv
@@ -27,6 +29,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+_AZURE_AI_HOST_SUFFIXES = (
+    ".services.ai.azure.com",
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+)
 
 
 def _resolved_env(name: str) -> str:
@@ -47,15 +55,72 @@ def _resolved_env(name: str) -> str:
     return value
 
 
-async def main() -> None:
-    # The chat client owns the AIProjectClient. ``allow_preview=True`` is required
-    # so the same client can call the preview ``beta.memory_stores`` API used by
-    # FoundryMemoryProvider.
-    client = FoundryChatClient(
-        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
-        model=os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"],
-        credential=DefaultAzureCredential(),
+def _resource_key(endpoint: str) -> str:
+    host = (urlparse(endpoint).hostname or "").lower()
+    for suffix in _AZURE_AI_HOST_SUFFIXES:
+        if host.endswith(suffix) and len(host) > len(suffix):
+            return host[: -len(suffix)]
+    return host
+
+
+def _resolve_external_openai_endpoint(
+    project_endpoint: str,
+    azure_openai_endpoint: str | None = None,
+) -> str | None:
+    raw = (
+        _resolved_env("AZURE_OPENAI_ENDPOINT")
+        if azure_openai_endpoint is None
+        else azure_openai_endpoint.strip()
+    )
+    if not raw or raw.startswith(("${", "{{")):
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("AZURE_OPENAI_ENDPOINT must be a valid HTTP(S) URL.")
+    if project_endpoint and _resource_key(raw) == _resource_key(project_endpoint):
+        return None
+    path = parsed.path.rstrip("/")
+    if "/api/projects/" in path:
+        path = path.split("/api/projects/", 1)[0]
+    if path.endswith("/openai/v1"):
+        path = path[: -len("/openai/v1")]
+    return f"{parsed.scheme}://{parsed.netloc}{path}".rstrip("/")
+
+
+def _create_chat_client(
+    project_endpoint: str,
+    model: str,
+    credential: DefaultAzureCredential,
+    azure_openai_endpoint: str | None = None,
+) -> FoundryChatClient | OpenAIChatClient:
+    external_endpoint = _resolve_external_openai_endpoint(
+        project_endpoint, azure_openai_endpoint
+    )
+    if external_endpoint:
+        return OpenAIChatClient(
+            model=model,
+            azure_endpoint=external_endpoint,
+            credential=credential,
+        )
+    return FoundryChatClient(
+        project_endpoint=project_endpoint,
+        model=model,
+        credential=credential,
         allow_preview=True,
+    )
+
+
+async def main() -> None:
+    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
+    credential = DefaultAzureCredential()
+
+    # Default to FoundryChatClient (with allow_preview=True so FoundryMemoryProvider
+    # can reuse its AIProjectClient), or switch model inference to OpenAIChatClient
+    # when AZURE_OPENAI_ENDPOINT targets a separate cross-account resource.
+    client = _create_chat_client(
+        project_endpoint=project_endpoint,
+        model=os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"],
+        credential=credential,
     )
 
     memory_store_name = _resolved_env("MEMORY_STORE_NAME")
@@ -63,10 +128,14 @@ async def main() -> None:
     if not memory_store_name:
         logger.warning("MEMORY_STORE_NAME is not set; memory will not be available to the agent.")
     else:
-        # Reuse the project_client that FoundryChatClient just created, instead of
-        # constructing a second one for the memory provider.
+        # Reuse client.project_client when using FoundryChatClient, or fall back to
+        # project_endpoint + credential so FoundryMemoryProvider stays bound to the
+        # Foundry project when model inference uses an external AZURE_OPENAI_ENDPOINT.
         memory_provider = FoundryMemoryProvider(
-            project_client=client.project_client,
+            project_client=getattr(client, "project_client", None),
+            project_endpoint=project_endpoint,
+            credential=credential,
+            allow_preview=True,
             memory_store_name=memory_store_name,
             # Start memory extraction immediately after each turn (instead of the
             # default 300-second debounce) so follow-up sessions recall new facts promptly.

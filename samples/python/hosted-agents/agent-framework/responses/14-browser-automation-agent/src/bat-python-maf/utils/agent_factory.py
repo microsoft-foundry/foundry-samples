@@ -16,11 +16,17 @@ from agent_framework._types import (
     ResponseStream,
 )
 from agent_framework.foundry import FoundryChatClient
+from agent_framework.openai import OpenAIChatClient
 from azure.identity import DefaultAzureCredential
 
 from .logging import redact_sensitive_values
 from .paths import prompts_root, skill_paths
-from .settings import AgentSettings, ScopedAzureCredential
+from .settings import (
+    AgentSettings,
+    ScopedAzureCredential,
+    optional_env,
+    resolve_external_openai_endpoint,
+)
 from .tool_catalog import tool_catalog_middleware
 from .tools import (
     clear_live_view_url,
@@ -107,17 +113,39 @@ async def live_view_url_inject_middleware(context: Any, call_next: Any) -> None:
         _last_prepended_url = live_view_url
 
 
-def build_agent(settings: AgentSettings) -> tuple[Agent, MCPStreamableHTTPTool]:
-    default_credential = DefaultAzureCredential()
+def _create_chat_client(
+    settings: AgentSettings,
+    default_credential: DefaultAzureCredential,
+) -> FoundryChatClient | OpenAIChatClient:
+    external_endpoint = settings.azure_openai_endpoint or resolve_external_openai_endpoint(
+        settings.project_endpoint
+    )
+    if external_endpoint:
+        openai_scope = optional_env("AZURE_OPENAI_SCOPE")
+        openai_credential: Any = (
+            ScopedAzureCredential(credential=default_credential, scope=openai_scope)
+            if openai_scope
+            else default_credential
+        )
+        return OpenAIChatClient(
+            model=settings.model,
+            azure_endpoint=external_endpoint,
+            credential=openai_credential,
+        )
     credential = ScopedAzureCredential(
         credential=default_credential,
         scope=settings.azure_scope,
     )
-    client = FoundryChatClient(
+    return FoundryChatClient(
         project_endpoint=settings.project_endpoint,
         model=settings.model,
         credential=credential,
     )
+
+
+def build_agent(settings: AgentSettings) -> tuple[Agent, MCPStreamableHTTPTool]:
+    default_credential = DefaultAzureCredential()
+    client = _create_chat_client(settings, default_credential)
     toolbox_mcp_tool = make_toolbox_mcp_tool(settings, default_credential)
     skills_provider = SkillsProvider.from_paths(
         skill_paths=skill_paths(),

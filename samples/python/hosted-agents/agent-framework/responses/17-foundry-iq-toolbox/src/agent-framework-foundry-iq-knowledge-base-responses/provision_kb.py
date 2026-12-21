@@ -211,7 +211,7 @@ def _set_azd_env(name: str, value: str) -> bool:
     if not azd:
         return False
     try:
-        subprocess.run([azd, "env", "set", name, value], check=True)
+        subprocess.run([azd, "env", "set", "--no-prompt", name, value], check=True)
         return True
     except (OSError, subprocess.CalledProcessError):
         return False
