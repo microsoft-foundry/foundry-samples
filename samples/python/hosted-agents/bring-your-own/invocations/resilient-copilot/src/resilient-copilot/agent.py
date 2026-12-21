@@ -166,17 +166,20 @@ async def copilot_agent(ctx: TaskContext[dict]) -> None:
     work: asyncio.Task | None = None
     stops: list[asyncio.Task] = []
     closed = False
+    started = False
 
     async def close_and_snapshot(*, abort: bool) -> None:
-        nonlocal closed
+        nonlocal closed, started
         harness.accepting = False
+        # Files can only be newer than the durable snapshot once Copilot started.
+        started = started or harness.session is not None
         try:
             if abort:
                 await harness.abort()
         finally:
             await harness.close()
         closed = True
-        if has_session_files(config_dir):
+        if started and has_session_files(config_dir):
             await _SNAPSHOT_STORE.save(session_id, config_dir)
 
     try:

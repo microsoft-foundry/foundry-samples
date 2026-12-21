@@ -60,7 +60,7 @@ class FakeHarness:
         self.task_id = task_id
         self.on_question = on_question
         self.accepting = True
-        self.session = object()
+        self.session = None
         self.sent = []
         self.resumed = None
         self.abort = AsyncMock()
@@ -71,9 +71,11 @@ class FakeHarness:
         self.resumed = resume
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "session-store.db").write_text(f"turn {len(self.instances)}")
+        self.session = object()
 
     async def _close(self):
         self.accepting = False
+        self.session = None
 
     async def send(self, prompt, mode="enqueue"):
         self.sent.append((prompt, mode))
@@ -271,6 +273,40 @@ class TurnTests(SampleTestCase):
         self.assertEqual((await self.invocations.get("inv"))["status"], "failed")
         self.assertEqual(self.stream.frames[-1]["type"], "turn_failed")
 
+    async def test_failed_restore_keeps_the_durable_snapshot(self):
+        config_dir = agent._config_dir_for("session")
+        config_dir.mkdir(parents=True)
+        (config_dir / "session-store.db").write_text("durable")
+        await self.snapshots.save("session", config_dir)
+        (config_dir / "session-store.db").write_text("stale")
+        with patch.object(self.snapshots, "restore",
+                          AsyncMock(side_effect=RuntimeError("store down"))), \
+                self.assertLogs(agent.logger, "ERROR"), \
+                self.assertRaisesRegex(RuntimeError, "store down"):
+            await agent.copilot_agent._fn(self.context())
+        restored = self.root / "restored"
+        self.assertTrue(await self.snapshots.restore("session", restored))
+        self.assertEqual((restored / "session-store.db").read_text(), "durable")
+
+    async def test_failed_stop_still_snapshots_a_started_session(self):
+        calls = 0
+
+        async def stop_fails_once(harness):
+            nonlocal calls
+            calls += 1
+            harness.accepting = False
+            harness.session = None  # Like CopilotHarness.close, even on failure.
+            if calls == 1:
+                raise RuntimeError("stop failed")
+
+        with patch.object(FakeHarness, "_close", stop_fails_once), \
+                self.assertLogs(agent.logger, "ERROR"), \
+                self.assertRaisesRegex(RuntimeError, "stop failed"):
+            await agent.copilot_agent._fn(self.context())
+        restored = self.root / "restored"
+        self.assertTrue(await self.snapshots.restore("session", restored))
+        self.assertEqual((restored / "session-store.db").read_text(), "turn 1")
+
     @staticmethod
     def rpc_session(*, fail=False, after_response=None):
         """Fake session whose RPC client orders work like the SDK reader thread."""
@@ -366,6 +402,7 @@ class HttpTests(SampleTestCase):
 
     async def test_input_to_a_live_turn_steers_or_queues_natively(self):
         harness = FakeHarness("live-inv", "copilot-session", AsyncMock())
+        harness.session = object()
         agent._LIVE["session"] = harness
         with patch.object(main.copilot_agent, "start", AsyncMock()) as start:
             steer = await main.handle_invoke(
@@ -382,6 +419,7 @@ class HttpTests(SampleTestCase):
         key = store.session_storage_key("session")
         await self.controls.put(key, {"questions": {"q1": {"elicitation_id": "q1"}}})
         harness = FakeHarness("live-inv", "copilot-session", AsyncMock())
+        harness.session = object()
         harness.answer_elicitation = lambda eid, decision: eid == "q1"
         agent._LIVE["session"] = harness
         response = await main.handle_invoke(self.request(
@@ -480,6 +518,18 @@ class HttpTests(SampleTestCase):
         self.assertIn("id: 2\n", body)
         self.assertIn("id: 3\n", body)
         self.assertIn("event: done", body)
+
+    async def test_reconnect_does_not_close_a_finalizing_local_turn(self):
+        # Terminal status is written before the turn emits its last frame.
+        await self.invocations.put("inv", {"status": "completed", "task_id": "copilot-session"})
+        agent._LIVE["session"] = FakeHarness("inv", "copilot-session", AsyncMock())
+        stream = FakeStream(1, [{"sequence_number": 1, "type": "event"}])
+        with patch.object(main.streams, "get_or_create", AsyncMock(return_value=stream)):
+            await main.handle_get(self.request(accept="text/event-stream"))
+            stream.close.assert_not_awaited()
+            agent._LIVE.clear()
+            await main.handle_get(self.request(accept="text/event-stream"))
+            stream.close.assert_awaited_once()
 
 
 if __name__ == "__main__":

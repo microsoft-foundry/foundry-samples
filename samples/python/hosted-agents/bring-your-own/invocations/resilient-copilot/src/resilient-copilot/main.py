@@ -224,7 +224,13 @@ async def handle_get(request: Request) -> Response:
             return JSONResponse(
                 {"error": "last_event_id must be a non-negative integer."}, status_code=400
             )
-        stream = await _replay_stream(invocation_id, status["status"] == "running")
+        live = live_harness(session_id)
+        # The local turn closes its own stream after its terminal frame, which
+        # it emits after publishing terminal status.
+        running = status["status"] == "running" or (
+            live is not None and live.invocation_id == invocation_id
+        )
+        stream = await _replay_stream(invocation_id, running)
         if stream is None:
             return JSONResponse(
                 {"error": "No replay on this replica; poll for status."}, status_code=404
