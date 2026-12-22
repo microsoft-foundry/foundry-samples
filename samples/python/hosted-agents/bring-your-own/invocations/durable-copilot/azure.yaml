@@ -40,7 +40,7 @@ services:
     kind: hosted
     name: durable-copilot
     displayName: Durable Copilot (Invocations)
-    description: The GitHub Copilot SDK agent made durable with one resilient @multi_turn_task from azure-ai-agentserver-core. Each turn survives the session idle timeout and restarts, resumes the Copilot session from its store on the persistent home directory with continue_pending_work, and stays open until Copilot's subagents and background shells finish. Steering uses Copilot's native send(mode="immediate").
+    description: The GitHub Copilot SDK agent made durable with one resilient @multi_turn_task from azure-ai-agentserver-core. Each turn survives the session idle timeout and restarts, stays open until Copilot's subagents and background shells finish, and streams its events to a file-backed stream that clients can reconnect to. After a restart it resumes the Copilot session from the persistent home directory and asks Copilot to continue and restart any stopped background work. Steering uses Copilot's native send(mode="immediate").
     protocols:
       - protocol: invocations
         version: 2.0.0

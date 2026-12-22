@@ -3,30 +3,44 @@
 This project is a **Microsoft Foundry hosted agent** — a containerized AI agent that runs in [Foundry Agent Service](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents). The platform handles containerization, hosting, security, scaling, and observability so you can focus on agent logic.
 
 This sample is the GitHub Copilot SDK agent from the `github-copilot` sample, made
-durable with one resilient `@multi_turn_task` from `azure-ai-agentserver-core`:
+durable with the AgentServer resilient-task SDK the same way as the
+`resilient-research` sample:
 
 - **GitHub Copilot SDK** (`github-copilot-sdk`): the agent brain, with its own
-  session store under `$HOME`, native steering (`send(mode="immediate")`), and
+  session store under `$HOME`, native steering (`mode="immediate"`), and
   `resume_session`.
-- **Resilient task**: each turn runs in `copilot_turn`. It keeps the session alive
-  past the idle timeout, exits for recovery on shutdown, and re-enters as
-  `recovered` after a restart. A turn ends only when the main agent is idle and no
-  subagents or background shells are running. A restart stops those processes,
-  so the turn records them in `~/.durable-copilot-turn.json` and, after a
-  restart, sends Copilot a message to continue and start them again. (Don't use
-  `continue_pending_work`: it resumes the model call mid-reply, which models
-  that reject assistant prefill fail.)
+- **Resilient task**: each turn runs in `copilot_turn`, a steerable
+  `@multi_turn_task` (one task per session, `task_id="copilot"`). It keeps the
+  session alive past the idle timeout, exits for recovery on shutdown, and
+  re-enters as `recovered` after a restart. A turn waits for the main agent
+  (`send` then `session.idle`; not `send_and_wait`, which times out after 60s by default and gives no point to mark the message as sent) and then for subagents, background shells and their
+  follow-ups (`session.rpc.tasks.wait_for_pending()`). A restart stops those
+  processes, so a recovered turn tells Copilot it was restarted and to start
+  again what is still needed. (Don't use `continue_pending_work`: it resumes the
+  model call mid-reply, which models that reject assistant prefill fail.)
+- **Streams**: the turn's Copilot events go to a file-backed stream named by the
+  invocation id (`streams.use_file_backed_replay`), with a `sequence_number`
+  cursor. `GET /invocations/{id}` with `Last-Event-ID` replays missed events.
+  The stream is closed when a turn completes, is steered or fails, and stays
+  open across a restart.
+- **Steering**: a new POST while a turn runs is queued by the framework and sets
+  `ctx.cancel`. The running turn ends its stream with `steered` but does not
+  abort Copilot; the next turn sends the message with `mode="immediate"`.
+- **Shutdown**: a pre-shutdown callback ends open SSE responses (without
+  closing their streams), so they don't hold up SIGTERM. The turn then gets
+  `ctx.shutdown`, calls `ctx.exit_for_recovery()`, and clients reconnect after
+  the restart. Keep this callback: without it the server waits for open streams.
+- **SDK version**: keep `azure-ai-agentserver-core` at 2.4.0 or later; earlier
+  versions lose a steered turn's input when it is recovered.
 
 Keep the sample simple. Copilot's own session store under `$HOME` is the
-durable state; the sample adds only that one small file.
+durable state of the agent's work; the sample adds no checkpoint storage.
 
 ## Key files
 
-- `src/durable-copilot/main.py`: HTTP surface (POST starts or steers a turn) and the `copilot_turn` task
-- `src/durable-copilot/background.py`: when a turn is really finished (main agent, subagents, shells) and what a recovered turn already did
+- `src/durable-copilot/main.py`: the github-copilot sample code, the `copilot_turn` task, and the POST/GET handlers
 - `tests/test_sample.py`: focused unit tests (no network)
 - `Dockerfile`: container definition
-
 ## Development workflow
 
 The **Azure Developer CLI (`azd`)** manages the full lifecycle:

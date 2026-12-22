@@ -11,7 +11,8 @@ Microsoft has no responsibility to you or others with respect to any of these sa
 # Durable Copilot
 
 The [GitHub Copilot SDK](https://pypi.org/project/github-copilot-sdk/) agent from
-the [github-copilot](../github-copilot) sample, made durable. One resilient
+the [github-copilot](../github-copilot) sample, made durable the same way as the
+[resilient-research](../resilient-research) sample. One resilient
 `@multi_turn_task` from
 [`azure-ai-agentserver-core`](https://pypi.org/project/azure-ai-agentserver-core/)
 runs each turn, so the work, including Copilot's subagents and background shell
@@ -23,36 +24,38 @@ again after a restart.
 | Capability | How it works |
 |---|---|
 | **Survives the idle timeout** | A running task keeps its lease, and the platform keeps the session alive while a task holds a lease. The client can disconnect. |
-| **Waits for subagents and shells** | A turn ends only when the main agent is idle **and** Copilot's background-task inventory (`session.rpc.tasks.list()`) has no running subagents or shell commands. |
-| **Resumes after a restart** | On shutdown the task calls `ctx.exit_for_recovery()`. On the next start it re-enters as `recovered` and resumes the Copilot session from disk. If Copilot never recorded the prompt, the turn sends it again; if Copilot had not finished, the turn tells it to continue. |
-| **Restarts background work** | A restart stops running subagents and shell processes, and Copilot doesn't restart them by itself. The turn keeps a list of them on disk; after a restart it tells Copilot what was stopped, and Copilot starts it again. |
-| **Native steering** | A message sent while a turn runs goes to Copilot with `send(mode="immediate")`. |
+| **Reconnects without losing events** | Each turn's events go to a file-backed stream named by the invocation id (`streams.use_file_backed_replay`). `GET /invocations/{id}` with `Last-Event-ID` replays what the client missed in the last day, even after a restart. |
+| **Waits for subagents and shells** | After the main reply (`session.idle`), the turn waits with `session.rpc.tasks.wait_for_pending()` until Copilot's background subagents and shell commands, and the follow-up turns they trigger, have finished. |
+| **Resumes after a restart** | On shutdown the task calls `ctx.exit_for_recovery()`. On the next start it re-enters as `recovered`, resumes the Copilot session from disk, and tells Copilot it was restarted while working on the request. |
+| **Restarts background work** | A restart stops running subagents and shell processes, and Copilot doesn't restart them by itself. The recovery message asks Copilot to start again whatever is still needed; it knows from its history what was running. |
+| **Native steering** | The task is `steerable`. A message sent while a turn runs ends that turn's stream with `steered`, and the next turn passes the message to Copilot with `mode="immediate"`, so Copilot changes course without being stopped. |
 
-Copilot keeps its sessions in its default store under `$HOME`, which is the
-agent's persistent data disk. The sample adds one small file there,
-`.durable-copilot-turn.json`: the current turn's id and its running background
-work.
+There is no extra storage for the agent's work: Copilot keeps its session in
+its default store under `$HOME`, which is the agent's persistent data disk.
 
 ## How it works
 
 ```
-POST /invocations ──► turn running here?  yes: session.send(prompt, mode="immediate")
-                                          no:  copilot_turn.start(task_id="copilot")
-                                                    │
-                      @multi_turn_task copilot_turn ▼
-                        create / resume the Copilot session (from $HOME)
-                        send the prompt (unless a recovered turn already recorded it)
-                        stream events until: main agent idle
-                                             + no running subagents or shells
-                        shutdown → exit_for_recovery()  ·  restart → recovered
-                        recovered, unfinished or with stopped background work
-                                → tell Copilot to continue and restart that work
+POST /invocations {"input"} ──► streams.get_or_create(invocation_id)
+                                copilot_turn.start(task_id="copilot", input={input, invocation_id})
+                                return the stream as SSE
+                                         │
+          @multi_turn_task copilot_turn  ▼  (steerable)
+            create / resume the Copilot session (from $HOME)
+            send(input, mode="immediate"), wait for session.idle  ← main agent
+            tasks.wait_for_pending()                              ← subagents, shells, follow-ups
+            every Copilot event → stream.emit({"sequence_number": n, ...})
+            done     → close the stream
+            steered  → close the stream; Copilot keeps working, the next turn steers it
+            shutdown → exit_for_recovery(); the stream stays open
+            recovered → "you were restarted while working on <input>; continue"
+
+GET /invocations/{id} (Last-Event-ID: n) ──► replay events after n, then follow live
 ```
 
-- `main.py` is the github-copilot sample plus `copilot_turn`.
-- `background.py` decides when a turn is really finished.
-- Each hosted container serves one session. The Copilot session and the task
-  both use the platform's `FOUNDRY_AGENT_SESSION_ID`.
+- `main.py` is the github-copilot sample plus `copilot_turn` and the stream.
+- Each hosted container serves one session, so one task (`copilot`) runs all
+  of its turns. The Copilot session uses the platform's `FOUNDRY_AGENT_SESSION_ID`.
 
 ## Prerequisites
 
@@ -78,9 +81,9 @@ POST /invocations ──► turn running here?  yes: session.send(prompt, mode="
 azd auth login
 azd provision                                  # Foundry project + model deployment
 azd ai agent run                               # run locally on http://localhost:8088
-azd ai agent invoke --local '"Hi, what can you do?"'
+azd ai agent invoke --local '{"input": "Hi, what can you do?"}'
 azd deploy                                     # deploy to Foundry
-azd ai agent invoke '"Hi, what can you do?"'
+azd ai agent invoke '{"input": "Hi, what can you do?"}'
 ```
 
 ## Option 2: Run with Python
@@ -98,36 +101,46 @@ uv run --frozen python main.py
 ### 1. Start a turn and stream it
 
 ```bash
-curl -N -X POST "http://localhost:8088/invocations" \
+curl -N -i -X POST "http://localhost:8088/invocations" \
   -H "Content-Type: application/json" \
-  -d '"Start a background shell that counts to 60 slowly, then report the result."'
+  -d '{"input": "Start a background shell that counts to 60 slowly, then report the result."}'
 ```
 
-The response is a stream, as in the github-copilot sample. The first event is
-`{"type": "turn.started", ...}`, each Copilot event follows as `data: {...}`,
-and the stream ends with `event: done` when the main agent and its background
-work have finished. If the client disconnects, the turn keeps running.
+The response is a stream, as in the github-copilot sample. Each Copilot event
+arrives as `id: <n>` and `data: {"sequence_number": n, ...}`, and the stream
+ends with `event: done` when the main agent and its background work have
+finished. If the client disconnects, the turn keeps running. The
+`x-agent-invocation-id` response header names the turn.
 
-### 2. Steer it
+### 2. Reconnect
+
+Use the turn's invocation id and the last `id` you received to pick up where
+you left off:
+
+```bash
+curl -N "http://localhost:8088/invocations/<invocation-id>" -H "Last-Event-ID: 5"
+```
+
+### 3. Steer it
 
 While the turn runs, send another message:
 
 ```bash
 curl -N -X POST "http://localhost:8088/invocations" \
-  -H "Content-Type: application/json" -d '"Count to 30 instead."'
+  -H "Content-Type: application/json" -d '{"input": "Count to 30 instead."}'
 ```
 
-Its stream starts with `{"type": "turn.steered", ...}` and then follows the
-running turn, which Copilot redirects.
+The first stream ends with `{"type": "steered"}`. The new stream follows
+Copilot as it changes course.
 
-### 3. Stop and resume
+### 4. Stop and resume
 
 While the background shell from step 1 runs, stop the agent with `Ctrl+C`, as
 the platform does when it stops a container. The log shows
-`durable-copilot: turn paused for recovery`. Start the agent again: the
-framework re-enters the turn as `recovered`, the turn tells Copilot that the
-shell was stopped, Copilot starts it again, and the turn completes when it
-finishes. A hard crash recovers the same way.
+`durable-copilot: turn paused for recovery`. Start the agent again and
+reconnect as in step 2: the stream continues with `{"type": "recovered"}`, the
+turn tells Copilot it was restarted, Copilot starts the shell again, and the
+stream ends when it finishes. A hard crash recovers the same way.
 
 Restarted work begins again from the start, and an interrupted tool call can
 run again, so make external actions idempotent.
@@ -140,10 +153,10 @@ uv run --frozen --project src/durable-copilot python -m unittest discover -s tes
 
 ## Troubleshooting
 
-- **`503`**: set a Foundry model or `GITHUB_TOKEN` in `.env`.
-- **`409` "starting or finishing"**: a turn is starting or finishing; retry.
-- **A message right after a restart is not answered**: the first request can
-  resume the interrupted turn instead; send the message again once it finishes.
+- **`turn failed` in the log**: check the backend (a Foundry model or
+  `GITHUB_TOKEN` in `.env`); the next message opens Copilot again.
+- **`404` on reconnect**: the invocation id is unknown. The stream keeps each
+  event for a day, so a client that reconnects later can miss earlier events.
 - **Windows: `unable to open database file`**: keep `AGENTSERVER_STATE_ROOT`
   short, for example `$env:AGENTSERVER_STATE_ROOT = Join-Path $env:TEMP 'copilot-state'`.
 
