@@ -27,7 +27,7 @@ def get_weather(
 def main():
     client = FoundryChatClient(
         project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
-        model=os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "model-router",
+        model=os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "Auto",
         credential=DefaultAzureCredential(),
     )
 
