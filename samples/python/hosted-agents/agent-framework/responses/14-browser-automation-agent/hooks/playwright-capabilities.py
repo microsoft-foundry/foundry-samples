@@ -148,7 +148,7 @@ def configure(resource_id, env, interactive):
     if not resource_id:
         if any(env.get(option[4]) for option in OPTIONS) or env.get(RECORDING_ENV, "").lower() == "true":
             raise RuntimeError("Configure capabilities on an existing workspace before selecting them for the agent.")
-        return {}
+        return {"enableRecording": "false"} if env.get(RECORDING_ENV, "").lower() == "false" else {}
     print(file=sys.stderr)
     print("Workspace capabilities:", file=sys.stderr)
     for description in (
