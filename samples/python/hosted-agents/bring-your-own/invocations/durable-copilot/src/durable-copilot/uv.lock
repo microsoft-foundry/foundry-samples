@@ -561,6 +561,29 @@ wheels = [
 ]
 
 [[package]]
+name = "durable-copilot"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "azure-ai-agentserver-core" },
+    { name = "azure-ai-agentserver-invocations" },
+    { name = "azure-identity" },
+    { name = "debugpy" },
+    { name = "github-copilot-sdk" },
+    { name = "python-dotenv" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "azure-ai-agentserver-core", specifier = "==2.1.0" },
+    { name = "azure-ai-agentserver-invocations", specifier = "==1.1.0" },
+    { name = "azure-identity", specifier = "==1.25.3" },
+    { name = "debugpy" },
+    { name = "github-copilot-sdk", specifier = "==1.0.11" },
+    { name = "python-dotenv", specifier = "==1.1.1" },
+]
+
+[[package]]
 name = "frozenlist"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1635,29 +1658,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/42/f2/05f29bc3913aea15eb670be136045bf5c5bbf4b99ecb839da9b422bb2c85/requests-oauthlib-2.0.0.tar.gz", hash = "sha256:b3dffaebd884d8cd778494369603a9e7b58d29111bf6b41bdc2dcd87203af4e9", size = 55650, upload-time = "2026-07-31T17:23:50Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl", hash = "sha256:7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36", size = 24179, upload-time = "2026-07-23T18:51:42Z" },
-]
-
-[[package]]
-name = "resilient-copilot"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "azure-ai-agentserver-core" },
-    { name = "azure-ai-agentserver-invocations" },
-    { name = "azure-identity" },
-    { name = "debugpy" },
-    { name = "github-copilot-sdk" },
-    { name = "python-dotenv" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "azure-ai-agentserver-core", specifier = "==2.1.0" },
-    { name = "azure-ai-agentserver-invocations", specifier = "==1.1.0" },
-    { name = "azure-identity", specifier = "==1.25.3" },
-    { name = "debugpy" },
-    { name = "github-copilot-sdk", specifier = "==1.0.11" },
-    { name = "python-dotenv", specifier = "==1.1.1" },
 ]
 
 [[package]]

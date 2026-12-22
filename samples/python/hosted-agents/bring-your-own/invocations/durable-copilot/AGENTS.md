@@ -2,19 +2,25 @@
 
 This project is a **Microsoft Foundry hosted agent** — a containerized AI agent that runs in [Foundry Agent Service](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents). The platform handles containerization, hosting, security, scaling, and observability so you can focus on agent logic.
 
-This particular sample combines two layers:
+This sample is the GitHub Copilot SDK agent from the `github-copilot` sample, made
+durable with one resilient `@multi_turn_task` from `azure-ai-agentserver-core`:
 
-- **GitHub Copilot SDK** (`github-copilot-sdk`) — the agent brain. It spawns the bundled Copilot CLI subprocess and runs its own model + tool-calling loop, and provides native steering (`send(mode="immediate")`), queueing (`send(mode="enqueue")`), durable sessions (`resume_session`), and human-in-the-loop (`on_elicitation_request`).
-- **Resilient `@multi_turn_task`** (`azure-ai-agentserver-core`) — the durable host. It keeps the Copilot session alive with no client traffic, re-invokes the task with `entry_mode="recovered"` after a crash, and exposes a file-backed SSE stream that clients can reconnect to without missing events. Keep the sample simple; production hardening belongs in DESIGN.md "Production considerations".
+- **GitHub Copilot SDK** (`github-copilot-sdk`): the agent brain, with its own
+  session store under `$HOME`, native steering (`send(mode="immediate")`), and
+  `resume_session(continue_pending_work=True)`.
+- **Resilient task**: each turn runs in `copilot_turn`. It keeps the session alive
+  past the idle timeout, exits for recovery on shutdown, and re-enters as
+  `recovered` after a restart. A turn ends only when the main agent is idle and no
+  subagents or background shells are running.
+
+Keep the sample simple. It adds no storage of its own.
 
 ## Key files
 
-- `src/resilient-copilot/main.py` — HTTP surface (POST start/steer/queue/answer, GET SSE or status, cancel)
-- `src/resilient-copilot/agent.py` — the resilient `@multi_turn_task` that runs one Copilot turn and snapshots it
-- `src/resilient-copilot/copilot_session.py` — thin Copilot SDK harness (create/resume, event pump, elicitation bridge)
-- `src/resilient-copilot/store.py` — State Store items and session snapshots, with a local-file fallback
-- `tests/test_sample.py` — focused unit tests (no network)
-- `Dockerfile` — container definition
+- `src/durable-copilot/main.py`: HTTP surface (POST starts or steers a turn) and the `copilot_turn` task
+- `src/durable-copilot/background.py`: when a turn is really finished (main agent, subagents, shells) and what a recovered turn already did
+- `tests/test_sample.py`: focused unit tests (no network)
+- `Dockerfile`: container definition
 
 ## Development workflow
 

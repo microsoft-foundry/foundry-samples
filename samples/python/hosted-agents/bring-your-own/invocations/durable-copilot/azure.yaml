@@ -4,7 +4,7 @@ requiredVersions:
   azd: '>=1.27.1'
   extensions:
     azure.ai.agents: '>=1.0.0-beta.9'
-name: resilient-copilot
+name: durable-copilot
 services:
   ai-project:
     host: azure.ai.project
@@ -17,7 +17,7 @@ services:
         sku:
           name: GlobalStandard
           capacity: 10
-  resilient-copilot:
+  durable-copilot:
     host: azure.ai.agent
     metadata:
       tags:
@@ -27,12 +27,10 @@ services:
         - Bring Your Own
         - Long-Running
         - Resilient Tasks
-        - Crash Recovery
         - Steering
-        - Human-in-the-Loop
         - Streaming
         - Python
-    project: src/resilient-copilot
+    project: src/durable-copilot
     language: python
     codeConfiguration:
       runtime: python_3_13
@@ -40,9 +38,9 @@ services:
     uses:
       - ai-project
     kind: hosted
-    name: resilient-copilot
-    displayName: Resilient Copilot (Invocations)
-    description: A long-running, crash-resilient agent that uses the GitHub Copilot SDK as the agent brain, supervised by the resilient @multi_turn_task primitive from azure-ai-agentserver-core. The task keeps a durable Copilot session alive with no client traffic, resumes it after a container crash (resume_session on recovered re-entry), and streams every session event over a file-backed SSE stream that clients can reconnect to without missing events. Copilot's native controls drive steering (send immediate), queueing (send enqueue), and human-in-the-loop (elicitation).
+    name: durable-copilot
+    displayName: Durable Copilot (Invocations)
+    description: The GitHub Copilot SDK agent made durable with one resilient @multi_turn_task from azure-ai-agentserver-core. Each turn survives the session idle timeout and restarts, resumes the Copilot session from its store on the persistent home directory with continue_pending_work, and stays open until Copilot's subagents and background shells finish. Steering uses Copilot's native send(mode="immediate").
     protocols:
       - protocol: invocations
         version: 2.0.0

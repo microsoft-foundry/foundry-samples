@@ -1,7 +1,7 @@
 [project]
-name = "resilient-copilot"
+name = "durable-copilot"
 version = "0.1.0"
-description = "A long-running, crash-resilient GitHub Copilot SDK agent hosted on Microsoft Foundry."
+description = "A GitHub Copilot SDK agent made durable with a resilient task on Microsoft Foundry."
 requires-python = ">=3.13"
 dependencies = [
     "github-copilot-sdk==1.0.11",
