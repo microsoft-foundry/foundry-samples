@@ -135,8 +135,9 @@ Copilot as it changes course.
 
 ### 4. Stop and resume
 
-While the background shell from step 1 runs, stop the agent with `Ctrl+C`, as
-the platform does when it stops a container. The log shows
+While the background shell from step 1 runs, close the `curl` and stop the
+agent with `Ctrl+C`, as the platform does when it stops a container. (While a
+client is connected, the server waits for it first.) The log shows
 `durable-copilot: turn paused for recovery`. Start the agent again and
 reconnect as in step 2: the stream continues with `{"type": "recovered"}`, the
 turn tells Copilot it was restarted, Copilot starts the shell again, and the

@@ -67,11 +67,6 @@ streams.use_file_backed_replay(
 set_resilient_tasks_enabled(True)
 app = InvocationAgentServerHost()
 
-# On shutdown, end open SSE responses so the server can stop. Their streams stay
-# open: the turn resumes after the restart and clients reconnect with GET.
-_open_responses: set[asyncio.Future] = set()
-app.register_pre_shutdown_callback(lambda: [f.cancel() for f in _open_responses])
-
 _client: CopilotClient | None = None
 _session = None
 
@@ -113,7 +108,8 @@ async def _ensure_session():
         return _session
 
     provider, model = _byok_provider()
-    client = CopilotClient(github_token=os.environ.get("GITHUB_TOKEN"))
+    _client = CopilotClient(github_token=os.environ.get("GITHUB_TOKEN"))
+    await _client.start()
     common = dict(
         on_permission_request=PermissionHandler.approve_all,
         streaming=True,
@@ -121,18 +117,12 @@ async def _ensure_session():
         provider=provider,
         model=model,
     )
-    try:
-        await client.start()
-        if await client.get_session_metadata(SESSION_ID) is None:
-            _session = await client.create_session(session_id=SESSION_ID, **common)
-            logger.info("Created session: %s", SESSION_ID)
-        else:
-            _session = await client.resume_session(SESSION_ID, **common)
-            logger.info("Resumed session: %s", SESSION_ID)
-    except BaseException:
-        await client.force_stop()
-        raise
-    _client = client
+    if await _client.get_session_metadata(SESSION_ID) is None:
+        _session = await _client.create_session(session_id=SESSION_ID, **common)
+        logger.info("Created session: %s", SESSION_ID)
+    else:
+        _session = await _client.resume_session(SESSION_ID, **common)
+        logger.info("Resumed session: %s", SESSION_ID)
     return _session
 
 
@@ -167,11 +157,7 @@ async def _run_turn(prompt: str, on_event, sent: asyncio.Event) -> None:
         # "immediate" steers Copilot if it is still working on the previous message.
         await session.send(prompt, mode="immediate")
         sent.set()
-        # A Copilot CLI that exits sends no event, but the status call fails.
-        while not idle.done():
-            await asyncio.wait([idle], timeout=POLL_SECONDS)
-            await session.rpc.metadata.is_processing()
-        idle.result()
+        await idle
         # Background shells and subagents can trigger follow-up turns.
         while True:
             await session.rpc.tasks.wait_for_pending()
@@ -221,10 +207,8 @@ async def copilot_turn(ctx: TaskContext[dict]) -> None:
     async def finish(*last: dict) -> None:
         for event in [*last, None]:
             events.put_nowait(event)
-        try:
-            await forwarding
-        finally:
-            await stream.close()
+        await forwarding
+        await stream.close()
 
     try:
         await asyncio.wait([work, *stops], return_when=asyncio.FIRST_COMPLETED)
@@ -258,25 +242,10 @@ async def copilot_turn(ctx: TaskContext[dict]) -> None:
 
 def _sse(stream: EventStream, invocation_id: str, after: int | None = None) -> Response:
     async def events():
-        closing = asyncio.get_running_loop().create_future()
-        _open_responses.add(closing)
-        subscription = aiter(stream.subscribe(after=after))
-        try:
-            while True:
-                next_event = asyncio.ensure_future(anext(subscription))
-                await asyncio.wait([next_event, closing], return_when=asyncio.FIRST_COMPLETED)
-                if closing.done():  # shutting down; the client reconnects later
-                    next_event.cancel()
-                    return
-                try:
-                    event = next_event.result()
-                except StopAsyncIteration:
-                    break
-                yield f"id: {event['sequence_number']}\ndata: {json.dumps(event)}\n\n".encode()
-            done = {"invocation_id": invocation_id, "session_id": SESSION_ID}
-            yield f"event: done\ndata: {json.dumps(done)}\n\n".encode()
-        finally:
-            _open_responses.discard(closing)
+        async for event in stream.subscribe(after=after):
+            yield f"id: {event['sequence_number']}\ndata: {json.dumps(event)}\n\n".encode()
+        done = {"invocation_id": invocation_id, "session_id": SESSION_ID}
+        yield f"event: done\ndata: {json.dumps(done)}\n\n".encode()
 
     return StreamingResponse(
         events(),

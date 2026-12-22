@@ -104,11 +104,11 @@ class SessionTests(SampleTestCase):
                 self.assertEqual(await main._ensure_session(), expected)
             self.assertIs(main._client, client)
 
-    async def test_a_failed_start_stops_the_cli(self):
+    async def test_a_turn_whose_cli_fails_to_start_stops_it(self):
         client = fake_client(start=AsyncMock(side_effect=RuntimeError("boom")))
         with patch.object(main, "CopilotClient", return_value=client):
             with self.assertRaises(RuntimeError):
-                await main._ensure_session()
+                await main.copilot_turn._fn(self.context())
         client.force_stop.assert_awaited_once()
         self.assertIsNone(main._client)
 
@@ -189,15 +189,6 @@ class TurnTests(SampleTestCase):
         self.assertIn("restarted", session.send.await_args.args[0])
         self.assertEqual([e["type"] for e in await self.events()], ["recovered", "steered"])
 
-    async def test_a_cli_that_exits_mid_reply_fails_the_turn(self):
-        session = self.use(fake_session(events=()))  # no session.idle ever arrives
-        session.rpc.metadata.is_processing = AsyncMock(side_effect=OSError("cli exited"))
-        client = main._client
-        with self.assertRaises(OSError):
-            await asyncio.wait_for(main.copilot_turn._fn(self.context()), 2)
-        client.force_stop.assert_awaited_once()
-        self.assertEqual([e["type"] for e in await self.events()], ["error"])
-
     async def test_a_failed_turn_reports_the_error_and_resets_copilot(self):
         session = self.use(fake_session(send=AsyncMock(side_effect=OSError("cli died"))))
         client = main._client
@@ -250,19 +241,6 @@ class HttpTests(SampleTestCase):
         body = await collect(response)
         self.assertNotIn("id: 1\n", body)
         self.assertIn("id: 2\n", body)
-
-    async def test_shutdown_ends_open_responses_but_not_the_stream(self):
-        stream = await self.stream()
-        await stream.emit({"sequence_number": 1})
-        response = main._sse(stream, self.invocation)
-        body = asyncio.ensure_future(collect(response))
-        await asyncio.sleep(0.01)
-        for callback in main.app._pre_shutdown_callbacks:
-            callback()
-        text = await asyncio.wait_for(body, 2)
-        self.assertIn("id: 1\n", text)
-        self.assertNotIn("event: done", text)
-        await stream.emit({"sequence_number": 2})  # still open for the resumed turn
 
     async def test_reconnect_to_an_unknown_invocation_is_404(self):
         response = await main.handle_get(self.request("{}"))

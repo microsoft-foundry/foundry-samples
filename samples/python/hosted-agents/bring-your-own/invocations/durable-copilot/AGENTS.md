@@ -26,10 +26,10 @@ durable with the AgentServer resilient-task SDK the same way as the
 - **Steering**: a new POST while a turn runs is queued by the framework and sets
   `ctx.cancel`. The running turn ends its stream with `steered` but does not
   abort Copilot; the next turn sends the message with `mode="immediate"`.
-- **Shutdown**: a pre-shutdown callback ends open SSE responses (without
-  closing their streams), so they don't hold up SIGTERM. The turn then gets
-  `ctx.shutdown`, calls `ctx.exit_for_recovery()`, and clients reconnect after
-  the restart. Keep this callback: without it the server waits for open streams.
+- **Shutdown**: on SIGTERM the server first waits for open SSE responses, as in
+  `resilient-research`. When they end, the turn gets `ctx.shutdown` and calls
+  `ctx.exit_for_recovery()`. If the container is killed first, the turn
+  recovers the same way as after a crash. Either way, clients reconnect with GET.
 - **SDK version**: keep `azure-ai-agentserver-core` at 2.4.0 or later; earlier
   versions lose a steered turn's input when it is recovered.
 
