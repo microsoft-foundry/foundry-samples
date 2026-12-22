@@ -2,7 +2,7 @@
 name = "custom-store"
 version = "0.1.0"
 description = "A Microsoft Foundry hosted agent built with LangGraph."
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
     "langchain-azure-ai[hosting]==1.4.3",
     "azure-ai-agentserver-core==2.3.0",

@@ -70,7 +70,7 @@ class AssistantState(TypedDict, total=False):
 
 Prerequisites:
 
-- Python 3.13 or later
+- Python 3.14 or later
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 

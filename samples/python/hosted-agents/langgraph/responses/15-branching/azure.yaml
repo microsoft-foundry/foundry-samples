@@ -41,7 +41,7 @@ services:
     uses:
       - ai-project
     codeConfiguration:
-      runtime: python_3_13
+      runtime: python_3_14
       entryPoint: main.py
       dependencyResolution: remote_build
     container:

@@ -2,7 +2,7 @@
 name = "resilient-responses-client"
 version = "0.1.0"
 description = "Textual client for the resilient Responses sample"
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
     "azure-identity>=1.25.1,<2",
     "httpx>=0.28.1,<1",

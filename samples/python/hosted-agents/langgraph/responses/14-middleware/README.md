@@ -84,7 +84,7 @@ disabled. Set `OTEL_SDK_DISABLED=true` to disable telemetry.
 - An Azure subscription with access to hosted agents and a Foundry project with
   a chat model deployment. The manifest provisions `gpt-5.4-mini` by default;
   change its model, version, and SKU if your region requires another model.
-- **Python 3.13+**, matching the declared hosted runtime.
+- **Python 3.14+**, matching the declared hosted runtime.
 - **uv 0.11.7**, matching this repository's dependency-policy validation version.
 - Permission to provision the declared resources, or access to an existing
   project and model deployment.
@@ -188,7 +188,7 @@ The sample also includes a [Dockerfile](src/langgraph-middleware/Dockerfile) and
 [.dockerignore](src/langgraph-middleware/.dockerignore), matching neighboring
 samples. To use container deployment, install and start Docker, initialize a
 separate workspace with the same manifest URL and `--deploy-mode container`,
-then follow the same provision/deploy steps. The image uses Python 3.13 and
+then follow the same provision/deploy steps. The image uses Python 3.14 and
 uv 0.11.7 and installs only the frozen production dependencies.
 
 Repository cloud CI validates both container and direct-code deployment. The

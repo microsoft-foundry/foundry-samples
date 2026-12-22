@@ -28,6 +28,8 @@ It shows how one hosted agent can call another.
 
 ## Scaffolding into an azd project
 
+Use Python 3.14 or later for local development. Both samples deploy with the Python 3.14 runtime.
+
 Each agent is self-contained (its `azure.yaml` sits next to its code),
 so you scaffold a fresh azd project from each manifest with
 `azd ai agent init -m <manifest>`. Because the caller's A2A connection must point
