@@ -99,7 +99,7 @@ if not FOUNDRY_PROJECT_ENDPOINT:
     )
 
 AZURE_AI_MODEL_DEPLOYMENT_NAME = (
-    os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "model-router"
+    os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "Auto"
 )
 
 _credential = DefaultAzureCredential()
