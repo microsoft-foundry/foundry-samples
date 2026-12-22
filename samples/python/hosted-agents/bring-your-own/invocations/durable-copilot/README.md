@@ -36,7 +36,7 @@ its default store under `$HOME`, which is the agent's persistent data disk.
 ## How it works
 
 ```
-POST /invocations {"input"} ──► streams.get_or_create(invocation_id)
+POST /invocations (text) ─────► streams.get_or_create(invocation_id)
                                 copilot_turn.start(task_id="copilot", input={input, invocation_id})
                                 return the stream as SSE
                                          │
@@ -81,9 +81,9 @@ GET /invocations/{id} (Last-Event-ID: n) ──► replay events after n, then f
 azd auth login
 azd provision                                  # Foundry project + model deployment
 azd ai agent run                               # run locally on http://localhost:8088
-azd ai agent invoke --local '{"input": "Hi, what can you do?"}'
+azd ai agent invoke --local "Hi, what can you do?"
 azd deploy                                     # deploy to Foundry
-azd ai agent invoke '{"input": "Hi, what can you do?"}'
+azd ai agent invoke "Hi, what can you do?"
 ```
 
 ## Option 2: Run with Python
@@ -102,8 +102,8 @@ uv run --frozen python main.py
 
 ```bash
 curl -N -i -X POST "http://localhost:8088/invocations" \
-  -H "Content-Type: application/json" \
-  -d '{"input": "Start a background shell that counts to 60 slowly, then report the result."}'
+  -H "Content-Type: text/plain" \
+  -d "Start a background shell that counts to 60 slowly, then report the result."
 ```
 
 The response is a stream, as in the github-copilot sample. Each Copilot event
@@ -127,7 +127,7 @@ While the turn runs, send another message:
 
 ```bash
 curl -N -X POST "http://localhost:8088/invocations" \
-  -H "Content-Type: application/json" -d '{"input": "Count to 30 instead."}'
+  -H "Content-Type: text/plain" -d "Count to 30 instead."
 ```
 
 The first stream ends with `{"type": "steered"}`. The new stream follows

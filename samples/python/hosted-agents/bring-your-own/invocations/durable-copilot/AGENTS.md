@@ -47,9 +47,9 @@ The **Azure Developer CLI (`azd`)** manages the full lifecycle:
 
 ```bash
 azd ai agent run                                    # Run locally on http://localhost:8088
-azd ai agent invoke --local '{"input": "hi"}'       # Test the local agent
+azd ai agent invoke --local "hi"                    # Test the local agent
 azd deploy                                           # Deploy to Foundry
-azd ai agent invoke '{"input": "hi"}'                # Invoke the deployed agent
+azd ai agent invoke "hi"                             # Invoke the deployed agent
 ```
 
 ## Microsoft Foundry Skill

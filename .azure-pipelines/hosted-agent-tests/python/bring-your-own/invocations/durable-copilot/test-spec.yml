@@ -7,8 +7,7 @@ sample:
 tests:
   - name: copilot-turn-starts-and-completes
     turns:
-      - input:
-          input: In one sentence, what is a hosted agent?
+      - input: In one sentence, what is a hosted agent?
         assertions:
           # The reply streams the durable turn's Copilot events and ends only
           # when the turn, including any background work, has finished.

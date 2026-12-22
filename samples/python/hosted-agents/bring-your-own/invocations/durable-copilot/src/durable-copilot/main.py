@@ -256,31 +256,19 @@ def _sse(stream: EventStream, invocation_id: str, after: int | None = None) -> R
 
 @app.invoke_handler
 async def handle_invoke(request: Request) -> Response:
-    """Start a turn (or steer the running one) and stream its events."""
-    try:
-        data = await request.json()
-        if not isinstance(data, dict):
-            raise ValueError("body is not a JSON object")
-        input_text = data.get("input")
-        if not isinstance(input_text, str) or not input_text.strip():
-            raise ValueError('missing or empty "input" field')
-    except (json.JSONDecodeError, ValueError):
+    """Start a turn (or steer the running one) with the plain-text body and stream its events."""
+    input_text = (await request.body()).decode(errors="replace").strip()
+    if not input_text:
         return JSONResponse(
             status_code=400,
-            content={
-                "error": "invalid_request",
-                "message": (
-                    'Request body must be a JSON object with a non-empty "input" string, '
-                    'e.g. {"input": "What can you help me with?"}'
-                ),
-            },
+            content={"error": "invalid_request", "message": "Send the prompt as plain text."},
         )
     invocation_id = request.state.invocation_id
     stream = await streams.get_or_create(invocation_id)
     # One task per session: a message sent while a turn runs is queued as a steer.
     await copilot_turn.start(
         task_id="copilot",
-        input={"input": input_text.strip(), "invocation_id": invocation_id},
+        input={"input": input_text, "invocation_id": invocation_id},
     )
     return _sse(stream, invocation_id)
 

@@ -1,7 +1,6 @@
 """Focused tests for the durable Copilot sample. No network or Copilot CLI."""
 
 import asyncio
-import json
 import os
 from pathlib import Path
 import sys
@@ -202,17 +201,14 @@ class TurnTests(SampleTestCase):
 
 
 class HttpTests(SampleTestCase):
-    def request(self, body, headers=None):
-        async def json_body():
-            return json.loads(body)
-
+    def request(self, body="", headers=None):
         return SimpleNamespace(
-            json=json_body, headers=headers or {}, query_params={},
+            body=AsyncMock(return_value=body.encode()), headers=headers or {}, query_params={},
             state=SimpleNamespace(invocation_id=self.invocation),
         )
 
     async def test_rejects_a_missing_input(self):
-        for body in ("[]", "{}", '{"input": " "}', "nope"):
+        for body in ("", "  \n"):
             with self.subTest(body=body), patch.object(main.copilot_turn, "start", AsyncMock()) as start:
                 response = await main.handle_invoke(self.request(body))
                 self.assertEqual(response.status_code, 400)
@@ -225,9 +221,9 @@ class HttpTests(SampleTestCase):
             await stream.close()
 
         with patch.object(main.copilot_turn, "start", AsyncMock(side_effect=start)) as starter:
-            response = await main.handle_invoke(self.request('{"input": " hi "}'))
+            response = await main.handle_invoke(self.request(" Count to 3 slowly.\n"))
         starter.assert_awaited_once_with(
-            task_id="copilot", input={"input": "hi", "invocation_id": self.invocation})
+            task_id="copilot", input={"input": "Count to 3 slowly.", "invocation_id": self.invocation})
         body = await collect(response)
         self.assertIn('id: 1\ndata: {"sequence_number": 1, "type": "assistant.message"}', body)
         self.assertTrue(body.rstrip().endswith('"session_id": "local"}'))
@@ -237,13 +233,13 @@ class HttpTests(SampleTestCase):
         for n in (1, 2):
             await stream.emit({"sequence_number": n})
         await stream.close()
-        response = await main.handle_get(self.request("{}", {"last-event-id": "1"}))
+        response = await main.handle_get(self.request(headers={"last-event-id": "1"}))
         body = await collect(response)
         self.assertNotIn("id: 1\n", body)
         self.assertIn("id: 2\n", body)
 
     async def test_reconnect_to_an_unknown_invocation_is_404(self):
-        response = await main.handle_get(self.request("{}"))
+        response = await main.handle_get(self.request())
         self.assertEqual(response.status_code, 404)
 
 
