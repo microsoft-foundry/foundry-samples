@@ -1,5 +1,4 @@
 import json
-import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,13 +10,14 @@ from microsoft_agents.activity import Activity
 import main
 from routine_skill import (
     CREATE_TOOL, DELIVERY_EVENT, LIST_TOOL, ROUTINE_API_VERSION, START_TOOL, STOP_TOOL,
-    create_routine, routine_tools, set_routine_enabled,
+    RoutineStateChange, _new_routine, create_routine, routine_tools, set_routine_enabled,
 )
 
 OPERATOR = "11111111-1111-4111-8111-111111111111"
 OTHER_OPERATOR = "22222222-2222-4222-8222-222222222222"
 TENANT = "33333333-3333-4333-8333-333333333333"
 INSTANCE = "44444444-4444-4444-8444-444444444444"
+OTHER_INSTANCE = "77777777-7777-4777-8777-777777777777"
 AGENT_USER = "55555555-5555-4555-8555-555555555555"
 BLUEPRINT = "66666666-6666-4666-8666-666666666666"
 PROJECT = "https://example.services.ai.azure.com/api/projects/sample"
@@ -28,7 +28,7 @@ ARGS = {
 }
 
 
-def chat(text, *, operator=OPERATOR, chat_id="synthetic-chat"):
+def chat(text, *, operator=OPERATOR, chat_id="synthetic-chat", instance=INSTANCE):
     return SimpleNamespace(
         send_activity=AsyncMock(),
         activity=Activity.model_validate(
@@ -43,7 +43,7 @@ def chat(text, *, operator=OPERATOR, chat_id="synthetic-chat"):
                 "recipient": {
                     "id": "synthetic-recipient",
                     "role": "agenticUser",
-                    "agenticAppId": INSTANCE,
+                    "agenticAppId": instance,
                     "agenticUserId": AGENT_USER,
                     "tenantId": TENANT,
                 },
@@ -58,22 +58,20 @@ async def invoke_tool(bridge, name, args):
 
 
 async def stored_routine(context, *, enabled=True):
-    bridge = SimpleNamespace(context=context, proposal=None)
-    await invoke_tool(bridge, CREATE_TOOL, ARGS)
-    return json.loads(bridge.proposal.body) | {"name": bridge.proposal.name, "enabled": enabled}
+    routine = _new_routine(context, ARGS)
+    return json.loads(routine.body) | {"name": routine.name, "enabled": enabled}
 
 
 @patch.dict(
     "os.environ",
     {
-        "AUTOPILOT_OPERATOR_IDS": f"{OPERATOR},{OTHER_OPERATOR}",
         "FOUNDRY_PROJECT_ENDPOINT": PROJECT,
         "FOUNDRY_AGENT_NAME": "sample-agent",
         "FOUNDRY_AGENT_BLUEPRINT_CLIENT_ID": BLUEPRINT,
     },
 )
 class RoutineTests(unittest.IsolatedAsyncioTestCase):
-    async def test_chat_preview_then_confirmed_put_and_tool_free_delivery(self):
+    async def test_chat_creates_routine_in_one_turn_and_delivery_is_tool_free(self):
         requests = []
         bodies = []
 
@@ -112,26 +110,15 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             patch("routine_skill.httpx.AsyncClient", side_effect=lambda **kw: http_client(
                 **kw, transport=httpx.MockTransport(foundry)
             )),
-            patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef"),
         ):
             credential = credentials.return_value.__aenter__.return_value
             credential.get_token = AsyncMock(return_value=SimpleNamespace(token="synthetic"))
             self.assertTrue(operator_selector(request))
             await on_chat(request, state)
-            self.assertEqual(requests, [])
-            preview = request.send_activity.await_args.args[0].text
-            self.assertIn("*/5 * * * * (UTC)", preview)
-            self.assertIn(ARGS["prompt"], preview)
-            code = re.search(r"APPROVE [0-9a-f]{16}", preview)[0]
-
-            await on_chat(chat(code, operator=OTHER_OPERATOR), state)
-            self.assertEqual(requests, [])
-            confirmation = chat(code)
-            await on_chat(confirmation, state)
             self.assertEqual(requests, ["GET", "PUT"])
-            self.assertIn("Created routine", confirmation.send_activity.await_args.args[0].text)
-            await on_chat(chat(code), state)
-            self.assertEqual(requests, ["GET", "PUT"])
+            reply = request.send_activity.await_args.args[0].text
+            self.assertIn("Created routine copilot-routine-", reply)
+            self.assertNotIn("APPROVE", reply)
 
             body = bodies[0]
             self.assertEqual(body["triggers"]["schedule"], {
@@ -149,6 +136,7 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(delivery_selector(callback))
             ask.side_effect = None
             ask.return_value = "Time to check the demo."
+            state.set_value.reset_mock()
             await deliver(callback, state)
             ask.assert_awaited_with(ARGS["prompt"])
             state.set_value.assert_not_called()
@@ -157,20 +145,21 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reply.text_format, "extendedmarkdown")
             self.assertEqual(requests, ["GET", "PUT"])
 
-    async def test_model_cannot_supply_routing_or_propose_too_frequent_schedule(self):
-        bridge = SimpleNamespace(context=chat("Schedule this"), proposal=None)
-        for args in (
-            ARGS | {"agent_name": "other-agent"},
-            ARGS | {"cron_expression": "*/1 * * * *"},
-            ARGS | {"time_zone": "No/Such_Zone"},
-        ):
-            with self.subTest(args=args):
-                await invoke_tool(bridge, CREATE_TOOL, args)
-                self.assertIsNone(bridge.proposal)
+    async def test_model_cannot_supply_routing_or_create_too_frequent_schedule(self):
+        bridge = SimpleNamespace(context=chat("Schedule this"))
+        with patch("routine_skill._routines_client") as connect:
+            for args in (
+                ARGS | {"agent_name": "other-agent"},
+                ARGS | {"cron_expression": "*/1 * * * *"},
+                ARGS | {"time_zone": "No/Such_Zone"},
+            ):
+                with self.subTest(args=args):
+                    result = await invoke_tool(bridge, CREATE_TOOL, args)
+                    self.assertEqual(result.result_type, "failure")
+            connect.assert_not_called()
 
     async def test_existing_routine_is_not_overwritten(self):
-        bridge = SimpleNamespace(context=chat("Schedule this"), proposal=None)
-        await invoke_tool(bridge, CREATE_TOOL, ARGS)
+        routine = _new_routine(chat("Schedule this"), ARGS)
         client = Mock()
         client.get = AsyncMock(
             return_value=httpx.Response(
@@ -186,7 +175,7 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
                 return_value=SimpleNamespace(token="synthetic")
             )
             factory.return_value.__aenter__.return_value = client
-            result = await create_routine(bridge.proposal)
+            result = await create_routine(routine)
         self.assertIn("No change was made", result)
         client.put.assert_not_awaited()
 
@@ -196,6 +185,8 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
         other_chat = await stored_routine(chat("Schedule", chat_id="another-chat"))
         other_operator = await stored_routine(chat("Schedule", operator=OTHER_OPERATOR))
         other_agent = own | {"action": own["action"] | {"agent_name": "another-agent"}}
+        other_instance = await stored_routine(chat("Schedule", instance=OTHER_INSTANCE))
+        self.assertNotEqual(other_instance["name"], own["name"])
         seen = []
         cursor = "opaque/+cursor="
 
@@ -207,14 +198,14 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             seen.append(request.url.params.get("after"))
             if len(seen) == 1:
                 return httpx.Response(200, json={
-                    "data": [other_chat, other_operator, other_agent],
+                    "data": [other_chat, other_operator, other_agent, other_instance],
                     "has_more": True,
                     "last_id": cursor,
                 })
             return httpx.Response(200, json={"data": [own], "has_more": False, "last_id": None})
 
         http_client = httpx.AsyncClient
-        bridge = SimpleNamespace(context=context, proposal=None)
+        bridge = SimpleNamespace(context=context)
         with (
             patch("routine_skill.DefaultAzureCredential") as credentials,
             patch("routine_skill.httpx.AsyncClient", side_effect=lambda **kw: http_client(
@@ -227,7 +218,6 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             result = await invoke_tool(bridge, LIST_TOOL, {})
         self.assertEqual(result.result_type, "success")
         self.assertEqual(seen, [None, cursor])
-        self.assertIsNone(bridge.proposal)
         self.assertEqual(json.loads(result.text_result_for_llm), {
             "routines": [{
                 "name": own["name"],
@@ -239,12 +229,12 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             "partial": False,
         })
 
-    async def test_start_and_stop_require_approval_and_change_only_the_named_owned_routine(self):
+    async def test_start_and_stop_run_in_one_turn_and_change_only_the_named_owned_routine(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
-                await self.check_routine_approval(enabled)
+                await self.check_routine_state_change(enabled)
 
-    async def check_routine_approval(self, enabled):
+    async def check_routine_state_change(self, enabled):
         tool_name, verb, action = (START_TOOL, "Start", "enable") if enabled else (STOP_TOOL, "Stop", "disable")
         own = await stored_routine(chat("Schedule"), enabled=not enabled)
         foreign = await stored_routine(chat("Schedule", chat_id="another-chat"), enabled=not enabled)
@@ -264,10 +254,10 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
         main.register_handlers(agent)
         _, on_chat = agent.add_route.call_args_list[1].args
         state = Mock(get_value=Mock(return_value=None))
-        bridge = SimpleNamespace(context=chat(f"{verb} it"), proposal=None)
-        rejected = await invoke_tool(bridge, tool_name, {"name": "../routines"})
+        with patch("routine_skill._routines_client") as connect:
+            rejected = await invoke_tool(SimpleNamespace(context=chat(f"{verb} it")), tool_name, {"name": "../routines"})
+            connect.assert_not_called()
         self.assertEqual(rejected.result_type, "failure")
-        self.assertIsNone(bridge.proposal)
 
         async def model(prompt, tools, *, history):
             tool = next(tool for tool in tools if tool.name == tool_name)
@@ -281,33 +271,19 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             patch("routine_skill.httpx.AsyncClient", side_effect=lambda **kw: http_client(
                 **kw, transport=httpx.MockTransport(foundry)
             )),
-            patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef"),
         ):
             credentials.return_value.__aenter__.return_value.get_token = AsyncMock(
                 return_value=SimpleNamespace(token="synthetic")
             )
             request = chat(f"{verb} {foreign['name']}")
             await on_chat(request, state)
-            self.assertEqual(requests, [])
-            confirmation = chat("APPROVE 0123456789abcdef")
-            await on_chat(confirmation, state)
-            self.assertIn("No change was made", confirmation.send_activity.await_args.args[0].text)
+            self.assertIn("No matching routine", request.send_activity.await_args.args[0].text)
+            self.assertEqual(requests, [("GET", f"{PROJECT}/routines/{foreign['name']}")])
 
             request = chat(f"{verb} {own['name']}")
             await on_chat(request, state)
-            preview = request.send_activity.await_args.args[0].text
-            self.assertIn(own["name"], preview)
-            self.assertIn("existing schedule" if enabled else "without deleting", preview)
-            code = re.search(r"APPROVE [0-9a-f]{16}", preview)[0]
-            self.assertEqual(requests, [("GET", f"{PROJECT}/routines/{foreign['name']}")])
-            await on_chat(chat(code, operator=OTHER_OPERATOR), state)
-            self.assertEqual(len(requests), 1)
-
-            confirmation = chat(code)
-            await on_chat(confirmation, state)
             outcome = "Started" if enabled else "Stopped"
-            self.assertIn(f"{outcome} routine {own['name']}", confirmation.send_activity.await_args.args[0].text)
-            await on_chat(chat(code), state)
+            self.assertIn(f"{outcome} routine {own['name']}", request.send_activity.await_args.args[0].text)
 
         self.assertEqual(requests, [
             ("GET", f"{PROJECT}/routines/{foreign['name']}"),
@@ -325,8 +301,7 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
     async def check_noop_and_unconfirmed_change(self, enabled, tool_name, action, status):
         context = chat("Change routine")
         routine = await stored_routine(context)
-        bridge = SimpleNamespace(context=context, proposal=None)
-        await invoke_tool(bridge, tool_name, {"name": routine["name"]})
+        change = RoutineStateChange(routine["name"], enabled)
         client = Mock(get=AsyncMock(), post=AsyncMock())
         url = f"{PROJECT}/routines/{routine['name']}"
         with patch("routine_skill._routines_client") as connect:
@@ -334,7 +309,7 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
             client.get.return_value = httpx.Response(
                 200, request=httpx.Request("GET", url), json=routine | {"enabled": enabled},
             )
-            self.assertIn(f"already {status}", await set_routine_enabled(context, bridge.proposal))
+            self.assertIn(f"already {status}", await set_routine_enabled(context, change))
             client.post.assert_not_awaited()
 
             unchanged = routine | {"enabled": not enabled}
@@ -343,5 +318,28 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
                 200, request=httpx.Request("POST", f"{url}:{action}"), json=unchanged,
             )
             with self.assertRaisesRegex(RuntimeError, f"did not confirm the routine {action} operation"):
-                await set_routine_enabled(context, bridge.proposal)
+                await set_routine_enabled(context, change)
             client.post.assert_awaited_once_with(f"{url}:{action}")
+
+            with self.assertLogs("routine_skill", "WARNING"):
+                result = await invoke_tool(SimpleNamespace(context=context), tool_name, {"name": routine["name"]})
+            self.assertEqual(result.result_type, "failure")
+            self.assertIn("wasn't confirmed", result.text_result_for_llm)
+
+    async def test_start_and_stop_ignore_routines_from_another_instance(self):
+        context = chat("Change routine")
+        foreign = await stored_routine(chat("Schedule", instance=OTHER_INSTANCE), enabled=False)
+        url = f"{PROJECT}/routines/{foreign['name']}"
+        for enabled, tool_name in ((True, START_TOOL), (False, STOP_TOOL)):
+            with self.subTest(enabled=enabled):
+                client = Mock(get=AsyncMock(), post=AsyncMock())
+                client.get.return_value = httpx.Response(
+                    200, request=httpx.Request("GET", url), json=foreign | {"enabled": not enabled},
+                )
+                with patch("routine_skill._routines_client") as connect:
+                    connect.return_value.__aenter__.return_value = (client, f"{PROJECT}/routines")
+                    result = await invoke_tool(
+                        SimpleNamespace(context=context), tool_name, {"name": foreign["name"]},
+                    )
+                self.assertIn("No matching routine", result.text_result_for_llm)
+                client.post.assert_not_awaited()

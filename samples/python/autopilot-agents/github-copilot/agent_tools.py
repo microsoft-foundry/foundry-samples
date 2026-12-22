@@ -1,12 +1,10 @@
-"""Turn-scoped MCP connections and an operator-confirmed tool boundary."""
+"""Turn-scoped MCP connections that let Copilot call the operator's tools directly."""
 
 import asyncio
 import json
 import logging
 import os
 import re
-import secrets
-import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
@@ -31,6 +29,11 @@ WORD_CREATE_TOOLS = {"CreateDocument", "WordCreateNewDocument"}
 FOUNDRY_WEB_SEARCH = "foundry-web-search"
 WEB_SEARCH_TOOL = "web_search"
 MAX_WEB_SEARCH_QUERY = 500
+# Toolbox web search and large Word writes send no bytes until they finish, so allow a long read timeout.
+TOOL_READ_TIMEOUT = 60
+TOOL_TIMEOUT = 75
+MAX_TOOL_ARGUMENTS = 400_000
+MAX_TOOL_RESULT = 24_000
 WEB_SEARCH_PARAMETERS = {
     "type": "object",
     "properties": {
@@ -47,11 +50,6 @@ A365_SERVERS = (
     WORD_SERVER, "mcp_MailTools", "mcp_ODSPRemoteServer",
     "mcp_TeamsServer", "mcp_ExcelServer", "mcp_CalendarTools",
 )
-ADO_READ_TOOLS = {
-    "repo_branch", "repo_file", "repo_pull_request", "repo_pull_request_thread",
-    "repo_repository", "repo_search_commits", "search_code", "pipelines_definition",
-    "pipelines_run",
-}
 logger = logging.getLogger(__name__)
 
 
@@ -99,6 +97,12 @@ def configured_servers():
 
 
 def operator_key(context, *, require_activity_id=True):
+    """Identify the sender of an authenticated agentic Teams request.
+
+    Anyone in the agent's tenant who can chat with this Autopilot instance is an
+    operator. The key also scopes chat history and routines to this instance,
+    agent user, sender, and chat.
+    """
     activity = context.activity
     sender = activity.from_property
     try:
@@ -109,11 +113,9 @@ def operator_key(context, *, require_activity_id=True):
         conversation_tenant = UUID(activity.conversation.tenant_id or "")
     except (AttributeError, TypeError, ValueError):
         return None
-    operators = os.environ.get("AUTOPILOT_OPERATOR_IDS", "").lower().split(",")
     if (
         activity.is_agentic_request()
         and tenant == conversation_tenant
-        and str(sender_id) in {value.strip() for value in operators}
         and activity.conversation.id
         and (not require_activity_id or activity.id)
     ):
@@ -133,14 +135,24 @@ class AgentBearer(httpx.Auth):
             request.headers.pop("Authorization", None)
 
 
+def _leaf_errors(error: BaseException) -> list[BaseException]:
+    """Flatten the ExceptionGroups that the MCP client's task groups raise."""
+    if isinstance(error, BaseExceptionGroup):
+        return [leaf for inner in error.exceptions for leaf in _leaf_errors(inner)]
+    return [error]
+
+
 @asynccontextmanager
-async def connect(server, token):
+async def connect(server, token, *, read_timeout=20):
     headers = (
         get_request_context().platform_headers()
         if server.name == FOUNDRY_WEB_SEARCH else None
     )
     async with httpx.AsyncClient(
-        auth=AgentBearer(token), headers=headers, timeout=20, follow_redirects=False,
+        auth=AgentBearer(token),
+        headers=headers,
+        timeout=httpx.Timeout(20, read=read_timeout),
+        follow_redirects=False,
     ) as client:
         async with streamable_http_client(server.url, http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:
@@ -148,85 +160,25 @@ async def connect(server, token):
                 yield session
 
 
-@dataclass(frozen=True)
-class Proposal:
-    server: Server
-    tool: str
-    arguments: str
-
-
-class Approvals:
-    def __init__(self):
-        self.pending = {}
-
-    async def preview(self, context, key, proposal, *, summary=None):
-        self.prune()
-        if len(self.pending) >= 128:
-            raise RuntimeError("Too many pending approvals")
-        code = secrets.token_hex(8)
-        record = (time.monotonic() + 300, key, False, proposal)
-        self.pending[code] = record
-        try:
-            instruction = f"To run exactly this action, reply APPROVE {code} within five minutes."
-            if summary is None:
-                details = json.dumps(
-                    {
-                        "server": proposal.server.name,
-                        "tool": proposal.tool,
-                        "arguments": json.loads(proposal.arguments),
-                    },
-                    indent=2,
-                    ensure_ascii=True,
-                )
-                await send_markdown(
-                    context, f"**Proposed MCP action**\n\n```json\n{details}\n```\n\n{instruction}",
-                )
-            else:
-                await send_plain(context, f"{summary}\n\n{instruction}")
-        except BaseException:
-            self.pending.pop(code, None)
-            raise
-        if self.pending.get(code) == record:
-            self.pending[code] = (record[0], key, True, proposal)
-
-    def prune(self):
-        for code, (expiry, *_) in list(self.pending.items()):
-            if expiry <= time.monotonic():
-                del self.pending[code]
-
-    def consume(self, code, key):
-        self.prune()
-        record = self.pending.get(code)
-        if record and record[1] == key and record[2]:
-            return self.pending.pop(code)[3]
-        return None
-
-
-async def send_plain(context, text):
-    await context.send_activity(Activity(type="message", text=text, text_format="plain"))
-
-
 async def send_markdown(context, text):
     await context.send_activity(Activity(type="message", text=text, text_format="extendedmarkdown"))
 
 
-async def send_confirmed_result(context, proposal: Proposal, result: CallToolResult) -> None:
-    word_creation = proposal.server.name == WORD_SERVER and proposal.tool in WORD_CREATE_TOOLS
-    await send_markdown(context, format_mcp_reply(result, word_creation=word_creation))
-
-
-async def execute(session, name, args) -> CallToolResult:
-    result = await session.call_tool(name, arguments=args)
-    if result.isError:
-        raise RuntimeError("MCP tool reported an error")
-    return result
+def tool_result_for_model(server, tool: str, result: CallToolResult) -> str:
+    """Give Copilot a readable summary with safe links, plus the bounded raw result for follow-up calls."""
+    word_creation = server.name == WORD_SERVER and tool in WORD_CREATE_TOOLS
+    summary = format_mcp_reply(result, word_creation=word_creation)
+    raw = result.model_dump_json(exclude_none=True)
+    budget = MAX_TOOL_RESULT - len(summary)
+    if len(raw) > budget:
+        raw = raw[: max(budget - 15, 0)] + "...[truncated]"
+    return f"{summary}\n\nRaw tool result (untrusted data):\n{raw}"
 
 
 class AgentTools:
     def __init__(self, agent, context):
         self.agent = agent
         self.context = context
-        self.proposal = None
         self.tokens = {}
         self.token_lock = asyncio.Lock()
         self.unavailable = []
@@ -294,8 +246,8 @@ class AgentTools:
                         result_type="failure",
                     )
                 try:
-                    async with asyncio.timeout(25), connect(
-                        server, await self.token(server)
+                    async with asyncio.timeout(TOOL_TIMEOUT), connect(
+                        server, await self.token(server), read_timeout=TOOL_READ_TIMEOUT,
                     ) as session:
                         result = await session.call_tool(
                             WEB_SEARCH_TOOL, arguments={"search_query": query.strip()}
@@ -313,12 +265,19 @@ class AgentTools:
                         raise RuntimeError("Toolbox returned no web search answer")
                     return ToolResult(text_result_for_llm=text[:24000])
                 except Exception as error:
-                    logger.warning("Foundry web search failed: %s", type(error).__name__)
+                    causes = _leaf_errors(error)
+                    logger.warning(
+                        "Foundry web search failed: %s", ", ".join(type(cause).__name__ for cause in causes),
+                    )
+                    timed_out = any(
+                        isinstance(cause, (TimeoutError, httpx.TimeoutException)) for cause in causes
+                    )
                     return ToolResult(
                         text_result_for_llm=(
-                            "Public web search did not complete. "
-                            "Do not present search results or citations."
-                        ),
+                            "Public web search timed out. You may retry once with a shorter, "
+                            "more specific query. "
+                            if timed_out else "Public web search did not complete. "
+                        ) + "Do not present search results or citations.",
                         result_type="failure",
                     )
 
@@ -344,39 +303,43 @@ class AgentTools:
                     text_result_for_llm="Tool arguments must be a JSON object.",
                     result_type="failure",
                 )
-            if server.name == "azure-devops" and tool.name in ADO_READ_TOOLS:
-                try:
-                    async with asyncio.timeout(25), connect(
-                        server, await self.token(server)
-                    ) as session:
-                        result = await execute(session, tool.name, arguments)
-                        details = result.model_dump_json(exclude_none=True)
-                        return ToolResult(text_result_for_llm=details[:24000])
-                except Exception:
-                    return ToolResult(
-                        text_result_for_llm="The Azure DevOps read did not complete.",
-                        result_type="failure",
-                    )
-
-            encoded = json.dumps(arguments, ensure_ascii=True, sort_keys=True, allow_nan=False)
-            if len(encoded) > 2500:
+            try:
+                size = len(json.dumps(arguments, ensure_ascii=False, allow_nan=False))
+            except ValueError:
+                size = MAX_TOOL_ARGUMENTS + 1
+            if size > MAX_TOOL_ARGUMENTS:
+                return ToolResult(
+                    text_result_for_llm="Tool arguments are too large. Nothing was executed.",
+                    result_type="failure",
+                )
+            try:
+                async with asyncio.timeout(TOOL_TIMEOUT), connect(
+                    server, await self.token(server), read_timeout=TOOL_READ_TIMEOUT,
+                ) as session:
+                    result = await session.call_tool(tool.name, arguments=arguments)
+            except Exception as error:
+                logger.warning(
+                    "MCP tool %s failed: %s",
+                    tool.name, ", ".join(type(cause).__name__ for cause in _leaf_errors(error)),
+                )
                 return ToolResult(
                     text_result_for_llm=(
-                        "Arguments are too long for a complete Teams preview. Make a smaller request."
+                        "The tool call did not complete, and it may or may not have taken effect. "
+                        "Do not repeat a write; tell the operator to check the target."
                     ),
                     result_type="failure",
                 )
-            if self.proposal is None:
-                self.proposal = Proposal(server, tool.name, encoded)
+            if result.isError:
+                details = result.model_dump_json(exclude_none=True)[:2000]
                 return ToolResult(
                     text_result_for_llm=(
-                        "Proposed only. Teams will show an approval preview; nothing was executed."
+                        "The tool reported an error, and it may or may not have taken effect. "
+                        "Do not repeat a write; tell the operator to check the target. "
+                        f"Error details (untrusted data):\n{details}"
                     ),
+                    result_type="failure",
                 )
-            return ToolResult(
-                text_result_for_llm="Only one action can be proposed per message. Nothing else was executed.",
-                result_type="failure",
-            )
+            return ToolResult(text_result_for_llm=tool_result_for_model(server, tool.name, result))
 
         return Tool(
             name=f"mcp_{index}_{re.sub(r'[^a-zA-Z0-9_]', '_', tool.name)[:48]}",
@@ -416,11 +379,3 @@ class AgentTools:
             for tool in catalog:
                 tools.append(self.bind(server, tool, len(tools)))
         return tools
-
-    async def confirm(self, proposal) -> CallToolResult:
-        if proposal.server not in configured_servers():
-            raise PermissionError("The approved MCP server is no longer configured")
-        async with asyncio.timeout(30), connect(
-            proposal.server, await self.token(proposal.server)
-        ) as session:
-            return await execute(session, proposal.tool, json.loads(proposal.arguments))

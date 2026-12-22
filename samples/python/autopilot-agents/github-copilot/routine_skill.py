@@ -20,10 +20,10 @@ from microsoft_agents.activity import Activity
 
 from agent_tools import AgentBearer, operator_key
 
-CREATE_TOOL = "propose_routine"
+CREATE_TOOL = "create_routine"
 LIST_TOOL = "list_routines"
-START_TOOL = "propose_start_routine"
-STOP_TOOL = "propose_stop_routine"
+START_TOOL = "start_routine"
+STOP_TOOL = "stop_routine"
 ROUTINE_TOOLS = {CREATE_TOOL, LIST_TOOL, START_TOOL, STOP_TOOL}
 DELIVERY_EVENT = "application/vnd.microsoft.routines.messageDelivery.v1"
 DELIVERY_ACTION = "invoke_agent_activityprotocol_api"
@@ -34,17 +34,15 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class RoutineProposal:
+class NewRoutine:
     name: str
     body: str
-    preview: str
 
 
 @dataclass(frozen=True)
-class RoutineStateProposal:
+class RoutineStateChange:
     name: str
     enabled: bool
-    preview: str
 
 
 def _prompt(value: object) -> str:
@@ -52,7 +50,7 @@ def _prompt(value: object) -> str:
         raise ValueError("Provide the text prompt to run on each occurrence.")
     prompt = value.strip()
     if len(json.dumps(prompt, ensure_ascii=True)) > 1600:
-        raise ValueError("Provide a shorter prompt that fits in the Teams preview.")
+        raise ValueError("Provide a shorter prompt.")
     return prompt
 
 
@@ -135,7 +133,7 @@ def _routine_scope(context):
     return key, os.environ.get("FOUNDRY_AGENT_NAME", "").strip() or "github-copilot-autopilot"
 
 
-def _make_proposal(context, args: object) -> RoutineProposal:
+def _new_routine(context, args: object) -> NewRoutine:
     if not isinstance(args, dict) or args.keys() != {"cron_expression", "time_zone", "prompt"}:
         raise ValueError("Provide only the schedule, time zone, and prompt.")
     key, agent = _routine_scope(context)
@@ -160,28 +158,26 @@ def _make_proposal(context, args: object) -> RoutineProposal:
             },
         },
     }
-    preview = (
-        f"Proposed routine: {name}\n"
-        f"Schedule: {cron} ({zone}), enabled on creation\n"
-        f"Prompt: {json.dumps(prompt, ensure_ascii=True)}\n"
-        "Destination: this Teams chat. Each run is text-only."
-    )
-    return RoutineProposal(name, json.dumps(body), preview)
+    return NewRoutine(name, json.dumps(body))
 
 
 def routine_tools(bridge) -> list[Tool]:
-    async def propose(call) -> ToolResult:
-        if bridge.proposal is not None:
-            return ToolResult(
-                text_result_for_llm="Only one action can be proposed per message.", result_type="failure",
-            )
+    async def create(call) -> ToolResult:
         try:
-            bridge.proposal = _make_proposal(bridge.context, call.arguments)
+            routine = _new_routine(bridge.context, call.arguments)
         except ValueError as error:
             return ToolResult(text_result_for_llm=str(error), result_type="failure")
-        return ToolResult(
-            text_result_for_llm="Proposed only. Teams will show an approval preview; nothing was created.",
-        )
+        try:
+            return ToolResult(text_result_for_llm=await create_routine(routine))
+        except Exception as error:
+            logger.warning("Routine creation failed: %s", type(error).__name__)
+            return ToolResult(
+                text_result_for_llm=(
+                    f"Creating routine {routine.name} wasn't confirmed. "
+                    "Tell the operator to list routines before trying again."
+                ),
+                result_type="failure",
+            )
 
     async def list_current(call) -> ToolResult:
         if call.arguments not in (None, {}):
@@ -197,18 +193,7 @@ def routine_tools(bridge) -> list[Tool]:
             )
 
     def state_tool(*, enabled: bool) -> Tool:
-        verb = "start" if enabled else "stop"
-        preview = (
-            "This resumes the existing schedule without running the routine immediately."
-            if enabled
-            else "This disables future runs without deleting the routine or cancelling a run in progress."
-        )
-
-        async def propose_state(call) -> ToolResult:
-            if bridge.proposal is not None:
-                return ToolResult(
-                    text_result_for_llm="Only one action can be proposed per message.", result_type="failure",
-                )
+        async def change_state(call) -> ToolResult:
             args = call.arguments
             name = args.get("name") if isinstance(args, dict) and args.keys() == {"name"} else None
             if not isinstance(name, str) or not ROUTINE_NAME.fullmatch(name):
@@ -217,18 +202,32 @@ def routine_tools(bridge) -> list[Tool]:
                     result_type="failure",
                 )
             try:
-                _routine_scope(bridge.context)
+                result = await set_routine_enabled(bridge.context, RoutineStateChange(name, enabled))
             except ValueError as error:
                 return ToolResult(text_result_for_llm=str(error), result_type="failure")
-            bridge.proposal = RoutineStateProposal(name, enabled, f"Proposed {verb}: {name}\n{preview}")
-            return ToolResult(
-                text_result_for_llm="Proposed only. Teams will show an approval preview; nothing was changed.",
-            )
+            except Exception as error:
+                logger.warning("Routine state change failed: %s", type(error).__name__)
+                operation = "Starting" if enabled else "Stopping"
+                return ToolResult(
+                    text_result_for_llm=(
+                        f"{operation} routine {name} wasn't confirmed. "
+                        "Tell the operator to list routines before trying again."
+                    ),
+                    result_type="failure",
+                )
+            return ToolResult(text_result_for_llm=result)
 
-        action = "resume the schedule for" if enabled else "disable future runs of"
+        action = (
+            "Resume the existing schedule, without an immediate run, for"
+            if enabled
+            else "Disable future runs, without deleting it or cancelling a run in progress, of"
+        )
         return Tool(
             name=START_TOOL if enabled else STOP_TOOL,
-            description=f"Propose to {action} one existing routine in this Teams chat by its exact name.",
+            description=(
+                f"{action} one existing routine owned by this Autopilot instance "
+                "in this Teams chat, by its exact name."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
@@ -237,14 +236,14 @@ def routine_tools(bridge) -> list[Tool]:
                 "required": ["name"],
                 "additionalProperties": False,
             },
-            handler=propose_state,
+            handler=change_state,
             skip_permission=True,
         )
 
     return [
         Tool(
             name=CREATE_TOOL,
-            description="Propose a recurring, text-only Copilot prompt in this Teams chat.",
+            description="Create a recurring, text-only Copilot prompt in this Teams chat.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -255,12 +254,15 @@ def routine_tools(bridge) -> list[Tool]:
                 "required": ["cron_expression", "time_zone", "prompt"],
                 "additionalProperties": False,
             },
-            handler=propose,
+            handler=create,
             skip_permission=True,
         ),
         Tool(
             name=LIST_TOOL,
-            description="List the operator's recurring Copilot prompts in this Teams chat and their status.",
+            description=(
+                "List the operator's recurring Copilot prompts for this Autopilot instance "
+                "in this Teams chat and their status."
+            ),
             parameters={"type": "object", "properties": {}, "additionalProperties": False},
             handler=list_current,
             skip_permission=True,
@@ -296,21 +298,21 @@ async def _routines_client():
             yield client, f"{endpoint}/routines"
 
 
-async def create_routine(proposal: RoutineProposal) -> str:
-    body = json.loads(proposal.body)
+async def create_routine(routine: NewRoutine) -> str:
+    body = json.loads(routine.body)
     async with _routines_client() as (client, collection):
-        resource = f"{collection}/{proposal.name}"
+        resource = f"{collection}/{routine.name}"
         response = await client.get(resource)
         if response.status_code != 404:
             response.raise_for_status()
-            return f"Routine {proposal.name} already exists. No change was made."
+            return f"Routine {routine.name} already exists. No change was made."
         response = await client.put(resource, json=body, headers={"If-None-Match": "*"})
         if response.status_code == 412:
-            return f"Routine {proposal.name} already exists. No change was made."
+            return f"Routine {routine.name} already exists. No change was made."
         response.raise_for_status()
         if response.json().get("enabled") is not True:
             raise RuntimeError("Foundry did not confirm an enabled routine.")
-    return f"Created routine {proposal.name}."
+    return f"Created routine {routine.name}."
 
 
 def _owned_prompt(routine: object, key, agent: str) -> str | None:
@@ -327,6 +329,8 @@ def _owned_prompt(routine: object, key, agent: str) -> str | None:
         context = SimpleNamespace(activity=Activity.model_validate(action.get("input")))
     except ValueError:
         return None
+    # Foundry lists routines project-wide. The key pins tenant, Autopilot instance,
+    # agent user, operator, and chat, so other instances' routines never match.
     if operator_key(context, require_activity_id=False) != key:
         return None
     return _event_prompt(context.activity)
@@ -376,25 +380,28 @@ async def _list_routines(key, agent: str) -> str:
     return json.dumps({"routines": entries, "partial": True})
 
 
-async def set_routine_enabled(context, proposal: RoutineStateProposal) -> str:
+async def set_routine_enabled(context, change: RoutineStateChange) -> str:
     key, agent = _routine_scope(context)
-    not_found = "No matching routine was found for this operator in this Teams chat. No change was made."
+    not_found = (
+        "No matching routine was found for this operator, Autopilot instance, and Teams chat. "
+        "No change was made."
+    )
     async with _routines_client() as (client, collection):
-        resource = f"{collection}/{proposal.name}"
+        resource = f"{collection}/{change.name}"
         response = await client.get(resource)
         if response.status_code == 404:
             return not_found
         response.raise_for_status()
         routine = response.json()
-        if _owned_prompt(routine, key, agent) is None or routine["name"] != proposal.name:
+        if _owned_prompt(routine, key, agent) is None or routine["name"] != change.name:
             return not_found
         current = routine.get("enabled")
         if not isinstance(current, bool):
             raise RuntimeError("Foundry did not return the routine's current state.")
-        if current is proposal.enabled:
+        if current is change.enabled:
             status = "enabled" if current else "stopped"
-            return f"Routine {proposal.name} was already {status}. No change was made."
-        action = "enable" if proposal.enabled else "disable"
+            return f"Routine {change.name} was already {status}. No change was made."
+        action = "enable" if change.enabled else "disable"
         response = await client.post(f"{resource}:{action}")
         if response.status_code == 404:
             return not_found
@@ -402,13 +409,13 @@ async def set_routine_enabled(context, proposal: RoutineStateProposal) -> str:
         stored = response.json()
         if (
             not isinstance(stored, dict)
-            or stored.get("enabled") is not proposal.enabled
-            or stored.get("name") != proposal.name
+            or stored.get("enabled") is not change.enabled
+            or stored.get("name") != change.name
         ):
             raise RuntimeError(f"Foundry did not confirm the routine {action} operation.")
-    if proposal.enabled:
-        return f"Started routine {proposal.name}. It will run on its existing schedule."
-    return f"Stopped routine {proposal.name}. Future scheduled runs are disabled."
+    if change.enabled:
+        return f"Started routine {change.name}. It will run on its existing schedule."
+    return f"Stopped routine {change.name}. Future scheduled runs are disabled."
 
 
 def _event_prompt(activity) -> str | None:

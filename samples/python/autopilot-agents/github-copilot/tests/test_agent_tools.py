@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from copilot import ToolResult
 from mcp.types import CallToolResult, TextContent, Tool
 
@@ -13,17 +14,15 @@ from agent_tools import (
     ADO_SCOPE,
     FOUNDRY_SCOPE,
     FOUNDRY_WEB_SEARCH,
+    TOOL_READ_TIMEOUT,
     WEB_SEARCH_PARAMETERS,
     WEB_SEARCH_TOOL,
     WORD_SERVER,
     AgentTools,
-    Approvals,
-    Proposal,
     Server,
     configured_servers,
     connect,
     operator_key,
-    send_confirmed_result,
 )
 from mcp_replies import format_mcp_reply
 
@@ -33,8 +32,8 @@ TENANT = "22222222-2222-4222-8222-222222222222"
 
 
 class OperatorTests(unittest.TestCase):
-    @patch.dict("os.environ", {"AUTOPILOT_OPERATOR_IDS": OPERATOR})
-    def test_requires_allowlisted_sender_and_matching_agentic_tenant(self):
+    @patch.dict("os.environ", {}, clear=True)
+    def test_any_sender_in_the_agent_tenant_is_an_operator(self):
         activity = SimpleNamespace(
             id="message",
             from_property=SimpleNamespace(aad_object_id=OPERATOR),
@@ -46,13 +45,15 @@ class OperatorTests(unittest.TestCase):
         )
         context = SimpleNamespace(activity=activity)
         self.assertIsNotNone(operator_key(context))
+        activity.from_property.aad_object_id = "55555555-5555-4555-8555-555555555555"
+        self.assertIsNotNone(operator_key(context))
         activity.is_agentic_request.return_value = False
         self.assertIsNone(operator_key(context))
         activity.is_agentic_request.return_value = True
         activity.conversation.tenant_id = OPERATOR
         self.assertIsNone(operator_key(context))
         activity.conversation.tenant_id = TENANT
-        activity.from_property.aad_object_id = TENANT
+        activity.from_property.aad_object_id = None
         self.assertIsNone(operator_key(context))
 
 
@@ -161,87 +162,87 @@ class AgentToolTests(unittest.IsolatedAsyncioTestCase):
         self.context = SimpleNamespace(send_activity=AsyncMock())
         self.bridge = AgentTools(self.agent, self.context)
 
-    async def test_write_is_only_proposed_then_uses_fresh_agent_user_token(self):
+    def session_for(self, result, *, server, timeouts=None):
+        session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
+
+        @asynccontextmanager
+        async def connect(actual_server, token, *, read_timeout):
+            self.assertEqual((actual_server, token), (server, "synthetic"))
+            if timeouts is not None:
+                timeouts.append(read_timeout)
+            yield session
+
+        return session, connect
+
+    async def test_write_runs_immediately_with_agent_user_token(self):
         tool = Tool(name="repo_pull_request_write", inputSchema={"type": "object"})
         handler = self.bridge.bind(ADO, tool, 0).handler
         args = {"action": "vote", "pullRequestId": 42, "vote": 10}
-        with patch("agent_tools.connect") as connect:
+        timeouts = []
+        session, connect = self.session_for(
+            CallToolResult(content=[TextContent(type="text", text=json.dumps({"status": "voted", "id": 42}))]),
+            server=ADO, timeouts=timeouts,
+        )
+        with patch("agent_tools.connect", connect):
             result = await handler(SimpleNamespace(arguments=args))
-            connect.assert_not_called()
+
         self.assertIsInstance(result, ToolResult)
         self.assertEqual(result.result_type, "success")
-        self.assertIn("Proposed only", result.text_result_for_llm)
-        self.agent.auth.exchange_token.assert_not_awaited()
-
-        session = SimpleNamespace(
-            call_tool=AsyncMock(return_value=CallToolResult(content=[])),
-        )
-
-        @asynccontextmanager
-        async def connect(server, token):
-            self.assertEqual((server, token), (ADO, "synthetic"))
-            yield session
-
-        with patch("agent_tools.connect", connect), patch(
-            "agent_tools.configured_servers", return_value=[ADO]
-        ):
-            result = await self.bridge.confirm(self.bridge.proposal)
+        self.assertIn("Status: voted", result.text_result_for_llm)
+        self.assertIn('\\"id\\": 42', result.text_result_for_llm.split("Raw tool result")[1])
+        session.call_tool.assert_awaited_once_with(tool.name, arguments=args)
+        self.assertEqual(timeouts, [TOOL_READ_TIMEOUT])
         self.agent.auth.exchange_token.assert_awaited_once_with(
             self.context, scopes=[ADO_SCOPE], auth_handler_id="AGENTIC"
         )
+        self.context.send_activity.assert_not_awaited()
+
+    async def test_long_word_document_is_created_and_link_is_returned_to_copilot(self):
+        word = Server(WORD_SERVER, "https://example.test/word", A365_SCOPE)
+        tool = Tool(name="WordCreateNewDocument", inputSchema={"type": "object"})
+        handler = self.bridge.bind(word, tool, 0).handler
+        url = "https://tenant-my.sharepoint.com/personal/agent/Report.docx"
+        args = {"fileName": "Report.docx", "contentInHtml": "<p>" + "analysis " * 10000 + "</p>"}
+        session, connect = self.session_for(
+            CallToolResult(content=[TextContent(type="text", text=json.dumps({"driveItem": {
+                "BackingStore": "x" * 50000, "Id": "file-id", "WebUrl": url,
+            }}))]),
+            server=word,
+        )
+        with patch("agent_tools.connect", connect):
+            result = await handler(SimpleNamespace(arguments=args))
+
+        self.assertEqual(result.result_type, "success")
+        self.assertTrue(result.text_result_for_llm.startswith(
+            f"Created the document in the agent's OneDrive. [Open in Word](<{url}>)."
+        ))
+        self.assertLessEqual(len(result.text_result_for_llm), 24100)
         session.call_tool.assert_awaited_once_with(tool.name, arguments=args)
 
-        await send_confirmed_result(self.context, self.bridge.proposal, result)
-        activity = self.context.send_activity.await_args.args[0]
-        self.assertIn("no displayable details", activity.text)
-
-    async def test_word_error_result_is_not_a_successful_confirmation(self):
-        server = Server(WORD_SERVER, "https://example.test/word", A365_SCOPE)
-        proposal = Proposal(server, "WordCreateNewDocument", "{}")
-        session = SimpleNamespace(call_tool=AsyncMock(return_value=CallToolResult(
-            content=[], isError=True,
-        )))
+    async def test_tool_errors_and_failed_calls_are_not_reported_as_success(self):
+        word = Server(WORD_SERVER, "https://example.test/word", A365_SCOPE)
+        tool = Tool(name="WordCreateNewDocument", inputSchema={"type": "object"})
+        handler = self.bridge.bind(word, tool, 0).handler
+        _, connect = self.session_for(
+            CallToolResult(content=[TextContent(type="text", text="Content too large")], isError=True),
+            server=word,
+        )
+        with patch("agent_tools.connect", connect):
+            result = await handler(SimpleNamespace(arguments={}))
+        self.assertEqual(result.result_type, "failure")
+        self.assertIn("Content too large", result.text_result_for_llm)
+        self.assertIn("Do not repeat a write", result.text_result_for_llm)
 
         @asynccontextmanager
-        async def connect(_server, _token):
-            yield session
+        async def broken(_server, _token, **_options):
+            raise ExceptionGroup("mcp", [httpx.ReadTimeout("slow")])
+            yield
 
-        with (
-            patch("agent_tools.connect", connect),
-            patch("agent_tools.configured_servers", return_value=[server]),
-            self.assertRaisesRegex(RuntimeError, "MCP tool reported an error"),
-        ):
-            await self.bridge.confirm(proposal)
-        session.call_tool.assert_awaited_once_with(proposal.tool, arguments={})
-
-    @patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef")
-    async def test_preview_binds_exact_arguments_and_is_single_use(self, _):
-        approver = Approvals()
-        args = {"contentInHtml": "<h1>Draft</h1>\n```\n**literal text**"}
-        word = Server("mcp_WordServer", "https://example.test/word", "test-scope")
-        proposal = Proposal(word, "CreateDocument", json.dumps(args))
-        await approver.preview(self.context, ("operator", "conversation"), proposal)
-        activity = self.context.send_activity.await_args.args[0]
-        self.assertEqual(activity.text_format, "extendedmarkdown")
-        _, details, instruction = activity.text.split("\n```")
-        self.assertTrue(details.startswith("json\n{\n"))
-        self.assertEqual(json.loads(details.removeprefix("json\n")), {
-            "server": word.name, "tool": "CreateDocument", "arguments": args,
-        })
-        self.assertIn("APPROVE 0123456789abcdef", instruction)
-        self.assertIsNone(approver.consume("0123456789abcdef", ("someone else", "conversation")))
-        self.assertEqual(
-            approver.consume("0123456789abcdef", ("operator", "conversation")), proposal
-        )
-        self.assertIsNone(approver.consume("0123456789abcdef", ("operator", "conversation")))
-
-    @patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef")
-    async def test_failed_preview_cannot_be_confirmed(self, _):
-        approver = Approvals()
-        self.context.send_activity.side_effect = TimeoutError
-        with self.assertRaises(TimeoutError):
-            await approver.preview(self.context, ("operator",), Proposal(ADO, "tool", "{}"))
-        self.assertIsNone(approver.consume("0123456789abcdef", ("operator",)))
+        with patch("agent_tools.connect", broken), self.assertLogs("agent_tools", "WARNING") as logs:
+            result = await handler(SimpleNamespace(arguments={}))
+        self.assertEqual(result.result_type, "failure")
+        self.assertIn("may or may not have taken effect", result.text_result_for_llm)
+        self.assertIn("ReadTimeout", logs.output[0])
 
 
 class FoundryWebSearchTests(unittest.IsolatedAsyncioTestCase):
@@ -335,8 +336,9 @@ class FoundryWebSearchTests(unittest.IsolatedAsyncioTestCase):
         )
 
         @asynccontextmanager
-        async def connect(server, token):
+        async def connect(server, token, *, read_timeout):
             self.assertEqual((server, token), (self.server, "foundry-token"))
+            self.assertEqual(read_timeout, TOOL_READ_TIMEOUT)
             yield session
 
         self.bridge.token = AsyncMock(return_value="foundry-token")
@@ -353,14 +355,13 @@ class FoundryWebSearchTests(unittest.IsolatedAsyncioTestCase):
         )
         self.bridge.context.send_activity.assert_not_awaited()
         self.bridge.agent.auth.exchange_token.assert_not_awaited()
-        self.assertIsNone(self.bridge.proposal)
 
     async def test_failed_search_never_returns_success_shaped_results(self):
         handler = self.bridge.bind(self.server, self.tool, 0).handler
         session = SimpleNamespace(call_tool=AsyncMock())
 
         @asynccontextmanager
-        async def connect(_server, _token):
+        async def connect(_server, _token, **_options):
             yield session
 
         self.bridge.token = AsyncMock(return_value="foundry-token")
@@ -379,6 +380,27 @@ class FoundryWebSearchTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(result.result_type, "failure")
                 self.assertIn("did not complete", result.text_result_for_llm)
+
+    async def test_search_read_timeout_is_reported_as_a_retryable_timeout(self):
+        handler = self.bridge.bind(self.server, self.tool, 0).handler
+        session = SimpleNamespace(
+            call_tool=AsyncMock(side_effect=ExceptionGroup("mcp", [httpx.ReadTimeout("slow")]))
+        )
+
+        @asynccontextmanager
+        async def connect(_server, _token, **_options):
+            yield session
+
+        self.bridge.token = AsyncMock(return_value="foundry-token")
+        with (
+            patch("agent_tools.connect", connect),
+            self.assertLogs("agent_tools", level="WARNING") as logs,
+        ):
+            result = await handler(SimpleNamespace(arguments={"search_query": "public forecast"}))
+        self.assertEqual(result.result_type, "failure")
+        self.assertIn("timed out", result.text_result_for_llm)
+        self.assertIn("Do not present search results", result.text_result_for_llm)
+        self.assertIn("ReadTimeout", logs.output[0])
 
     async def test_rejects_empty_oversized_and_extra_search_arguments(self):
         handler = self.bridge.bind(self.server, self.tool, 0).handler

@@ -1,4 +1,4 @@
-"""Render approved MCP results as bounded Teams replies."""
+"""Summarize MCP results with safe links for Copilot and Teams replies."""
 
 import json
 import re

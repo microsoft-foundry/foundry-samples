@@ -31,7 +31,6 @@ class TeamsIngressTests(unittest.IsolatedAsyncioTestCase):
             "FOUNDRY_HOSTING_ENVIRONMENT": "test",
             "FOUNDRY_AGENT_TENANT_ID": tenant,
             "FOUNDRY_AGENT_BLUEPRINT_CLIENT_ID": blueprint,
-            "AUTOPILOT_OPERATOR_IDS": operator,
             "AZURE_DEVOPS_ORGANIZATION": "test-org",
             "AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__TYPE": "AgenticUserAuthorization",
             "AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__SETTINGS__SCOPES": A365_SCOPE,
@@ -202,87 +201,53 @@ class TeamsRoutingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OperatorReplyTests(unittest.IsolatedAsyncioTestCase):
-    async def approve_tool(self, server_name, tool_name, args, result):
+    async def test_tool_runs_in_the_same_turn_without_an_approve_command(self):
         agent = Mock()
         agent.auth.exchange_token = AsyncMock(return_value=SimpleNamespace(token="synthetic"))
         main.register_handlers(agent)
         _, handler = agent.add_route.call_args_list[1].args
         context = SimpleNamespace(
-            activity=Activity(type="message", text="Run the tool and send me its result."),
+            activity=Activity(type="message", text="Create a Word report about the demo."),
             send_activity=AsyncMock(),
         )
         state = Mock(get_value=Mock(return_value=None))
-        server = Server(server_name, "https://example.test/mcp", A365_SCOPE)
-        tool = McpTool(name=tool_name, inputSchema={"type": "object"})
+        server = Server(WORD_SERVER, "https://example.test/mcp", A365_SCOPE)
+        tool = McpTool(name="CreateDocument", inputSchema={"type": "object"})
+        args = {"fileName": "Report.docx", "contentInHtml": "<p>" + "x" * 5000 + "</p>"}
+        url = "https://tenant-my.sharepoint.com/personal/agent/Report.docx?arg=(report)&view=1"
         session = SimpleNamespace(
             list_tools=AsyncMock(return_value=SimpleNamespace(tools=[tool], nextCursor=None)),
-            call_tool=AsyncMock(return_value=result),
+            call_tool=AsyncMock(return_value=CallToolResult(content=[TextContent(
+                type="text",
+                text=json.dumps({"driveItem": {"Id": "file-id", "Name": "Report.docx", "WebUrl": url}}),
+            )])),
         )
 
         @asynccontextmanager
-        async def connect(_server, _token):
+        async def connect(_server, _token, **_options):
             yield session
 
-        async def propose_tool(_prompt, tools, *, history):
-            await tools[0].handler(SimpleNamespace(arguments=args))
-            return "Action proposed."
+        async def model(_prompt, tools, *, history):
+            result = await tools[0].handler(SimpleNamespace(arguments=args))
+            return result.text_result_for_llm.split("\n\n")[0]
 
         with (
             patch("main.operator_key", return_value=("operator", "chat")),
-            patch("agent_tools.secrets.token_hex", return_value="0123456789abcdef"),
             patch("agent_tools.configured_servers", return_value=[server]),
             patch("agent_tools.connect", connect),
-            patch("main.ask_copilot", side_effect=propose_tool) as ask,
+            patch("main.ask_copilot", side_effect=model) as ask,
         ):
             await handler(context, state)
-            session.call_tool.assert_not_awaited()
-            self.assertIn("APPROVE 0123456789abcdef", context.send_activity.await_args.args[0].text)
-            context.activity.text = "APPROVE 0123456789abcdef"
-            await handler(context, state)
 
-            reply = context.send_activity.await_args.args[0]
-            self.assertEqual(reply.text_format, "extendedmarkdown")
-            await handler(context, state)
-            session.call_tool.assert_awaited_once_with(tool_name, arguments=args)
-            ask.assert_awaited_once()
-            return reply.text
-
-    async def test_word_approval_returns_link_from_full_drive_item(self):
-        args = {"fileName": "Report.docx", "contentInHtml": "<p>Example report</p>"}
-        url = "https://tenant-my.sharepoint.com/personal/agent/Report.docx?arg=(report)&view=1"
-        result = CallToolResult(content=[TextContent(
-            type="text",
-            text=json.dumps({"driveItem": {
-                "BackingStore": "x" * 3100, "Id": "file-id", "Name": args["fileName"], "WebUrl": url,
-            }}),
-        )])
-        reply = await self.approve_tool(WORD_SERVER, "CreateDocument", args, result)
+        ask.assert_awaited_once()
+        session.call_tool.assert_awaited_once_with("CreateDocument", arguments=args)
+        context.send_activity.assert_awaited_once()
+        reply = context.send_activity.await_args.args[0]
+        self.assertEqual(reply.text_format, "extendedmarkdown")
         self.assertEqual(
-            reply, f"Created the document in the agent's OneDrive. [Open in Word](<{url}>).",
+            reply.text, f"Created the document in the agent's OneDrive. [Open in Word](<{url}>).",
         )
-
-    async def test_onedrive_search_approval_returns_clickable_file_names(self):
-        url = "https://tenant-my.sharepoint.com/_layouts/15/Doc.aspx?file=Report.docx&action=default"
-        result = CallToolResult(content=[
-            TextContent(type="text", text=json.dumps({
-                "value": [{
-                    "createdBy": {"user": {"email": "creator@example.test"}},
-                    "metadata": "x" * 3100,
-                    "name": "Report [draft].docx",
-                    "webUrl": url,
-                }],
-                "nextPageCursor": None,
-                "pageSize": 20,
-            }, indent=2)),
-            TextContent(type="text", text="CorrelationId: trace-id, TimeStamp: 2026-01-01"),
-        ])
-        reply = await self.approve_tool(
-            "mcp_ODSPRemoteServer", "findFileOrFolder", {"searchQuery": "Report.docx"}, result,
-        )
-        self.assertIn(rf"[Report \[draft\].docx](<{url}>)", reply)
-        self.assertNotIn("creator@example.test", reply)
-        self.assertNotIn("CorrelationId", reply)
-        self.assertNotIn('"value"', reply)
+        self.assertNotIn("APPROVE", reply.text)
 
     @patch("main.operator_key", return_value=("operator", "chat"))
     @patch("main.AgentTools.discover", new_callable=AsyncMock, return_value=[])
@@ -354,6 +319,72 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
     @patch.dict(
         os.environ,
         {
+            "FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com/api/projects/sample",
+            "AZURE_AI_MODEL_DEPLOYMENT_NAME": "sample-model",
+        },
+    )
+    @patch("main.DefaultAzureCredential")
+    @patch("main.CopilotClient")
+    async def test_event_listener_enables_reasoning_summary_streaming(self, sdk, credentials):
+        credentials.return_value.__aenter__.return_value.get_token = AsyncMock(
+            return_value=SimpleNamespace(token="test-token")
+        )
+        client = sdk.return_value.__aenter__.return_value
+        client.create_session = AsyncMock()
+        session = client.create_session.return_value.__aenter__.return_value
+        session.on = Mock()
+        session.send_and_wait = AsyncMock(
+            return_value=SimpleNamespace(data=SimpleNamespace(content="A reply"))
+        )
+
+        await main.ask_copilot("A question")
+        config = client.create_session.call_args.kwargs
+        self.assertFalse(config["streaming"])
+        self.assertNotIn("reasoning_summary", config)
+        session.on.assert_not_called()
+
+        listener = Mock()
+        await main.ask_copilot("A question", on_event=listener)
+        config = client.create_session.call_args.kwargs
+        self.assertTrue(config["streaming"])
+        self.assertEqual(config["reasoning_summary"], "concise")
+        session.on.assert_called_once_with(listener)
+
+    @patch.dict(
+        os.environ,
+        {
+            "FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com/api/projects/sample",
+            "AZURE_AI_MODEL_DEPLOYMENT_NAME": "sample-model",
+        },
+    )
+    @patch("main.DefaultAzureCredential")
+    @patch("main.CopilotClient")
+    async def test_rejected_reasoning_summary_falls_back_to_a_normal_turn(self, sdk, credentials):
+        credentials.return_value.__aenter__.return_value.get_token = AsyncMock(
+            return_value=SimpleNamespace(token="test-token")
+        )
+        client = sdk.return_value.__aenter__.return_value
+        session = MagicMock()
+        turn = session.__aenter__.return_value
+        turn.on = Mock()
+        turn.send_and_wait = AsyncMock(
+            return_value=SimpleNamespace(data=SimpleNamespace(content="A reply"))
+        )
+        client.create_session = AsyncMock(side_effect=[ValueError("reasoningSummary"), session])
+
+        reply = await main.ask_copilot("A question", on_event=Mock())
+
+        self.assertEqual(reply, "A reply")
+        first, second = (call.kwargs for call in client.create_session.call_args_list)
+        self.assertEqual(first["reasoning_summary"], "concise")
+        self.assertFalse(second["streaming"])
+        self.assertNotIn("reasoning_summary", second)
+        turn.on.assert_not_called()
+        turn.send_and_wait.assert_awaited_once()
+
+    @patch.dict(
+        os.environ,
+        {
             "FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com/api/projects/sample/",
             "AZURE_AI_MODEL_DEPLOYMENT_NAME": "sample-model",
         },
@@ -386,7 +417,7 @@ class CopilotTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(session.send_and_wait.await_args.args[0]), {
             "history": [], "current_message": "A question",
         })
-        self.assertEqual(session.send_and_wait.await_args.kwargs, {"timeout": 45})
+        self.assertEqual(session.send_and_wait.await_args.kwargs, {"timeout": main.COPILOT_TURN_TIMEOUT})
         client.create_session.return_value.__aexit__.assert_awaited_once()
         sdk.return_value.__aexit__.assert_awaited_once()
         self.assertFalse(Path(sdk.call_args.kwargs["base_directory"]).exists())
