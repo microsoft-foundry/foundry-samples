@@ -72,7 +72,7 @@ with `az login` during local development.
 
 #### Prerequisites
 
-1. **Python 3.14 or later**
+1. **Python 3.14**
 
 2. **uv 0.11.7 or later**
    - [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and verify it is available on `PATH`: `uv --version`
@@ -174,7 +174,7 @@ Or in PowerShell:
 1. An existing Foundry project
 2. A deployed model in your Foundry project
 3. Azure CLI installed and authenticated
-4. Python 3.14 or later
+4. Python 3.14
 
 #### Running the Agent Host with uv
 

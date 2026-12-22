@@ -45,7 +45,7 @@ performing arithmetic itself.
 
 ## Prerequisites
 
-- Python 3.14+
+- Python 3.14
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 - Azure Developer CLI (`azd`) 1.25 or later

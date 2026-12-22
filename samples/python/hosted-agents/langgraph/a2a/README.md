@@ -28,7 +28,7 @@ It shows how one hosted agent can call another.
 
 ## Scaffolding into an azd project
 
-Use Python 3.14 or later for local development. Both samples deploy with the Python 3.14 runtime.
+Use Python 3.14 for local development to match the runtime used by both deployed samples.
 
 Each agent is self-contained (its `azure.yaml` sits next to its code),
 so you scaffold a fresh azd project from each manifest with

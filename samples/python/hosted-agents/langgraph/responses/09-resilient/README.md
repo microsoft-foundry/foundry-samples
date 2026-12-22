@@ -55,7 +55,7 @@ continue the latest completed checkpoint.
 
 ### Prerequisites
 
-- Python 3.14 or later
+- Python 3.14
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 - [Azure Developer CLI (`azd`)](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
