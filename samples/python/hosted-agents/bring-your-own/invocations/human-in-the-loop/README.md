@@ -111,7 +111,7 @@ azd deploy
 
 If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
 
-1. **For a new project (or `azd`-managed project):** Add a `deployments` entry under `services.ai-project` in `azure.yaml`, set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd provision` and `azd deploy`:
+1. **For a new project:** Add a `deployments` entry under `services.ai-project` in `azure.yaml`, clear any empty `AI_PROJECT_DEPLOYMENTS` override in the active `azd` environment (so `AI_PROJECT_DEPLOYMENTS=[]` does not override `azure.yaml`), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd provision` and `azd deploy`:
 
    ```yaml
    services:
@@ -129,12 +129,13 @@ If you deploy to a region that doesn't support Model Router (such as `westus2`),
    ```
 
    ```bash
+   azd env set AI_PROJECT_DEPLOYMENTS ""
    azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-5.4-mini"
    azd provision
    azd deploy
    ```
 
-2. **For an existing Foundry project:** Deploy a model in your project (or pick an existing deployment), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd deploy`:
+2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a model in your project (or pick an existing deployment), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd deploy`:
 
    ```bash
    azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
