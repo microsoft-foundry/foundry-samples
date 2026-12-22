@@ -16,7 +16,6 @@ def build_chat_model(
         project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
         credential=credential,
         model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "gpt-5.6-terra",
-        temperature=0.0,
         use_responses_api=True,
         output_version="responses/v1",
         # LangGraph manages message history instead of the model service.

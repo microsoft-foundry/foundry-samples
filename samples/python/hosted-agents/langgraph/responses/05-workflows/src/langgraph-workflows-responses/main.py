@@ -18,18 +18,15 @@ from __future__ import annotations
 import os
 from typing import Annotated
 
-from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 load_dotenv()
-
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 
 _WRITER_PROMPT = (
     "You are an excellent slogan writer. You create new slogans based on "
@@ -46,18 +43,12 @@ _FORMAT_PROMPT = (
 
 
 # ── Chat model ───────────────────────────────────────────────────────
-def _build_chat_model() -> ChatOpenAI:
-    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"].rstrip("/")
-    deployment = os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "gpt-4o")
-    credential = DefaultAzureCredential()
-    project = AIProjectClient(endpoint=project_endpoint, credential=credential)
-    openai_client = project.get_openai_client()
-    token_provider = get_bearer_token_provider(credential, _AZURE_AI_SCOPE)
-
-    return ChatOpenAI(
-        model=deployment,
-        base_url=str(openai_client.base_url),
-        api_key=token_provider,
+def _build_chat_model() -> AzureAIOpenAIApiChatModel:
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        credential=DefaultAzureCredential(),
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "").strip()
+        or "gpt-5.4-mini",
         use_responses_api=True,
         output_version="responses/v1",
         # LangGraph manages message history instead of the model service.
@@ -79,7 +70,7 @@ class State(TypedDict):
     draft: str
 
 
-def _build_graph(model: ChatOpenAI):
+def _build_graph(model: AzureAIOpenAIApiChatModel):
     async def writer(state: State) -> dict:
         topic = state["messages"][-1].text
         result = await model.ainvoke(

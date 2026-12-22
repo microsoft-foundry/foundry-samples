@@ -4,10 +4,18 @@ version = "0.1.0"
 description = "Responses API branching, rewind, and regeneration hosted on Microsoft Foundry."
 requires-python = ">=3.13"
 dependencies = [
-    "langchain-azure-ai[hosting,opentelemetry]==1.3.0",
-    "langchain==1.4.8",
-    "langchain-openai==1.7.3",
-    "httpx==0.28.1",
-    "python-dotenv==1.2.4",
-    "opentelemetry-exporter-otlp-proto-http==1.45.2",
+    "langchain-azure-ai[hosting]==1.4.3",
+    "azure-ai-agentserver-core==2.3.0",
+    "azure-ai-agentserver-responses==2.4.0",
+    "azure-ai-projects>=2.12.0,<3",
+    "azure-identity>=1.25.1,<2",
+    "httpx>=0.28.1,<1",
+    "langchain>=1.6.0,<2",
+    "langchain-openai>=1.8.0,<2",
+    "langgraph-checkpoint>=4.0.0,<5",
+    "opentelemetry-exporter-otlp-proto-http>=1.37,<2",
+    "python-dotenv>=1.2.2,<2",
 ]
+
+[dependency-groups]
+dev = ["debugpy>=1.8.15,<2"]
