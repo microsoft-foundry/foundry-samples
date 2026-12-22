@@ -53,35 +53,13 @@ if [ -z "$PLAYWRIGHT_RESOURCE_ID" ]; then
     if [ -z "$PLAYWRIGHT_REGION" ]; then
         echo ""
         echo "A new Playwright workspace will be created."
-        REGION_LIST=$(az provider show --namespace Microsoft.LoadTestService \
-            --subscription "$SUBSCRIPTION_ID" \
-            --query "resourceTypes[?resourceType=='playwrightWorkspaces'].locations | [0]" -o tsv 2>/dev/null || echo "")
-
-        if [ -z "$REGION_LIST" ]; then
-            REGION_LIST="East US
-East Asia
-West Europe
-West US 3"
-        fi
-
-        i=1
-        echo "Select region for the new workspace:"
-        echo "$REGION_LIST" | while IFS= read -r region; do
-            echo "  $i) $region"
-            i=$((i + 1))
-        done
-
-        TOTAL=$(echo "$REGION_LIST" | wc -l | tr -d ' ')
-        printf "Select (1-$TOTAL) [default: 1]: "
-        read -r REGION_CHOICE
-
-        if ! echo "$REGION_CHOICE" | grep -qE '^[0-9]+$' || [ "$REGION_CHOICE" -lt 1 ] || [ "$REGION_CHOICE" -gt "$TOTAL" ] 2>/dev/null; then
-            REGION_CHOICE=1
-        fi
-
-        REGION_DISPLAY=$(echo "$REGION_LIST" | sed -n "${REGION_CHOICE}p")
-        PLAYWRIGHT_REGION=$(echo "$REGION_DISPLAY" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
-        echo "  Using region: $REGION_DISPLAY ($PLAYWRIGHT_REGION)"
+        REGION_FILE=$(mktemp)
+        trap 'rm -f "$REGION_FILE"' EXIT INT TERM
+        python3 "$(dirname "$0")/playwright-capabilities.py" region \
+            --subscription-id "$SUBSCRIPTION_ID" --file "$REGION_FILE"
+        PLAYWRIGHT_REGION=$(cat "$REGION_FILE")
+        rm -f "$REGION_FILE"
+        trap - EXIT INT TERM
     else
         echo "Using pre-configured region: $PLAYWRIGHT_REGION"
     fi
@@ -94,31 +72,16 @@ API_KEY=""
 
 if [ -z "$AUTH_TYPE" ]; then
     if [ -t 0 ]; then
-        echo ""
-        echo "Select authentication type:"
+        AUTH_FILE=$(mktemp)
+        trap 'rm -f "$AUTH_FILE"' EXIT INT TERM
         if [ -n "$PLAYWRIGHT_RESOURCE_ID" ]; then
-            echo "  1) Project Managed Identity (recommended)"
-            echo "  2) Agent Identity"
-            echo "  3) API Key"
-            printf "Select (1-3) [default: 1]: "
-            read -r AUTH_CHOICE
-
-            case $AUTH_CHOICE in
-                2) AUTH_TYPE="AgenticIdentityToken" ;;
-                3) AUTH_TYPE="ApiKey" ;;
-                *) AUTH_TYPE="ProjectManagedIdentity" ;;
-            esac
+            python3 "$(dirname "$0")/playwright-capabilities.py" auth --existing --file "$AUTH_FILE"
         else
-            echo "  1) Project Managed Identity (recommended)"
-            echo "  2) Agent Identity"
-            printf "Select (1-2) [default: 1]: "
-            read -r AUTH_CHOICE
-
-            case $AUTH_CHOICE in
-                2) AUTH_TYPE="AgenticIdentityToken" ;;
-                *) AUTH_TYPE="ProjectManagedIdentity" ;;
-            esac
+            python3 "$(dirname "$0")/playwright-capabilities.py" auth --file "$AUTH_FILE"
         fi
+        AUTH_TYPE=$(cat "$AUTH_FILE")
+        rm -f "$AUTH_FILE"
+        trap - EXIT INT TERM
     else
         AUTH_TYPE="ProjectManagedIdentity"
         echo "Non-interactive mode: defaulting to ProjectManagedIdentity auth."
@@ -157,27 +120,29 @@ if [ -z "$RESOURCE_GROUP" ] || [ -z "$AI_ACCOUNT_NAME" ] || [ -z "$AI_PROJECT_NA
     exit 1
 fi
 
-echo ""
-echo "Deploying Playwright connection..."
-
 SCRIPT_DIR=$(dirname "$0")
 BICEP_FILE="$SCRIPT_DIR/../infra-modules/playwright-connection.bicep"
 
 # Build parameters as a JSON file to avoid exposing secrets in process arguments
 PARAMS_FILE=$(mktemp)
-trap 'rm -f "$PARAMS_FILE"' EXIT INT TERM
+CAPABILITIES_FILE=$(mktemp)
+trap 'rm -f "$PARAMS_FILE" "$CAPABILITIES_FILE"' EXIT INT TERM
+python3 "$SCRIPT_DIR/playwright-capabilities.py" configure --resource-id "$PLAYWRIGHT_RESOURCE_ID" --file "$CAPABILITIES_FILE"
 
 {
   printf '{\n'
   printf '  "aiFoundryAccountName": { "value": "%s" },\n' "$AI_ACCOUNT_NAME"
   printf '  "aiFoundryProjectName": { "value": "%s" },\n' "$AI_PROJECT_NAME"
   printf '  "authType": { "value": "%s" }' "$AUTH_TYPE"
+  printf ',\n  "capabilityMetadata": { "value": %s }' "$(cat "$CAPABILITIES_FILE")"
   [ -n "$PLAYWRIGHT_RESOURCE_ID" ] && printf ',\n  "playwrightResourceId": { "value": "%s" }' "$PLAYWRIGHT_RESOURCE_ID"
   [ -n "$PLAYWRIGHT_REGION" ] && printf ',\n  "playwrightRegion": { "value": "%s" }' "$PLAYWRIGHT_REGION"
   [ "$AUTH_TYPE" = "ApiKey" ] && printf ',\n  "apiKey": { "value": "%s" }' "$API_KEY"
   printf '\n}\n'
 } > "$PARAMS_FILE"
 
+echo ""
+echo "Deploying Playwright connection..."
 RESULT=$(az deployment group create \
     --name "playwright-connection-$(date +%s)" \
     --resource-group "$RESOURCE_GROUP" \
@@ -195,6 +160,7 @@ fi
 # ── Store outputs in azd env ──────────────────────────────────────────────────
 
 RESOLVED_RESOURCE_ID=$(echo "$RESULT" | python3 -c "import sys,json; print(json.load(sys.stdin)['playwrightResourceId']['value'])")
+python3 "$SCRIPT_DIR/playwright-capabilities.py" persist --resource-id "$RESOLVED_RESOURCE_ID" --file "$CAPABILITIES_FILE"
 
 azd env set PLAYWRIGHT_SERVICE_RESOURCE_ID "$RESOLVED_RESOURCE_ID"
 azd env set PLAYWRIGHT_AUTH_TYPE "$AUTH_TYPE"
@@ -204,6 +170,7 @@ echo ""
 echo "✅ Playwright connection created successfully."
 echo "   Auth: $AUTH_TYPE"
 if [ -z "$PLAYWRIGHT_RESOURCE_ID" ]; then
+    echo "   New workspace created. Configure the capabilities your agent needs before enabling them for the agent."
     echo "   Resource ID: $RESOLVED_RESOURCE_ID"
     printf "   Portal Link: \033[36mhttps://portal.azure.com/#@/resource${RESOLVED_RESOURCE_ID}\033[0m\n"
 fi
