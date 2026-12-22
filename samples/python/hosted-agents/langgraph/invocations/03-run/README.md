@@ -17,12 +17,12 @@ local file-backed store during local development.
 
 ### Graph and model integration
 
-The agent uses `langchain_openai.ChatOpenAI` with an Azure bearer token
-provider from `DefaultAzureCredential` and an OpenAI-compatible endpoint
-from `azure.ai.projects.AIProjectClient` (`az login` is enough for local
-development). The graph is a minimal no-tool `create_agent` graph that uses the
-same durable Foundry checkpointing approach as the other Invocations samples in
-this repo.
+The agent passes `FOUNDRY_PROJECT_ENDPOINT` and `DefaultAzureCredential` to
+`AzureAIOpenAIApiChatModel`. The model client uses the Responses API for model
+calls, while the host exposes the Invocations protocol to callers. Sign in with
+`az login` for local development. The graph is a minimal no-tool `create_agent`
+graph that uses the same durable Foundry checkpointing approach as the other
+Invocations samples in this repo.
 
 See [src/langgraph-run-invocations/main.py](src/langgraph-run-invocations/main.py)
 for the graph and [src/langgraph-run-invocations/langgraph.json](src/langgraph-run-invocations/langgraph.json)
