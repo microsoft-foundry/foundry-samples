@@ -4,16 +4,16 @@ Write-Host "========================================"
 
 # ── Check if already configured ───────────────────────────────────────────────
 
-$connectionConfigured = $null
-$existingToolbox = $null
-$output = azd env get-value PLAYWRIGHT_CONNECTION_CONFIGURED 2>&1
-if ($LASTEXITCODE -eq 0 -and $output -and $output.Trim() -eq "true") {
-    $connectionConfigured = $true
+$azdEnv = @{}
+$envLines = @(azd env get-values)
+if ($LASTEXITCODE -ne 0) { throw "Failed to read the azd environment." }
+foreach ($line in $envLines) {
+    if ($line -match '^([^=]+)="(.*)"$') {
+        $azdEnv[$Matches[1]] = $Matches[2]
+    }
 }
-$toolBoxName = azd env get-value TOOLBOX_NAME 2>&1
-if ($LASTEXITCODE -eq 0 -and $toolBoxName) {
-    $existingToolbox = $toolBoxName.Trim()
-}
+$connectionConfigured = $azdEnv['PLAYWRIGHT_CONNECTION_CONFIGURED'] -eq "true"
+$existingToolbox = $azdEnv['TOOLBOX_NAME']
 
 if ($connectionConfigured -and $existingToolbox) {
     Write-Host "Playwright connection already configured (toolbox: $existingToolbox)"

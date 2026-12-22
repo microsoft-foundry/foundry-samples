@@ -41,17 +41,18 @@ Write-Host ""
 
 # ── Read pre-set values from azd env ──────────────────────────────────────────
 
-$playwrightResourceId = ""
-$playwrightRegion = ""
-$authType = ""
-$output = azd env get-value PLAYWRIGHT_SERVICE_RESOURCE_ID 2>&1
-if ($LASTEXITCODE -eq 0 -and $output) { $playwrightResourceId = $output.Trim() }
-$output = azd env get-value PLAYWRIGHT_REGION 2>&1
-if ($LASTEXITCODE -eq 0 -and $output) { $playwrightRegion = $output.Trim() }
-$output = azd env get-value PLAYWRIGHT_AUTH_TYPE 2>&1
-if ($LASTEXITCODE -eq 0 -and $output) { $authType = $output.Trim() }
-
-$subscriptionId = (azd env get-value AZURE_SUBSCRIPTION_ID 2>$null)
+$azdEnv = @{}
+$envLines = @(azd env get-values)
+if ($LASTEXITCODE -ne 0) { throw "Failed to read the azd environment." }
+foreach ($line in $envLines) {
+    if ($line -match '^([^=]+)="(.*)"$') {
+        $azdEnv[$Matches[1]] = $Matches[2]
+    }
+}
+$playwrightResourceId = $azdEnv['PLAYWRIGHT_SERVICE_RESOURCE_ID']
+$playwrightRegion = $azdEnv['PLAYWRIGHT_REGION']
+$authType = $azdEnv['PLAYWRIGHT_AUTH_TYPE']
+$subscriptionId = $azdEnv['AZURE_SUBSCRIPTION_ID']
 
 # ── Determine if we need to prompt ────────────────────────────────────────────
 
@@ -82,30 +83,15 @@ if ([string]::IsNullOrWhiteSpace($playwrightResourceId)) {
         Write-Host ""
         Write-Host "A new Playwright workspace will be created."
 
-        # Region selection — fetch available locations dynamically
-        $regionNames = @()
+        $regionFile = [System.IO.Path]::GetTempFileName()
         try {
-            $regionNames = az provider show --namespace Microsoft.LoadTestService `
-                --subscription $subscriptionId `
-                --query "resourceTypes[?resourceType=='playwrightWorkspaces'].locations | [0]" -o json 2>$null | ConvertFrom-Json
-        } catch {}
-
-        if (-not $regionNames -or $regionNames.Count -eq 0) {
-            $regionNames = @("East US", "East Asia", "West Europe", "West US 3")
+            & python (Join-Path $PSScriptRoot "playwright-capabilities.py") region `
+                --subscription-id $subscriptionId --file $regionFile
+            if ($LASTEXITCODE -ne 0) { throw "Workspace region selection failed." }
+            $playwrightRegion = (Get-Content -LiteralPath $regionFile -Raw).Trim()
+        } finally {
+            Remove-Item -LiteralPath $regionFile -Force
         }
-
-        Write-Host "Select region for the new workspace:"
-        for ($i = 0; $i -lt $regionNames.Count; $i++) {
-            Write-Host "  $($i + 1)) $($regionNames[$i])"
-        }
-        $regionChoice = Read-HostWithTimeout -Prompt "Select (1-$($regionNames.Count)) [default: 1]: " -Default "1"
-
-        $regionIdx = 0
-        if ($regionChoice -match '^\d+$' -and [int]$regionChoice -ge 1 -and [int]$regionChoice -le $regionNames.Count) {
-            $regionIdx = [int]$regionChoice - 1
-        }
-        $playwrightRegion = $regionNames[$regionIdx].ToLower() -replace '\s', ''
-        Write-Host "  Using region: $($regionNames[$regionIdx]) ($playwrightRegion)"
     } else {
         Write-Host "Using pre-configured region: $playwrightRegion"
     }
@@ -119,27 +105,16 @@ $isExisting = -not [string]::IsNullOrWhiteSpace($playwrightResourceId)
 
 if ([string]::IsNullOrWhiteSpace($authType)) {
     if ($isInteractive) {
-        # Build auth options based on whether resource exists
-        $authOptions = @(
-            @{ Name = "Project Managed Identity (recommended)"; Value = "ProjectManagedIdentity" }
-            @{ Name = "Agent Identity"; Value = "AgenticIdentityToken" }
-        )
-        if ($isExisting) {
-            $authOptions += @{ Name = "API Key"; Value = "ApiKey" }
+        $authFile = [System.IO.Path]::GetTempFileName()
+        try {
+            $authArgs = @("auth", "--file", $authFile)
+            if ($isExisting) { $authArgs += "--existing" }
+            & python (Join-Path $PSScriptRoot "playwright-capabilities.py") @authArgs
+            if ($LASTEXITCODE -ne 0) { throw "Authentication selection failed." }
+            $authType = (Get-Content -LiteralPath $authFile -Raw).Trim()
+        } finally {
+            Remove-Item -LiteralPath $authFile -Force
         }
-
-        Write-Host ""
-        Write-Host "Select authentication type:"
-        for ($i = 0; $i -lt $authOptions.Count; $i++) {
-            Write-Host "  $($i + 1)) $($authOptions[$i].Name)"
-        }
-        $authChoice = Read-HostWithTimeout -Prompt "Select (1-$($authOptions.Count)) [default: 1]: " -Default "1"
-
-        $authIdx = 0
-        if ($authChoice -match '^\d+$' -and [int]$authChoice -ge 1 -and [int]$authChoice -le $authOptions.Count) {
-            $authIdx = [int]$authChoice - 1
-        }
-        $authType = $authOptions[$authIdx].Value
     } else {
         $authType = "ProjectManagedIdentity"
         Write-Host "Non-interactive mode: defaulting to ProjectManagedIdentity auth."
@@ -165,17 +140,14 @@ if ($authType -eq "ApiKey") {
 
 # ── Deploy Bicep ──────────────────────────────────────────────────────────────
 
-$resourceGroup = (azd env get-value AZURE_RESOURCE_GROUP 2>$null)
-$aiAccountName = (azd env get-value AZURE_AI_ACCOUNT_NAME 2>$null)
-$aiProjectName = (azd env get-value AZURE_AI_PROJECT_NAME 2>$null)
+$resourceGroup = $azdEnv['AZURE_RESOURCE_GROUP']
+$aiAccountName = $azdEnv['AZURE_AI_ACCOUNT_NAME']
+$aiProjectName = $azdEnv['AZURE_AI_PROJECT_NAME']
 
 if ([string]::IsNullOrWhiteSpace($resourceGroup) -or [string]::IsNullOrWhiteSpace($aiAccountName) -or [string]::IsNullOrWhiteSpace($aiProjectName)) {
     Write-Error "AZURE_RESOURCE_GROUP, AZURE_AI_ACCOUNT_NAME, and AZURE_AI_PROJECT_NAME must be set. Provisioning may have failed."
     exit 1
 }
-
-Write-Host ""
-Write-Host "Deploying Playwright connection..."
 
 $scriptDir = Split-Path -Parent $PSCommandPath
 $bicepFile = Join-Path $scriptDir "..\infra-modules\playwright-connection.bicep"
@@ -198,9 +170,15 @@ if ($authType -eq "ApiKey") {
 }
 
 $paramsFile = [System.IO.Path]::GetTempFileName()
+$capabilitiesFile = [System.IO.Path]::GetTempFileName()
 try {
-    $paramsObj | ConvertTo-Json -Depth 3 | Set-Content -Path $paramsFile -Encoding UTF8
+    & python "$scriptDir\playwright-capabilities.py" configure --resource-id "$playwrightResourceId" --file $capabilitiesFile
+    if ($LASTEXITCODE -ne 0) { throw "Playwright capability configuration failed." }
+    $paramsObj["capabilityMetadata"] = @{ value = (Get-Content -LiteralPath $capabilitiesFile -Raw | ConvertFrom-Json -AsHashtable) }
+    $paramsObj | ConvertTo-Json -Depth 5 | Set-Content -Path $paramsFile -Encoding UTF8
 
+    Write-Host ""
+    Write-Host "Deploying Playwright connection..."
     $result = az deployment group create `
         --name "playwright-connection-$(Get-Date -Format 'yyyyMMddHHmmss')" `
         --resource-group $resourceGroup `
@@ -209,8 +187,13 @@ try {
         --parameters "@$paramsFile" `
         --query "properties.outputs" -o json `
         --only-show-errors
+    if ($LASTEXITCODE -ne 0) { throw "Failed to deploy Playwright connection." }
+    $resolvedResourceId = ($result | ConvertFrom-Json).playwrightResourceId.value
+    & python "$scriptDir\playwright-capabilities.py" persist --resource-id $resolvedResourceId --file $capabilitiesFile
+    if ($LASTEXITCODE -ne 0) { throw "Failed to save Playwright capability selections." }
 } finally {
     Remove-Item -Path $paramsFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $capabilitiesFile -Force -ErrorAction SilentlyContinue
 }
 
 if ($LASTEXITCODE -ne 0) {
@@ -231,6 +214,7 @@ Write-Host ""
 Write-Host "✅ Playwright connection created successfully."
 Write-Host "   Auth: $authType"
 if (-not $isExisting) {
+    Write-Host "   New workspace created. Configure the capabilities your agent needs before enabling them for the agent."
     Write-Host "   Resource ID: $resolvedResourceId"
     $portalUrl = "https://portal.azure.com/#@/resource${resolvedResourceId}"
     Write-Host "   Portal Link: " -NoNewline; Write-Host $portalUrl -ForegroundColor Cyan
