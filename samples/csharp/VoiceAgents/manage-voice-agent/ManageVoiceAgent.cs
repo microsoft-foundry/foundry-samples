@@ -74,7 +74,7 @@ try
         ModelType = VoiceModelType.SelfDeployed,
         Model = modelName,
         Instructions = "Help callers find public transport information. Always mention delays.",
-        Greeting = new VoiceAgentTemplateGreetingConfig("Hi there! Where are you headed today?"),
+        Greeting = new VoiceAgentTemplateGreetingConfiguration("Hi there! Where are you headed today?"),
         Store = false,
     };
     thirdDefinition.OutputModalities.Add(VoiceOutputModality.Audio);
@@ -94,20 +94,26 @@ try
         await agentsClient.GetAgentVersionAsync(agentName, thirdVersion.Version);
     Console.WriteLine($"[REST] GET version {thirdVersion.Version} -> {(int)fetchedVersionResult.GetRawResponse().Status}");
     if (fetchedVersionResult.Value.Definition is VoiceAgentDefinition fetchedDefinition
-        && fetchedDefinition.Greeting is VoiceAgentTemplateGreetingConfig greeting)
+        && fetchedDefinition.Greeting is VoiceAgentTemplateGreetingConfiguration greeting)
     {
         Console.WriteLine($"Greeting on that version: {greeting.Text}");
     }
 
-    Console.WriteLine("\nListing voice agents in this project...");
+    const int recentAgentLimit = 5;
+    Console.WriteLine("\nListing recent voice agents in this project...");
     int voiceAgentCount = 0;
     bool foundOurs = false;
-    await foreach (ProjectsAgentRecord listed in agentsClient.GetAgentsAsync(kind: ProjectsAgentKind.Voice))
+    await foreach (ProjectsAgentRecord listed in agentsClient.GetAgentsAsync(
+        kind: ProjectsAgentKind.Voice, order: AgentListOrder.Descending, limit: recentAgentLimit))
     {
         voiceAgentCount++;
         foundOurs |= listed.Name == agentName;
+        if (voiceAgentCount == recentAgentLimit)
+        {
+            break;
+        }
     }
-    Console.WriteLine($"Found {voiceAgentCount} voice agent(s); ours is {(foundOurs ? "" : "not ")}among them.");
+    Console.WriteLine($"Listed {voiceAgentCount} recent voice agent(s); ours is {(foundOurs ? "" : "not ")}among them.");
 
     Console.WriteLine("\nDisabling the agent...");
     ClientResult disableResult = await agentsClient.DisableAgentAsync(agentName);
