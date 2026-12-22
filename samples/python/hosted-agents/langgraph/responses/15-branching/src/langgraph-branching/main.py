@@ -26,35 +26,26 @@ from __future__ import annotations
 import asyncio
 import os
 
-from azure.ai.agentserver.core import AgentConfig
-from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_azure_ai.agents.hosting import (
     FoundryCheckpointSaver,
     ResponsesHostServer,
 )
-from langchain_openai import ChatOpenAI
-from langgraph.checkpoint.memory import MemorySaver
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 
 load_dotenv()
 
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 
-
-def _build_chat_model() -> ChatOpenAI:
-    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"].rstrip("/")
-    deployment = os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "gpt-5.4-mini")
-    credential = DefaultAzureCredential()
-    project = AIProjectClient(endpoint=project_endpoint, credential=credential)
-    openai_client = project.get_openai_client()
-    token_provider = get_bearer_token_provider(credential, _AZURE_AI_SCOPE)
-
-    return ChatOpenAI(
-        model=deployment,
-        base_url=str(openai_client.base_url),
-        api_key=token_provider,
+def _build_chat_model(
+    credential: DefaultAzureCredential,
+) -> AzureAIOpenAIApiChatModel:
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        credential=credential,
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "").strip()
+        or "gpt-5.4-mini",
         use_responses_api=True,
         output_version="responses/v1",
         # LangGraph manages message history instead of the model service.
@@ -63,26 +54,28 @@ def _build_chat_model() -> ChatOpenAI:
 
 
 async def main() -> None:
-    """Start the branching host with a checkpointer for the current environment."""
-    checkpointer = (
-        FoundryCheckpointSaver(user_isolation=False)
-        if AgentConfig.from_env().is_hosted
-        else MemorySaver()
-    )
-
-    graph = create_agent(
-        _build_chat_model(),
-        system_prompt=(
-            "You remember a single integer. Follow requests to set, add to, "
-            "or recall it using this conversation's history. "
-            "Reply with only the current integer."
-        ),
-        checkpointer=checkpointer,
-    )
-
-    await ResponsesHostServer(graph, enable_response_branching=True).run_async(
-        port=int(os.environ.get("PORT", "8088"))
-    )
+    """Start the branching host with Foundry checkpointing."""
+    with DefaultAzureCredential() as credential:
+        model = _build_chat_model(credential)
+        with model.root_client:
+            async with (
+                model.root_async_client,
+                # Preserve user_isolation=False so both interactive and app-only
+                # callers (such as automated CI) can branch on the hosted store.
+                FoundryCheckpointSaver(user_isolation=False) as checkpointer,
+            ):
+                graph = create_agent(
+                    model,
+                    system_prompt=(
+                        "You remember a single integer. Follow requests to set, "
+                        "add to, or recall it using this conversation's history. "
+                        "Reply with only the current integer."
+                    ),
+                    checkpointer=checkpointer,
+                )
+                await ResponsesHostServer(
+                    graph, enable_response_branching=True
+                ).run_async(port=int(os.environ.get("PORT", "8088")))
 
 
 if __name__ == "__main__":

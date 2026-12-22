@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 from langchain_azure_ai.agents.hosting import InvocationsHostServer
@@ -102,10 +102,7 @@ class CustomInvocationsHostTests(unittest.TestCase):
             )
         )
         module = _load_sample(self, module_name, state_root)
-        with patch.object(
-            module, "FoundryCheckpointSaver", return_value=InMemorySaver()
-        ):
-            graph = module._build_graph(model or _EchoContextModel())
+        graph = module._build_graph(model or _EchoContextModel(), InMemorySaver())
         host = module.LocationAwareInvocationsHostServer(graph)
         self.assertIsInstance(host, InvocationsHostServer)
         return module, host
@@ -311,6 +308,77 @@ class CustomInvocationsHostTests(unittest.TestCase):
             self.assertNotIn("fr-FR", default_turn.text)
             self.assertNotIn("Seattle, WA", default_turn.text)
 
+    def test_calculator_safe_arithmetic_and_bounds(self) -> None:
+        state_root = self.enterContext(tempfile.TemporaryDirectory())
+        module = _load_sample(self, "custom_invocations_calculator", state_root)
+
+        valid_cases = [
+            ("42 * 17", "714"),
+            ("  (10 + 5) * 2 - 4 / 2  ", "28.0"),
+            ("-7 + +3", "-4"),
+            ("17 // 5", "3"),
+            ("17 % 5", "2"),
+            ("2 ** 10", "1024"),
+        ]
+        for expression, expected in valid_cases:
+            with self.subTest(valid=expression):
+                self.assertEqual(
+                    module.calculator.invoke({"expression": expression}), expected
+                )
+
+        error_cases = [
+            "",
+            "   ",
+            "1" + "+1" * 60,
+            "__import__('os').system('echo hi')",
+            "(1).__class__",
+            "True + 1",
+            "'abc'",
+            "(-1) ** 0.5",
+            "1 / 0",
+            "1e309",
+            "2 ** 101",
+            "9 ** 9 ** 9",
+            "10 ** 16",
+        ]
+        for expression in error_cases:
+            with self.subTest(invalid=expression):
+                result = module.calculator.invoke({"expression": expression})
+                self.assertTrue(
+                    result.startswith("Error:"), f"{expression!r} -> {result!r}"
+                )
+
+    def test_build_chat_model_deployment_fallback(self) -> None:
+        state_root = self.enterContext(tempfile.TemporaryDirectory())
+        module = _load_sample(self, "custom_invocations_model", state_root)
+        credential = MagicMock()
+        endpoint = "https://example.services.ai.azure.com/api/projects/demo"
+
+        cases = [
+            ("unset", None, "gpt-5.4-mini"),
+            ("empty", "", "gpt-5.4-mini"),
+            ("whitespace", "   ", "gpt-5.4-mini"),
+            ("explicit", "custom-deployment", "custom-deployment"),
+        ]
+        for label, deployment_value, expected_model in cases:
+            with self.subTest(case=label):
+                env = {"FOUNDRY_PROJECT_ENDPOINT": endpoint}
+                if deployment_value is not None:
+                    env["AZURE_AI_MODEL_DEPLOYMENT_NAME"] = deployment_value
+                with (
+                    patch.dict(os.environ, env, clear=True),
+                    patch.object(module, "AzureAIOpenAIApiChatModel") as model_cls,
+                ):
+                    module._build_chat_model(credential)
+                    model_cls.assert_called_once_with(
+                        project_endpoint=endpoint,
+                        credential=credential,
+                        model=expected_model,
+                        use_responses_api=True,
+                        output_version="responses/v1",
+                        store=False,
+                    )
+
 
 class CustomInvocationsAsyncContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_middleware_resets_contextvars_and_isolates_concurrent_requests(
@@ -326,10 +394,7 @@ class CustomInvocationsAsyncContextTests(unittest.IsolatedAsyncioTestCase):
         module = _load_sample(self, "custom_invocations_async", state_root)
         barrier = asyncio.Event()
         model = _EchoContextModel(overlap_target=2, barrier=barrier)
-        with patch.object(
-            module, "FoundryCheckpointSaver", return_value=InMemorySaver()
-        ):
-            graph = module._build_graph(model)
+        graph = module._build_graph(model, InMemorySaver())
         host = module.LocationAwareInvocationsHostServer(graph)
 
         async with host.app.router.lifespan_context(host.app):
@@ -421,6 +486,84 @@ class CustomInvocationsAsyncContextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("celsius", resp_fr.text)
                 self.assertIn("Seattle, WA", resp_fr.text)
                 self.assertNotIn("en-US", resp_fr.text)
+
+    async def test_main_lifo_cleanup_on_success_and_failure(self) -> None:
+        state_root = self.enterContext(tempfile.TemporaryDirectory())
+        module = _load_sample(self, "custom_invocations_main_cleanup", state_root)
+
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                exits: list[str] = []
+                credential_scope = MagicMock()
+                credential_scope.__exit__.side_effect = (
+                    lambda *args: exits.append("credential") or False
+                )
+                credential = credential_scope.__enter__.return_value
+
+                model = MagicMock()
+                model.root_client = MagicMock()
+                model.root_client.__exit__.side_effect = (
+                    lambda *args: exits.append("root_client") or False
+                )
+                model.root_async_client = MagicMock()
+                model.root_async_client.__aenter__ = AsyncMock(
+                    return_value=model.root_async_client
+                )
+                model.root_async_client.__aexit__ = AsyncMock(
+                    side_effect=lambda *args: exits.append("root_async_client")
+                    or False
+                )
+
+                checkpoint_scope = MagicMock()
+                checkpoint_scope.__aenter__ = AsyncMock()
+                checkpoint_scope.__aexit__ = AsyncMock(
+                    side_effect=lambda *args: exits.append("checkpointer") or False
+                )
+                checkpointer = checkpoint_scope.__aenter__.return_value
+
+                graph = MagicMock()
+                host = MagicMock()
+                host.run_async = AsyncMock(
+                    side_effect=RuntimeError("server stopped") if failure else None
+                )
+
+                with (
+                    patch.dict(os.environ, {"PORT": "8091"}),
+                    patch.object(
+                        module, "DefaultAzureCredential", return_value=credential_scope
+                    ),
+                    patch.object(
+                        module, "_build_chat_model", return_value=model
+                    ) as build_model,
+                    patch.object(
+                        module, "FoundryCheckpointSaver", return_value=checkpoint_scope
+                    ) as checkpoint_factory,
+                    patch.object(
+                        module, "_build_graph", return_value=graph
+                    ) as build_graph,
+                    patch.object(
+                        module, "LocationAwareInvocationsHostServer", return_value=host
+                    ) as host_cls,
+                ):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "server stopped"):
+                            await module.main()
+                    else:
+                        await module.main()
+                    build_model.assert_called_once_with(credential)
+                    checkpoint_factory.assert_called_once_with(user_isolation=True)
+                    build_graph.assert_called_once_with(model, checkpointer)
+                    host_cls.assert_called_once_with(graph)
+                    host.run_async.assert_awaited_once_with(port=8091)
+                    self.assertEqual(
+                        exits,
+                        [
+                            "checkpointer",
+                            "root_async_client",
+                            "root_client",
+                            "credential",
+                        ],
+                    )
 
 
 if __name__ == "__main__":
