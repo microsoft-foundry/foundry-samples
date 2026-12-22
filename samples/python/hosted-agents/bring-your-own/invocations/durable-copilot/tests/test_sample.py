@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -27,7 +28,6 @@ class FakeSession:
     """Orders a send's response and later events like the SDK reader thread does."""
 
     def __init__(self, live, *, before=(), after=(), history=(), inventory=((),)):
-        self.session_id = live.session_id
         self.live = live
         self.before, self.after = list(before), list(after)
         self.history = list(history)
@@ -51,7 +51,7 @@ class FakeSession:
     async def list_tasks(self):
         tasks = self.inventory.pop(0) if len(self.inventory) > 1 else self.inventory[0]
         return SimpleNamespace(tasks=[
-            SimpleNamespace(id=t, status=TaskStatus.RUNNING) for t in tasks])
+            SimpleNamespace(id=t, status=TaskStatus.RUNNING, command=f"run {t}") for t in tasks])
 
     async def get_events(self):
         return self.history
@@ -59,26 +59,38 @@ class FakeSession:
 
 class SampleTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        main._sessions.clear()
+        main._live = None
         main._listeners.clear()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state_file = Path(tmp.name) / "turn.json"
+        patcher = patch.object(main, "STATE_FILE", self.state_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for name, value in (("POLL_SECONDS", 0.01), ("GRACE_SECONDS", 0.01)):
             patcher = patch.object(background, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def live(self, **session):
-        live = main.LiveSession("s1")
+        live = main.LiveSession()
         live.session = FakeSession(live, **session)
-        main._sessions["s1"] = live
+        main._live = live
         return live
 
     @staticmethod
     def context(entry_mode="fresh", prompt="hello"):
         return SimpleNamespace(
-            input={"session_id": "s1", "prompt": prompt}, entry_mode=entry_mode,
+            input={"prompt": prompt, "turn_id": "turn-1"}, entry_mode=entry_mode,
             shutdown=asyncio.Event(), cancel=asyncio.Event(),
             exit_for_recovery=AsyncMock(return_value="deferred"),
         )
+
+    def save_turn(self, turn_id="turn-1", background=()):
+        self.state_file.write_text(json.dumps({"turn_id": turn_id, "background": list(background)}))
+
+    def saved_turn(self):
+        return json.loads(self.state_file.read_text())
 
     async def run_turn(self, ctx, timeout=2):
         await asyncio.wait_for(main.copilot_turn._fn(ctx), timeout)
@@ -88,10 +100,11 @@ class TurnTests(SampleTestCase):
     async def test_turn_streams_events_and_ends_on_the_main_idle(self):
         live = self.live(after=[event(E.ASSISTANT_MESSAGE, content="hi"), event(E.SESSION_IDLE)])
         listener = asyncio.Queue()
-        main._listeners["s1"] = {listener}
+        main._listeners.add(listener)
         with self.assertLogs(main.logger, "INFO") as logs:
             await self.run_turn(self.context())
         self.assertEqual(live.session.sent, [("hello", "enqueue")])
+        self.assertEqual(self.saved_turn(), {"turn_id": "turn-1", "background": []})
         self.assertIn("durable-copilot: turn completed", "\n".join(logs.output))
         items = [listener.get_nowait() for _ in range(listener.qsize())]
         self.assertEqual(items, [{"type": "assistant.message"}, {"type": "session.idle"}, None])
@@ -120,6 +133,15 @@ class TurnTests(SampleTestCase):
         await self.run_turn(self.context())
         self.assertGreaterEqual(live.session.rpc.tasks.list.await_count, 3)
 
+    async def test_background_work_missed_by_the_inventory_still_gets_the_grace(self):
+        # A shell started and finished between reads; only its notification shows.
+        self.live(after=[event(E.SESSION_BACKGROUND_TASKS_CHANGED), event(E.SESSION_IDLE)])
+        with patch.object(background, "GRACE_SECONDS", 0.3):
+            task = asyncio.create_task(self.run_turn(self.context()))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done())
+            await task
+
     async def test_failed_inventory_read_never_ends_the_turn(self):
         live = self.live(after=[event(E.SESSION_IDLE)])
         live.session.rpc.tasks.list = AsyncMock(side_effect=RuntimeError("rpc down"))
@@ -129,27 +151,36 @@ class TurnTests(SampleTestCase):
         live.session.rpc.tasks.list = AsyncMock(return_value=SimpleNamespace(tasks=[]))
         await task
 
-    async def test_recovered_turn_does_not_resend_a_recorded_prompt(self):
-        answered = [event(E.USER_MESSAGE, content="hello"),
+    async def test_recovered_turn_does_not_resend_a_sent_prompt(self):
+        # The CLI tags the main agent's own prompt with a parent task id.
+        answered = [event(E.USER_MESSAGE, content="hello", parent_agent_task_id="task-1"),
                     event(E.ASSISTANT_MESSAGE, content="done", tool_requests=None)]
+        self.save_turn()
         live = self.live(history=answered)
         await self.run_turn(self.context(entry_mode="recovered"))
         self.assertEqual(live.session.sent, [])
 
-        live = self.live(history=[event(E.USER_MESSAGE, content="earlier")],
-                         after=[event(E.SESSION_IDLE)])
-        await self.run_turn(self.context(entry_mode="recovered"))
-        self.assertEqual(live.session.sent, [("hello", "enqueue")])
+    async def test_recovered_turn_sends_a_prompt_it_never_sent(self):
+        # An earlier turn with the same text was answered; this one never sent.
+        answered = [event(E.USER_MESSAGE, content="hello"),
+                    event(E.ASSISTANT_MESSAGE, content="done", tool_requests=None)]
+        for marker in (None, "earlier-turn"):
+            with self.subTest(marker=marker):
+                if marker:
+                    self.save_turn(marker)
+                live = self.live(history=answered, after=[event(E.SESSION_IDLE)])
+                await self.run_turn(self.context(entry_mode="recovered"))
+                self.assertEqual(live.session.sent, [("hello", "enqueue")])
 
-    async def test_recovered_turn_waits_for_unfinished_work(self):
+    async def test_recovered_turn_asks_copilot_to_continue_unfinished_work(self):
+        # A user message, not a resumed model call: models reject assistant prefill.
         in_progress = [event(E.USER_MESSAGE, content="hello"), event(E.TOOL_EXECUTION_START)]
-        live = self.live(history=in_progress)
-        task = asyncio.create_task(self.run_turn(self.context(entry_mode="recovered")))
-        await asyncio.sleep(0.05)
-        self.assertFalse(task.done())
-        live.receive(event(E.SESSION_IDLE))
-        await task
-        self.assertEqual(live.session.sent, [])
+        self.save_turn()
+        live = self.live(history=in_progress, after=[event(E.SESSION_IDLE)])
+        await self.run_turn(self.context(entry_mode="recovered"))
+        [(note, mode)] = live.session.sent
+        self.assertIn("restarted before this turn finished", note)
+        self.assertEqual(mode, "enqueue")
 
     async def test_shutdown_pauses_the_turn_for_recovery_without_aborting(self):
         live = self.live()
@@ -160,31 +191,96 @@ class TurnTests(SampleTestCase):
         self.assertEqual(await asyncio.wait_for(task, 2), "deferred")
         live.session.abort.assert_not_awaited()
 
-    async def test_a_session_error_fails_the_turn(self):
-        self.live(after=[event(E.SESSION_ERROR, message="model unavailable")])
+    async def test_background_work_stopped_by_a_restart_is_started_again(self):
+        # Before the restart: a detached shell runs after the main agent's reply.
+        self.live(after=[event(E.SESSION_IDLE)], inventory=[("shell-1",)])
+        ctx = self.context()
+        task = asyncio.create_task(main.copilot_turn._fn(ctx))
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.saved_turn()["background"], ["shell command: run shell-1"])
+        ctx.shutdown.set()
+        self.assertEqual(await asyncio.wait_for(task, 2), "deferred")
+
+        # After the restart the shell is gone; Copilot is asked to start it again.
+        answered = [event(E.USER_MESSAGE, content="hello"),
+                    event(E.ASSISTANT_MESSAGE, content="started", tool_requests=None)]
+        live = self.live(history=answered, after=[event(E.SESSION_IDLE)])
+        await self.run_turn(self.context(entry_mode="recovered"))
+        [(note, mode)] = live.session.sent
+        self.assertIn("shell command: run shell-1", note)
+        self.assertEqual(mode, "enqueue")
+        self.assertEqual(self.saved_turn()["background"], [])
+
+    async def test_shutdown_while_copilot_is_opening_pauses_for_recovery(self):
+        async def never_starts():
+            await asyncio.Future()
+
+        client = self.fake_client(start=never_starts)
+        ctx = self.context()
+        with patch.object(main, "CopilotClient", return_value=client), \
+                patch.dict(main.os.environ, {"GITHUB_TOKEN": "t"}):
+            task = asyncio.create_task(main.copilot_turn._fn(ctx))
+            await asyncio.sleep(0.05)
+            ctx.shutdown.set()
+            self.assertEqual(await asyncio.wait_for(task, 2), "deferred")
+        client.force_stop.assert_awaited_once()  # the half-open CLI is stopped
+
+    async def test_a_copilot_cli_that_exits_fails_the_turn_so_it_reopens(self):
+        # The CLI exiting sends no event; the next inventory poll notices it.
+        live = self.live(inventory=[()])
+        live.client = SimpleNamespace(force_stop=AsyncMock())
+        live.session.rpc.tasks.list = AsyncMock(
+            side_effect=[SimpleNamespace(tasks=[]), BrokenPipeError()])
+        with self.assertLogs(main.logger, "ERROR"), self.assertRaises(BrokenPipeError):
+            await self.run_turn(self.context())
+        self.assertIsNone(main._live)
+        live.client.force_stop.assert_awaited_once()
+
+    async def test_a_failed_turn_reopens_copilot_next_time(self):
+        live = self.live(after=[event(E.SESSION_ERROR, message="model unavailable")])
+        live.client = SimpleNamespace(force_stop=AsyncMock())
         with self.assertLogs(main.logger, "ERROR") as logs, self.assertRaises(RuntimeError):
             await self.run_turn(self.context())
         self.assertIn("durable-copilot: turn failed", "\n".join(logs.output))
+        live.client.force_stop.assert_awaited_once()
+        self.assertIsNone(main._live)
 
-    async def test_a_recovered_session_resumes_its_pending_work(self):
+    @staticmethod
+    def fake_client(**overrides):
         client = SimpleNamespace(
+            start=AsyncMock(), force_stop=AsyncMock(),
             get_session_metadata=AsyncMock(return_value=object()),
             resume_session=AsyncMock(return_value="session"),
             create_session=AsyncMock(),
         )
-        with patch.object(main, "_get_client", AsyncMock(return_value=client)):
-            await main.LiveSession("s1").open(recovered=True)
-        self.assertTrue(client.resume_session.await_args.kwargs["continue_pending_work"])
+        for name, value in overrides.items():
+            setattr(client, name, value)
+        return client
+
+    async def test_an_existing_session_is_resumed_from_home(self):
+        client = self.fake_client()
+        with patch.object(main, "CopilotClient", return_value=client), \
+                patch.dict(main.os.environ, {"GITHUB_TOKEN": "t"}):
+            await main.LiveSession().open()
+        self.assertEqual(client.resume_session.await_args.args, (main.SESSION_ID,))
+        self.assertNotIn("continue_pending_work", client.resume_session.await_args.kwargs)
         client.create_session.assert_not_awaited()
 
     async def test_a_session_that_cannot_open_still_ends_the_stream(self):
-        listener = asyncio.Queue()
-        main._listeners["s1"] = {listener}
-        with patch.object(main, "_get_client", AsyncMock(side_effect=RuntimeError("no CLI"))), \
-                self.assertLogs(main.logger, "ERROR"), self.assertRaises(RuntimeError):
-            await self.run_turn(self.context())
-        self.assertEqual(listener.get_nowait(), {"type": "error", "message": "no CLI"})
-        self.assertIsNone(listener.get_nowait())
+        for failing in ("start", "get_session_metadata"):
+            with self.subTest(failing=failing):
+                listener = asyncio.Queue()
+                main._listeners.add(listener)
+                client = self.fake_client(**{failing: AsyncMock(side_effect=RuntimeError("no CLI"))})
+                with patch.object(main, "CopilotClient", return_value=client), \
+                        patch.dict(main.os.environ, {"GITHUB_TOKEN": "t"}), \
+                        self.assertLogs(main.logger, "ERROR"), self.assertRaises(RuntimeError):
+                    await self.run_turn(self.context())
+                self.assertEqual(listener.get_nowait(), {"type": "error", "message": "no CLI"})
+                self.assertIsNone(listener.get_nowait())
+                client.force_stop.assert_awaited_once()  # no leaked Copilot CLI
+                self.assertIsNone(main._live)
+                main._listeners.clear()
 
 
 class HttpTests(SampleTestCase):
@@ -216,8 +312,6 @@ class HttpTests(SampleTestCase):
              "query_string": b"", "headers": []},
             receive,
         )
-        request.state.session_id = "s1"
-        request.state.invocation_id = "inv"
         return request
 
     async def test_a_prompt_starts_a_durable_turn(self):
@@ -227,8 +321,9 @@ class HttpTests(SampleTestCase):
                 response = await main.handle_invoke(self.request(body))
                 self.assertEqual(response.media_type, "text/event-stream")
                 self.assertEqual((await self.first_chunk(response))["type"], "turn.started")
-                self.assertEqual(start.await_args.kwargs["task_id"], "copilot-s1")
+                self.assertEqual(start.await_args.kwargs["task_id"], "copilot")
                 self.assertEqual(start.await_args.kwargs["input"]["prompt"], "hello")
+                self.assertTrue(start.await_args.kwargs["input"]["turn_id"])
 
     async def test_invalid_input_is_rejected(self):
         for body in ({"input": ""}, 42, {"text": "hi"}):
@@ -245,16 +340,16 @@ class HttpTests(SampleTestCase):
         start.assert_not_awaited()
 
     async def test_a_turn_that_is_starting_elsewhere_returns_409(self):
-        conflict = main.TaskConflictError("copilot-s1", "in_progress")
+        conflict = main.TaskConflictError("copilot", "in_progress")
         with patch.object(main.copilot_turn, "start", AsyncMock(side_effect=conflict)):
             response = await main.handle_invoke(self.request("hello"))
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(main._listeners["s1"], set())
+        self.assertEqual(main._listeners, set())
 
     async def test_the_turns_events_are_streamed(self):
         async def start(**_kwargs):
-            main._broadcast("s1", {"type": "assistant.message"})
-            main._broadcast("s1", None)
+            main._broadcast({"type": "assistant.message"})
+            main._broadcast(None)
 
         with patch.object(main.copilot_turn, "start", side_effect=start):
             response = await main.handle_invoke(self.request("hello"))
@@ -263,7 +358,7 @@ class HttpTests(SampleTestCase):
         self.assertIn('"turn.started"', started)
         self.assertEqual(event_line, 'data: {"type": "assistant.message"}')
         self.assertTrue(done.startswith("event: done"))
-        self.assertEqual(main._listeners["s1"], set())
+        self.assertEqual(main._listeners, set())
 
 
 if __name__ == "__main__":

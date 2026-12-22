@@ -11,6 +11,7 @@ import asyncio
 import logging
 from typing import Any
 
+from copilot._jsonrpc import ProcessExitedError
 from copilot.rpc import TaskStatus
 from copilot.session_events import SessionEventType
 
@@ -30,13 +31,12 @@ _NEW_MAIN_TURN = {
 
 
 def is_main_event(event: Any) -> bool:
-    """Events from subagents carry an agent or parent id; the main agent's don't."""
-    data = getattr(event, "data", None)
-    return not (
-        getattr(event, "agent_id", None)
-        or getattr(data, "parent_tool_call_id", None)
-        or getattr(data, "parent_agent_task_id", None)
-    )
+    """Subagent events carry an ``agent_id``; the main agent's don't.
+
+    ``data.parent_agent_task_id`` is not a subagent marker: the main agent's
+    own ``user.message`` carries it too.
+    """
+    return not getattr(event, "agent_id", None)
 
 
 class BackgroundWork:
@@ -46,7 +46,8 @@ class BackgroundWork:
         self.idle = False
         self.unacked_sends = 0
         self.subagents: set[str] = set()
-        self.running: set[str] = set()
+        # Running subagents and shells: task id -> what it is, for a restart.
+        self.running: dict[str, str] = {}
         self.saw_background = False
         self.inventory_ok = True
         self.refresh_needed = True
@@ -78,6 +79,8 @@ class BackgroundWork:
                 self.subagents.discard(str(event.data.tool_call_id))
                 self.refresh_needed = True
             elif kind == SessionEventType.SESSION_BACKGROUND_TASKS_CHANGED:
+                # Work may have started and finished between inventory reads.
+                self.saw_background = True
                 self.refresh_needed = True
         self._idle_since = None
 
@@ -88,12 +91,19 @@ class BackgroundWork:
             async with asyncio.timeout(POLL_SECONDS):
                 await session.rpc.tasks.refresh()
                 listed = await session.rpc.tasks.list()
+        except TimeoutError:
+            self.inventory_ok = False  # slow, not gone; keep the last known work
+            return
+        except (ProcessExitedError, OSError):
+            raise  # the Copilot CLI is gone; fail the turn so the next one reopens it
         except Exception:
             # Keep the last known work; never treat a failed read as "nothing running".
             logger.warning("Could not read Copilot background tasks", exc_info=True)
             self.inventory_ok = False
             return
-        self.running = {str(t.id) for t in listed.tasks if t.status == TaskStatus.RUNNING}
+        self.running = {
+            str(t.id): describe(t) for t in listed.tasks if t.status == TaskStatus.RUNNING
+        }
         self.saw_background = self.saw_background or bool(self.running)
         self.inventory_ok = True
 
@@ -109,14 +119,24 @@ class BackgroundWork:
             self._idle_since = now
         return now - self._idle_since >= GRACE_SECONDS
 
-    def wait_seconds(self) -> float | None:
-        """How long to wait for the next event before checking the inventory again."""
+    def wait_seconds(self) -> float:
+        """How long to wait for the next event before checking the inventory again.
+
+        Polling also notices a Copilot CLI that exited, which sends no event.
+        """
         if self._idle_since is not None:
             elapsed = asyncio.get_running_loop().time() - self._idle_since
             return max(0.0, GRACE_SECONDS - elapsed)
-        if self.saw_background or not self.inventory_ok:
-            return POLL_SECONDS
-        return None
+        return POLL_SECONDS
+
+
+def describe(task: Any) -> str:
+    """A shell's command, or a subagent's type and description."""
+    command = getattr(task, "command", None)
+    if command:
+        return f"shell command: {command}"
+    kind = getattr(task, "agent_type", None) or "subagent"
+    return f"{kind} subagent: {getattr(task, 'description', None) or task.id}"
 
 
 def recorded_turn(history: list[Any], prompt: str) -> bool | None:

@@ -23,18 +23,21 @@ again after a restart.
 | Capability | How it works |
 |---|---|
 | **Survives the idle timeout** | A running task keeps its lease, and the platform keeps the session alive while a task holds a lease. The client can disconnect. |
-| **Subagents and shells are durable** | A turn ends only when the main agent is idle **and** Copilot's background-task inventory (`session.rpc.tasks.list()`) has no running subagents or shell commands. |
-| **Resumes after a restart** | On shutdown the task calls `ctx.exit_for_recovery()`. On the next start it re-enters as `recovered`, resumes the Copilot session with `continue_pending_work=True`, and sends the prompt again only if Copilot never recorded it. |
+| **Waits for subagents and shells** | A turn ends only when the main agent is idle **and** Copilot's background-task inventory (`session.rpc.tasks.list()`) has no running subagents or shell commands. |
+| **Resumes after a restart** | On shutdown the task calls `ctx.exit_for_recovery()`. On the next start it re-enters as `recovered` and resumes the Copilot session from disk. If Copilot never recorded the prompt, the turn sends it again; if Copilot had not finished, the turn tells it to continue. |
+| **Restarts background work** | A restart stops running subagents and shell processes, and Copilot doesn't restart them by itself. The turn keeps a list of them on disk; after a restart it tells Copilot what was stopped, and Copilot starts it again. |
 | **Native steering** | A message sent while a turn runs goes to Copilot with `send(mode="immediate")`. |
 
-There is no extra storage: Copilot keeps its sessions in its default store
-under `$HOME`, which is the agent's persistent data disk.
+Copilot keeps its sessions in its default store under `$HOME`, which is the
+agent's persistent data disk. The sample adds one small file there,
+`.durable-copilot-turn.json`: the current turn's id and its running background
+work.
 
 ## How it works
 
 ```
 POST /invocations ──► turn running here?  yes: session.send(prompt, mode="immediate")
-                                          no:  copilot_turn.start(task_id="copilot-<session>")
+                                          no:  copilot_turn.start(task_id="copilot")
                                                     │
                       @multi_turn_task copilot_turn ▼
                         create / resume the Copilot session (from $HOME)
@@ -42,11 +45,14 @@ POST /invocations ──► turn running here?  yes: session.send(prompt, mode="
                         stream events until: main agent idle
                                              + no running subagents or shells
                         shutdown → exit_for_recovery()  ·  restart → recovered
+                        recovered, unfinished or with stopped background work
+                                → tell Copilot to continue and restart that work
 ```
 
 - `main.py` is the github-copilot sample plus `copilot_turn`.
 - `background.py` decides when a turn is really finished.
-- One Copilot session per Foundry session.
+- Each hosted container serves one session. The Copilot session and the task
+  both use the platform's `FOUNDRY_AGENT_SESSION_ID`.
 
 ## Prerequisites
 
@@ -64,6 +70,7 @@ POST /invocations ──► turn running here?  yes: session.send(prompt, mode="
 | `FOUNDRY_PROJECT_ENDPOINT` | Foundry model | Set automatically when hosted; set it in `.env` for local runs. |
 | `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Foundry model | Model deployment name. |
 | `GITHUB_TOKEN` | GitHub model | Used when no Foundry model is configured. |
+| `FOUNDRY_AGENT_SESSION_ID` | No | Set by the platform when hosted. Locally it defaults to `local`. |
 
 ## Option 1: Azure Developer CLI (`azd`)
 
@@ -88,13 +95,10 @@ uv run --frozen python main.py
 
 ## Try it
 
-Locally, pass the same `agent_session_id` on every request. On Foundry, the
-platform supplies the session.
-
 ### 1. Start a turn and stream it
 
 ```bash
-curl -N -X POST "http://localhost:8088/invocations?agent_session_id=demo" \
+curl -N -X POST "http://localhost:8088/invocations" \
   -H "Content-Type: application/json" \
   -d '"Start a background shell that counts to 60 slowly, then report the result."'
 ```
@@ -106,10 +110,10 @@ work have finished. If the client disconnects, the turn keeps running.
 
 ### 2. Steer it
 
-While the turn runs, send another message to the same session:
+While the turn runs, send another message:
 
 ```bash
-curl -X POST "http://localhost:8088/invocations?agent_session_id=demo" \
+curl -N -X POST "http://localhost:8088/invocations" \
   -H "Content-Type: application/json" -d '"Count to 30 instead."'
 ```
 
@@ -118,15 +122,15 @@ running turn, which Copilot redirects.
 
 ### 3. Stop and resume
 
-Stop the agent with `Ctrl+C` while a turn is running, as the platform does at
-the idle timeout. The turn exits for recovery. Start the agent again: the
-framework re-enters the turn as `recovered`, and Copilot continues the pending
-work from its session on disk. The log shows
-`durable-copilot: turn paused for recovery` and later
-`durable-copilot: turn completed`.
+While the background shell from step 1 runs, stop the agent with `Ctrl+C`, as
+the platform does when it stops a container. The log shows
+`durable-copilot: turn paused for recovery`. Start the agent again: the
+framework re-enters the turn as `recovered`, the turn tells Copilot that the
+shell was stopped, Copilot starts it again, and the turn completes when it
+finishes. A hard crash recovers the same way.
 
-Recovery can repeat a tool call that was interrupted, so make external actions
-idempotent.
+Restarted work begins again from the start, and an interrupted tool call can
+run again, so make external actions idempotent.
 
 ## Run the tests
 
@@ -137,8 +141,7 @@ uv run --frozen --project src/durable-copilot python -m unittest discover -s tes
 ## Troubleshooting
 
 - **`503`**: set a Foundry model or `GITHUB_TOKEN` in `.env`.
-- **`409` "starting or finishing"**: a turn for the session is starting, finishing,
-  or running on another replica; retry.
+- **`409` "starting or finishing"**: a turn is starting or finishing; retry.
 - **A message right after a restart is not answered**: the first request can
   resume the interrupted turn instead; send the message again once it finishes.
 - **Windows: `unable to open database file`**: keep `AGENTSERVER_STATE_ROOT`

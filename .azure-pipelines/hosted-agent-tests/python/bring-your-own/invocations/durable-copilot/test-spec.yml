@@ -10,15 +10,11 @@ tests:
       - input:
           input: In one sentence, what is a hosted agent?
         assertions:
-          # The reply streams the durable turn: it starts this session's task,
-          # streams Copilot's events, and ends only when the turn has finished.
+          # The reply streams the durable turn: it starts the task, streams
+          # Copilot's events, and ends only when the turn has finished.
           - source: raw
             type: regex
             value: '"type"\s*:\s*"turn\.started"'
-            min_matches: 1
-          - source: raw
-            type: regex
-            value: '"task_id"\s*:\s*"copilot-'
             min_matches: 1
           - source: raw
             type: contains

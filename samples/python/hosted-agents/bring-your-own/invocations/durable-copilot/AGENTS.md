@@ -7,13 +7,18 @@ durable with one resilient `@multi_turn_task` from `azure-ai-agentserver-core`:
 
 - **GitHub Copilot SDK** (`github-copilot-sdk`): the agent brain, with its own
   session store under `$HOME`, native steering (`send(mode="immediate")`), and
-  `resume_session(continue_pending_work=True)`.
+  `resume_session`.
 - **Resilient task**: each turn runs in `copilot_turn`. It keeps the session alive
   past the idle timeout, exits for recovery on shutdown, and re-enters as
   `recovered` after a restart. A turn ends only when the main agent is idle and no
-  subagents or background shells are running.
+  subagents or background shells are running. A restart stops those processes,
+  so the turn records them in `~/.durable-copilot-turn.json` and, after a
+  restart, sends Copilot a message to continue and start them again. (Don't use
+  `continue_pending_work`: it resumes the model call mid-reply, which models
+  that reject assistant prefill fail.)
 
-Keep the sample simple. It adds no storage of its own.
+Keep the sample simple. Copilot's own session store under `$HOME` is the
+durable state; the sample adds only that one small file.
 
 ## Key files
 
