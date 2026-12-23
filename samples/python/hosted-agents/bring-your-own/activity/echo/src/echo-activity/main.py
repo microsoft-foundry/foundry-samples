@@ -36,7 +36,7 @@ async def on_message(context, state):
     user_text = (context.activity.text or "").strip()
 
     if user_text:
-        reply = f"Echo : {user_text}"
+        reply = f"Echo: {user_text}"
         # Outbound delivery goes to the Bot Connector (serviceUrl). Guard it so a
         # transient delivery failure is logged instead of surfacing as a 500 on
         # the inbound webhook (which would make the Bot Connector retry).

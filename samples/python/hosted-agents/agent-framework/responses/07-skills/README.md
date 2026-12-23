@@ -14,7 +14,7 @@ See [main.py](src/agent-framework-agent-with-skills-responses/main.py) for the f
 
 ### Skills
 
-The sample creates a `SkillsProvider` pointed at the local [skills](skills/) directory:
+The sample creates a `SkillsProvider` pointed at the local [skills](src/agent-framework-agent-with-skills-responses/skills/) directory:
 
 ```python
 skills_provider = SkillsProvider(
@@ -23,7 +23,7 @@ skills_provider = SkillsProvider(
 )
 ```
 
-Agent Framework discovers the [travel-guide](skills/travel-guide/) skill from its `SKILL.md` file and advertises it to the model. When the user asks for a travel guide, the model can load the skill instructions and run `scripts/create_travel_guide.py` through the configured script runner.
+Agent Framework discovers the [travel-guide](src/agent-framework-agent-with-skills-responses/skills/travel-guide/) skill from its `SKILL.md` file and advertises it to the model. When the user asks for a travel guide, the model can load the skill instructions and run `scripts/create_travel_guide.py` through the configured script runner.
 
 ### Agent Hosting
 
@@ -107,12 +107,13 @@ azd ai agent invoke "Create a colorful 3-day PDF travel guide for Lisbon focused
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
-   uv sync --frozen
+  cd src/agent-framework-agent-with-skills-responses
+  uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-with-skills-responses/.venv`.
 
 ### Run and debug the agent
 

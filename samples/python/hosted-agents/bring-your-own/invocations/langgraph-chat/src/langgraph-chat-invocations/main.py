@@ -20,7 +20,7 @@ Conversation state: Uses an in-memory session store keyed by
 
 Required environment variables:
     FOUNDRY_PROJECT_ENDPOINT:    Foundry project endpoint
-    AZURE_AI_MODEL_DEPLOYMENT_NAME:  Model deployment name (default: gpt-4o)
+    AZURE_AI_MODEL_DEPLOYMENT_NAME:  Model deployment name (required)
 
 Usage::
 
@@ -65,7 +65,7 @@ if not os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING"):
     logger.warning(
         "APPLICATIONINSIGHTS_CONNECTION_STRING not set — traces will not be sent to "
         "Application Insights. Set it to enable local telemetry. "
-        "(This variable is auto-injected in hosted Foundry containers — do not declare it in agent.manifest.yaml.)"
+        "(This variable is auto-injected in hosted Foundry containers — do not declare it in azure.yaml.)"
     )
 
 
@@ -82,7 +82,7 @@ AZURE_AI_MODEL_DEPLOYMENT_NAME = os.environ.get(
 if not AZURE_AI_MODEL_DEPLOYMENT_NAME:
     raise EnvironmentError(
         "AZURE_AI_MODEL_DEPLOYMENT_NAME environment variable is not set. "
-        "Set it to your model deployment name as declared in agent.manifest.yaml."
+        "Set it to your model deployment name as declared in azure.yaml."
     )
 
 

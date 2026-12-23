@@ -90,6 +90,7 @@ Press **F5**. The agent starts and Agent Inspector opens automatically.
 For a manual run, copy `.env.example` to `.env`, fill in the values, then run:
 
 ```bash
+cd src/steering
 dotnet restore
 dotnet run
 ```

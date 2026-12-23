@@ -182,7 +182,7 @@ azd ai agent init \
   --no-prompt
 ```
 
-`azd` downloads the sample into `src/pipecat-ws-server-azd/`, adopts its `azure.yaml`, and seeds an env file under `.azure/<env-name>/.env`.
+`azd` downloads the sample into `src/pipecat-ws-server/`, adopts its `azure.yaml`, and seeds an env file under `.azure/<env-name>/.env`.
 
 > [!NOTE]
 > Omit `-p` to let `azd provision` create a new Foundry project for you.
@@ -225,7 +225,7 @@ azd env set AZURE_LLM_MODEL           gpt-4o-mini
 ### 5. Deploy
 
 ```bash
-azd deploy pipecat-ws-server-azd
+azd deploy pipecat-ws-server
 ```
 
 `azd` performs an ACR remote build, pushes the image, and registers the new agent version in Foundry. On success it prints an Agent playground URL.
@@ -233,7 +233,7 @@ azd deploy pipecat-ws-server-azd
 To stream logs from the running container:
 
 ```bash
-azd ai agent monitor pipecat-ws-server-azd --follow
+azd ai agent monitor pipecat-ws-server --follow
 ```
 
 ---

@@ -240,12 +240,13 @@ azd ai agent invoke "What is your return policy?"
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
+  cd src/agent-framework-agent-azure-search-rag-responses
   uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-azure-search-rag-responses/.venv`.
 
 ### Run and debug the agent
 

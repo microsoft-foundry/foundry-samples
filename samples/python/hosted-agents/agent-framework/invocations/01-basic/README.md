@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent hosted 
 
 ### Model Integration
 
-The agent uses `FoundryChatClient` from the Agent Framework to create a Responses client from the project endpoint and model deployment. When a request arrives, the handler looks up (or creates) a session by `session_id`, runs the agent with the user message and session context, and returns the reply. The agent supports both streaming (SSE events) and non-streaming (JSON) response modes.
+The agent uses `FoundryChatClient` from the Agent Framework to create a Responses client from the project endpoint and model deployment. When a request arrives, the handler looks up (or creates) a session by `session_id`, runs the agent with the user message and session context, and returns the reply. The agent supports streaming and non-streaming response modes. With `"stream": true`, the reply is streamed as raw text chunks (Content-Type `text/event-stream`, without `data:` framing); otherwise it's returned as JSON (`{"response": "..."}`).
 
 See [main.py](src/agent-framework-agent-basic-invocations/main.py) for the full implementation.
 
@@ -64,7 +64,7 @@ In a separate terminal, from the project directory. The Invocations protocol use
 azd ai agent invoke --local '{"message": "Hi"}'
 ```
 
-For multi-turn conversations:
+For multi-turn conversations, reuse the same session. If you call the local endpoint directly, pass the same `agent_session_id` query parameter on every request (for example, `POST http://localhost:8088/invocations?agent_session_id=my-session`); without it, each request starts a new session with no history:
 
 ```bash
 azd ai agent invoke --local '{"message": "How are you?"}'
@@ -96,12 +96,13 @@ azd ai agent invoke '{"message": "Hi"}'
 
 ### Set up the Python virtual environment
 
-- Create and synchronize the locked environment:
+- From the sample root, create and synchronize the locked environment:
 
   ```bash
-   uv sync --frozen
+  cd src/agent-framework-agent-basic-invocations
+  uv sync --frozen
   ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
+- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select `src/agent-framework-agent-basic-invocations/.venv`.
 
 ### Run and debug the agent
 

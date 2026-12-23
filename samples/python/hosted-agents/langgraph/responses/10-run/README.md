@@ -137,6 +137,8 @@ azd deploy
 - In VS Code, select `src/langgraph-run-responses/.venv` as the Python interpreter.
 ### Run locally
 
+From the sample root:
+
 ```bash
 cd src/langgraph-run-responses
 uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses

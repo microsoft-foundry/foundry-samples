@@ -155,6 +155,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 1. Restore dependencies:
 
    ```bash
+   cd src/file-tools
    dotnet restore
    ```
 
@@ -186,7 +187,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ## Adding more bundled files
 
-Drop additional text files into [`resources/`](./resources/). The csproj `<Content Include="resources\**\*" CopyToOutputDirectory="PreserveNewest" />` rule picks them up on the next `dotnet build` / `docker build`.
+Drop additional text files into [`resources/`](./src/file-tools/resources/). The csproj `<Content Include="resources\**\*" CopyToOutputDirectory="PreserveNewest" />` rule picks them up on the next `dotnet build` / `docker build`.
 
 ## Troubleshooting
 

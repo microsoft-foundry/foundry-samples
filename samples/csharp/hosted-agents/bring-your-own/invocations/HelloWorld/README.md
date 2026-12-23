@@ -156,6 +156,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 1. Restore dependencies:
 
    ```bash
+   cd src/hello-world-dotnet-invocations
    dotnet restore
    ```
 

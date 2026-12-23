@@ -19,7 +19,7 @@ This pattern is useful for workflows where an AI agent should **not act autonomo
 ```
 
 1. **Submit a task** via `POST /invocations` — the agent calls Azure OpenAI to generate a proposal and returns it with status `awaiting_approval`.
-2. **The agent pauses** — the proposal is saved in memory, and the human can return at any time (minutes, hours, or days later).
+2. **The agent pauses** — the proposal is saved to a JSON file in `$HOME`, and the human can return at any time (minutes, hours, or days later).
 3. **Respond with a decision** via another `POST /invocations` using the same `agent_session_id`:
    - `approve` — the agent marks the proposal as final and returns it.
    - `revise` (with feedback) — the agent generates an improved proposal incorporating the feedback.

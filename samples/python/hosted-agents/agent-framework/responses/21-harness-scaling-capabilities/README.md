@@ -176,9 +176,10 @@ azd ai agent invoke "Value MSFT for me."
 
 ### Set up the Python virtual environment
 
-- Install the locked dependencies, then select the generated `.venv` in VS Code:
+- From the sample root, install the locked dependencies, then select `src/harness-scaling-capabilities-responses/.venv` in VS Code:
 
   ```bash
+  cd src/harness-scaling-capabilities-responses
   uv sync --frozen
   ```
 
