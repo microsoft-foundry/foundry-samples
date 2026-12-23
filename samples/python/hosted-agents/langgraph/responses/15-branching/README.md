@@ -114,7 +114,7 @@ hosted stores retain their original isolation setting).
   walkthrough below reuses that project and deployment (`azure.yaml` also
   declares a `gpt-5.4-mini` deployment for `azd provision` if you provision a
   new project instead).
-- **Python 3.13** and **[uv 0.11.7](https://docs.astral.sh/uv/getting-started/installation/)**,
+- **Python 3.14** and **[uv 0.11.7](https://docs.astral.sh/uv/getting-started/installation/)**,
   matching the hosted runtime and dependency-policy tooling.
 - The project's HTTPS endpoint, its full ARM resource ID for deployment, and
   the model's **deployment name**. This sample uses `gpt-5.4-mini` throughout;
@@ -148,7 +148,7 @@ From this sample's root directory, containing `azure.yaml`, install the
 locked Python environment and configure an azd environment:
 
 ```bash
-uv sync --project src/langgraph-branching --frozen --python 3.13
+uv sync --project src/langgraph-branching --frozen --python 3.14
 cp src/langgraph-branching/.env.example src/langgraph-branching/.env
 azd env new branching-demo --subscription <subscription-id> --location <project-region>
 azd env set AZURE_AI_PROJECT_ID "<project-resource-id>"
@@ -195,7 +195,7 @@ azd deploy
 azd ai agent show
 ```
 
-The [azure.yaml](azure.yaml) uses direct-code deployment with Python 3.13
+The [azure.yaml](azure.yaml) uses direct-code deployment with Python 3.14
 and remote dependency resolution; Docker and a container registry are not
 required. Runtime dependencies are declared in
 [pyproject.toml](src/langgraph-branching/pyproject.toml) and fully pinned in
@@ -234,7 +234,7 @@ From the VS Code terminal:
 
 ```bash
 cd src/langgraph-branching
-uv sync --frozen --python 3.13
+uv sync --frozen --python 3.14
 cp .env.example .env
 az login
 ```
@@ -270,7 +270,7 @@ configuration local.
 
 1. Open the Command Palette and run **Foundry Toolkit: Deploy Hosted Agent**.
 2. Select your existing Foundry project and choose **Code** deployment.
-3. Confirm the source directory, Python 3.13 runtime, `main.py` entry point,
+3. Confirm the source directory, Python 3.14 runtime, `main.py` entry point,
   and `gpt-5.4-mini` model deployment name before deploying.
 
 Use the [deployed-agent client](#invoke-the-deployed-agent) to run the

@@ -28,7 +28,7 @@ storage backend that satisfies the contracts for on-prem deployments.
 
 ## Prerequisites
 
-- **Python 3.13** for local development to match the hosted runtime declared in
+- **Python 3.14** for local development to match the hosted runtime declared in
   [azure.yaml](azure.yaml).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`.
@@ -65,7 +65,7 @@ regenerate the pinned artifact in the same change.
 ### Option 1: Foundry Hosted Agents
 
 The sample uses **direct code deployment**:
-[azure.yaml](azure.yaml) declares `codeConfiguration` with the Python 3.13
+[azure.yaml](azure.yaml) declares `codeConfiguration` with the Python 3.14
 runtime and `main.py` entry point under `src/custom-store`. Foundry builds the
 runtime from that source directory and its committed dependencies; a Dockerfile
 is not required.

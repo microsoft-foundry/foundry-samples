@@ -72,7 +72,7 @@ with `az login` during local development.
 
 #### Prerequisites
 
-1. **Python version declared by the selected runtime's `pyproject.toml`**
+1. **Python 3.14**
 
 2. **uv 0.11.7 or later**
    - [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and verify it is available on `PATH`: `uv --version`
@@ -135,6 +135,10 @@ $env:AZURE_AI_MODEL_DEPLOYMENT_NAME="<your-model-deployment-name>"
 
 #### Running the Agent Host
 
+If the sample has a `.venv` from an earlier Python version, run
+`uv sync --frozen --python 3.14` in the directory containing the sample's
+`pyproject.toml` before starting the host.
+
 ```bash
 azd ai agent run
 ```
@@ -170,7 +174,7 @@ Or in PowerShell:
 1. An existing Foundry project
 2. A deployed model in your Foundry project
 3. Azure CLI installed and authenticated
-4. Python version declared by the selected runtime's `pyproject.toml`
+4. Python 3.14
 
 #### Running the Agent Host with uv
 
