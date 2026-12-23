@@ -179,7 +179,7 @@ See [`langgraph/README.md`](langgraph/) for the full list and the local-run guid
 | **[Workflows](langgraph/responses/05-workflows/)**                      | Custom `StateGraph` chaining three specialized LLM nodes — slogan writer, legal reviewer, formatter — each seeing only the prior agent's output. |
 | **[Files](langgraph/responses/06-files/)**                              | LangGraph agent with local filesystem tools and a Foundry-Toolbox `code_interpreter` for session-uploaded files.                       |
 | **[Human-in-the-Loop](langgraph/responses/07-human-in-the-loop/)**      | `StateGraph` that drafts a proposal and pauses for approval via `langgraph.types.interrupt`, serialized as `mcp_approval_request` + `function_call`. |
-| **[Observability](langgraph/responses/08-observability/)**              | GenAI OpenTelemetry tracing enabled with `enable_auto_tracing()` — spans, metrics, and logs flow to Application Insights.              |
+| **[Observability](langgraph/responses/08-observability/)** | The stock `ResponsesHostServer` emits GenAI OpenTelemetry spans for agent runs, model calls, and tool executions. Configure export to send them to Application Insights. |
 | **[Middleware](langgraph/responses/14-middleware/)** | Standard LangChain `create_agent` with built-in human-review middleware and a custom `@before_model` hook, hosted on Foundry. |
 
 ### Invocations protocol

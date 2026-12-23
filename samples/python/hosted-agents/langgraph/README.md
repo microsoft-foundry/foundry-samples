@@ -32,13 +32,14 @@ their existing configuration.
 | 5   | [Workflows](responses/05-workflows/)                                  | A custom `StateGraph` chaining three specialized LLM nodes — slogan writer, legal reviewer, formatter — each seeing only the previous agent's output.                                    |
 | 6   | [Files](responses/06-files/)                                          | A LangGraph agent with local filesystem tools and a Foundry-Toolbox `code_interpreter`, demonstrating session-uploaded file handling.                                                    |
 | 7   | [Human-in-the-Loop](responses/07-human-in-the-loop/)                  | A LangGraph `StateGraph` that drafts a proposal and pauses for human review via `langgraph.types.interrupt`, serialized as `mcp_approval_request` + `function_call` output items.        |
-| 8   | [Observability](responses/08-observability/)                          | A LangGraph agent with GenAI OpenTelemetry tracing enabled via `enable_auto_tracing()`, emitting spans, metrics, and logs to Application Insights.                                       |
+| 8   | [Observability](responses/08-observability/) | The stock `ResponsesHostServer` emits GenAI OpenTelemetry spans for agent runs, model calls, and tool executions. Configure export to send them to Application Insights. |
 | 9   | [Resilient](responses/09-resilient/)                                 | Resilient background Responses with durable checkpoints, recovery, cancellation, steering, and human approval.                                                                        |
 | 10  | [Run](responses/10-run/)                                              | A minimal configuration-driven LangGraph agent hosted over the Responses protocol with the `langchain_azure_ai.agents.hosting.run` entrypoint.                                         |
 | 11  | [Deep Agents](responses/11-deep-agents/)                              | A deep research agent with Toolbox tools, a Foundry-backed checkpointer, and Entra-authenticated report downloads in Azure Blob Storage. Uses the host class for async resource lifecycle management.                                               |
 | 12  | [Custom Host](responses/12-custom-host/)                              | Extends a multi-turn chat agent with a locale header and custom location messages using `ResponsesHostServer`.                                                                         |
 | 13  | [Custom Stores](responses/13-custom-store/)                          | Demonstrates implementing custom response and conversation-chain stores and wiring LangGraph checkpoints and long-term memory for Foundry-hosted or on-premises agents.              |
 | 14 | [Middleware](responses/14-middleware/) | Standard LangChain `create_agent` with built-in `HumanInTheLoopMiddleware` and a custom `@before_model` hook, using simulated email tools. |
+| 15 | [Branching](responses/15-branching/) | A checkpointed agent that demonstrates branching, rewind, and regeneration via `previous_response_id`. |
 
 [Middleware](responses/14-middleware/) adapts the
 [SDK middleware example at `ed7b1ee`](https://github.com/langchain-ai/langchain-azure/tree/ed7b1ee2d9b7b94ddaa3ae5d73317b6bc504952e/samples/hosting/langgraph-hosted-agents/responses/11_middleware)
@@ -216,7 +217,9 @@ From the sample's source directory, run the protocol selected by its `azure.yaml
 uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses
 ```
 
-The resilient Invocations, deep-agent, and custom-host exceptions use `uv run --no-sync python main.py` because they configure unsupported host behavior or manage resources for the server lifetime.
+Resilient Invocations, Deep Agents, both Custom Host samples, Custom Stores,
+Middleware, and Branching use direct `main.py` entrypoints. Follow the local
+run instructions in each sample's README.
 
 Right now, the agent host should be running on `http://localhost:8088`
 
