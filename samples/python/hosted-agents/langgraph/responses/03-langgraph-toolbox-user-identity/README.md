@@ -98,9 +98,10 @@ python -m pip install uv
 uv sync --frozen
 ```
 
-Set `FOUNDRY_PROJECT_ENDPOINT`, `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and
-`TOOLBOX_NAME` in `.env`. The project must already contain the connections and
-toolbox declared by the sample; running `azd provision` creates them.
+Set `FOUNDRY_PROJECT_ENDPOINT` and `TOOLBOX_NAME` in `.env`. Set
+`AZURE_AI_MODEL_DEPLOYMENT_NAME` if your project uses a different model deployment.
+The project must already contain the connections and toolbox declared by the sample.
+Running `azd provision` creates them.
 
 Start the server:
 
@@ -139,7 +140,7 @@ retry the request.
 | Variable | Description |
 | --- | --- |
 | `FOUNDRY_PROJECT_ENDPOINT` | Foundry project endpoint; injected in hosted containers. |
-| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Chat model deployment name. |
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Optional chat model deployment name. Defaults to `gpt-5.4-mini`. |
 | `TOOLBOX_NAME` | Foundry Toolbox name; defaults to `langgraph-toolbox-user-identity-tools` through `azure.yaml`. |
 | `PORT` | Local listening port; defaults to `8088`. |
 
