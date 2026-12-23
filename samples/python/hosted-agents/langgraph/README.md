@@ -211,11 +211,16 @@ cd foundry-samples/samples/python/hosted-agents/langgraph
 
 #### Running the Agent Host
 
-From the sample's source directory, run the protocol selected by its `azure.yaml`:
+From the sample's source directory, run the protocol selected by its `azure.yaml`.
+For a basic Responses sample:
 
 ```bash
 uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses
 ```
+
+For recovery and steering, use the
+[full Resilient Responses startup command](responses/09-resilient/README.md#option-2-vs-code-foundry-toolkit),
+which enables both options.
 
 Resilient Invocations, Deep Agents, both Custom Host samples, Custom Stores,
 Middleware, and Branching use direct `main.py` entrypoints. Follow the local
