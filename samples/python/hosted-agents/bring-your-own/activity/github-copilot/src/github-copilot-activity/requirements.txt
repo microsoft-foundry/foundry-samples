@@ -8,7 +8,7 @@ anyio==4.16.0
 asgiref==3.13.0
 attrs==26.1.0
 azure-ai-agentserver-activity==1.0.0
-azure-ai-agentserver-core==2.3.0
+azure-ai-agentserver-core==2.4.0
 azure-core==1.41.0
 azure-core-tracing-opentelemetry==1.0.0b13
 azure-identity==1.27.0

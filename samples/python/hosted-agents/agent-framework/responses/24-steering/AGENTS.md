@@ -33,9 +33,9 @@ Follow `samples/python/hosted-agents/DEPENDENCY_POLICY.md`. Use uv 0.11.7, run
 - Send the steering request with the same `conversation` while the first response
   is active.
 - Do not combine `conversation` and `previous_response_id` in that request.
-- Do not claim the .NET host's `queued` status or serialized ordering. The current
-  published Python beta reports the admitted response as `in_progress` and can
-  execute it before the earlier turn finishes.
+- With the Python Responses SDK 2.5.0, the second create returns `queued`
+  while the first turn is active. The host winds down the first turn before
+  running the queued input; do not require the first turn's natural completion marker.
 
 ## Runtime logging
 

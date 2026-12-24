@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "A Microsoft Foundry Responses agent with production-grade memory-snapshot hooks."
 requires-python = ">=3.13"
 dependencies = [
-    "azure-ai-agentserver-responses==2.4.0",
-    "azure-ai-agentserver-core==2.3.0",
+    "azure-ai-agentserver-responses==2.5.0",
+    "azure-ai-agentserver-core==2.4.0",
     "azure-ai-projects==2.11.0",
     "azure-identity==1.27.1",
     "cryptography==50.0.2",
