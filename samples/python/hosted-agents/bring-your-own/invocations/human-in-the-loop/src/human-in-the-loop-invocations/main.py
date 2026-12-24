@@ -98,13 +98,9 @@ if not FOUNDRY_PROJECT_ENDPOINT:
         "Set it to your Foundry project endpoint, or use 'azd ai agent run'."
     )
 
-AZURE_AI_MODEL_DEPLOYMENT_NAME = os.environ.get(
-    "AZURE_AI_MODEL_DEPLOYMENT_NAME")
-if not AZURE_AI_MODEL_DEPLOYMENT_NAME:
-    raise EnvironmentError(
-        "AZURE_AI_MODEL_DEPLOYMENT_NAME environment variable is not set. "
-        "Set it to your model deployment name as declared in agent.manifest.yaml."
-    )
+AZURE_AI_MODEL_DEPLOYMENT_NAME = (
+    os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "Auto"
+)
 
 _credential = DefaultAzureCredential()
 _project_client = AIProjectClient(

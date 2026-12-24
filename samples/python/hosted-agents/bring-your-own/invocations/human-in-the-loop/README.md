@@ -42,7 +42,7 @@ GET http://localhost:8088/invocations/docs/openapi.json
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
   installed and available on `PATH`
 - Azure CLI installed and authenticated (`az login`)
-- Azure OpenAI resource with a deployed model
+- Microsoft Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with Auto enabled and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). The sample defaults to `"Auto"` (Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router)) with no model deployment required — leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset. If deploying to another region (such as `westus2`), or if Auto is unavailable or you prefer a dedicated deployment, see [Deploying in a non-Model-Router region](#deploying-in-a-non-model-router-region-or-using-a-dedicated-model) below.
 
 ### Run the agent locally
 
@@ -100,12 +100,47 @@ curl -X POST http://localhost:8088/invocations/<invocation_id>/cancel
 
 ### Deploy to Foundry
 
-Once tested locally, deploy to Microsoft Foundry:
+Once tested locally, deploy to Microsoft Foundry (run `azd provision` only if you need to create a new Foundry project):
 
 ```bash
 azd provision
 azd deploy
 ```
+
+#### Deploying in a non-Model-Router region (or using a dedicated model)
+
+If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
+
+1. **For a new project:** Add a `deployments` entry under `services.ai-project` in `azure.yaml`, clear any empty `AI_PROJECT_DEPLOYMENTS` override in the active `azd` environment (so `AI_PROJECT_DEPLOYMENTS=[]` does not override `azure.yaml`), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd provision` and `azd deploy`:
+
+   ```yaml
+   services:
+     ai-project:
+       host: azure.ai.project
+       deployments:
+         - name: gpt-5.4-mini
+           model:
+             format: OpenAI
+             name: gpt-5.4-mini
+             version: '2026-03-17'
+           sku:
+             name: GlobalStandard
+             capacity: 10
+   ```
+
+   ```bash
+   azd env set AI_PROJECT_DEPLOYMENTS ""
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "gpt-5.4-mini"
+   azd provision
+   azd deploy
+   ```
+
+2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a model in your project (or pick an existing deployment), set `AZURE_AI_MODEL_DEPLOYMENT_NAME`, and then run `azd deploy`:
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
+   azd deploy
+   ```
 
 ### Invoke the deployed agent
 
