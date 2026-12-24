@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent with **
 
 ## How it works
 
-The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
+The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. By default it sets `model` to `"Auto"` (Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router)), so no model deployment is required in supported Model Router regions — override `AZURE_AI_MODEL_DEPLOYMENT_NAME` to target a dedicated deployment for production. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
 
 ## Option 1: Azure Developer CLI (`azd`)
 
@@ -32,15 +32,50 @@ mkdir my-tools-agent && cd my-tools-agent
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/02-tools/azure.yaml
 ```
 
-Follow the prompts to configure your Foundry project and model deployment. If you don't have an existing Foundry project, `azd ai agent init` will guide you through creating one.
+Follow the prompts to select or create a Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with [Auto enabled](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#turn-off-auto) and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset to use Model Router Auto with no model deployment required.
 
 ### Provision Azure resources (if needed)
 
-If you don't already have a Foundry project and model deployment:
+If you don't already have a Foundry project:
 
 ```bash
 azd provision
 ```
+
+#### Deploying in a non-Model-Router region (or using a dedicated model)
+
+If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
+
+1. **For a new project:** Add a `deployments` entry under `services.ai-project` in `azure.yaml` for a tool-capable [Responses API model](https://learn.microsoft.com/azure/foundry/openai/how-to/responses#supported-models), version, and SKU [available in your target region](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) (model and SKU availability varies by region—for example, `gpt-5.4-mini` with `GlobalStandard` is broadly available across Azure OpenAI regions, but not in `westus2`). Clear any empty `AI_PROJECT_DEPLOYMENTS` override in the active `azd` environment (so `AI_PROJECT_DEPLOYMENTS=[]` does not override `azure.yaml`), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to the same deployment name, and then run `azd provision` to create the project and model deployment together.
+
+   **Example `azure.yaml` deployment block** (replace `name`, `model`, `version`, and `sku` with a model available in your region):
+
+   ```yaml
+   services:
+     ai-project:
+       host: azure.ai.project
+       deployments:
+         - name: gpt-5.4-mini
+           model:
+             format: OpenAI
+             name: gpt-5.4-mini
+             version: '2026-03-17'
+           sku:
+             name: GlobalStandard
+             capacity: 10
+   ```
+
+   ```bash
+   azd env set AI_PROJECT_DEPLOYMENTS ""
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>" # match `deployments[].name` above (e.g., "gpt-5.4-mini")
+   azd provision
+   ```
+
+2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a model in your project (or pick an existing deployment) and set:
+
+   ```bash
+   azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
+   ```
 
 ### Run the agent locally
 
