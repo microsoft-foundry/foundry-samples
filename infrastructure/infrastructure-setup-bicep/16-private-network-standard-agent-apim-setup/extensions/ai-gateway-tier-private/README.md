@@ -33,15 +33,16 @@ The gateway is **inbound-public, outbound-private** (the same posture as `byom-c
 - **Outbound** VNet integration (`backend.subnet.id` pointing to a subnet delegated to
   `Microsoft.App/environments`) lets the gateway reach the **private hub account** (`publicNetworkAccess:
   Disabled`) over the VNet.
-- **Inbound** is public: AI Gateway does **not** support inbound private endpoints or disabling public
-  access. The project's **data proxy in the agent subnet** sends model calls to the service-returned
-  `frontend.defaultHostname` with the runtime key. The agent subnet therefore needs **outbound HTTPS
+- **Inbound** is public in this sample: it does not configure gateway inbound private endpoints or
+  disable gateway public access. The project's **data proxy in the agent subnet** sends model calls
+  to the service-returned `frontend.defaultHostname` with the runtime key. The agent subnet therefore needs **outbound HTTPS
   access to the gateway's public hostname**; the gateway then reaches the hub privately over the VNet.
 
 > [!IMPORTANT]
-> The AI Gateway tier remains **release-gated**, using the standalone GA resource API
-> (`Microsoft.ApiManagement/aigateways`, `2026-11-01`),
-> available only in **East US 2** and **Sweden Central**. The whole sample deploys in **one** region
+> This sample uses the standalone GA resource API
+> (`Microsoft.ApiManagement/aigateways`, `2026-11-01`) with **preview outbound VNet integration**.
+> It selects **East US 2** or **Sweden Central**; check current gateway and model availability before
+> deployment. The whole sample deploys in **one** region
 > (the `region` parameter, default `swedencentral`) because outbound integration requires the VNet in
 > the **same region** as the gateway. Older Bicep type catalogs can emit **BCP081** warnings for
 > the GA gateway and child types; compilation alone does not verify live networking.
@@ -111,17 +112,35 @@ az deployment group create --resource-group <rg> --template-file main.bicep --pa
 
 The runtime key is read via `listSecrets` in the same deployment, so there is no manual key step.
 The connection uses the service-returned frontend hostname and waits for the callable model alias.
-`backend.subnet` is configured at gateway creation; changing the outbound subnet requires recreating
-the gateway. This template creates the standalone gateway; it does not convert an existing APIM service.
+`backend.subnet` is configured by this template. This template creates the standalone gateway;
+it does not convert an existing APIM service.
 The hub Foundry User assignment name includes the gateway's managed-identity principal ID, so recreating
 the gateway creates a new grant rather than trying to change an existing grant's principal. Old grants
 are not removed by incremental deployment; retire stale grants through your reviewed cleanup process.
 
 For optional VNet reuse, `existingVnetResourceId` can identify a VNet in another resource group in the
 **same subscription and region**. The outbound subnet module targets that VNet's resource group and
-returns the actual subnet ID to `backend.subnet`. The deployer needs subnet-write and subnet-join
-permissions there, in addition to permissions on the deployment resource group. This does not make
-an occupied preview gateway subnet reusable for migration.
+returns the actual subnet ID to `backend.subnet`. For a new deployment into a reused VNet, supply
+**unused, distinct subnet names and free, non-overlapping prefixes** for `agentSubnetName`,
+`peSubnetName`, and `apimOutboundSubnetName` and their corresponding prefix parameters. The foundation
+writes the agent and private-endpoint subnets by name; it does not preserve existing NAT gateway,
+route table, or network security group associations on those subnets. Do not target existing
+workload subnets: overwriting their settings can break connectivity, including outbound HTTPS
+from the agent subnet to the public gateway frontend.
+
+The deployer needs `Microsoft.Resources/deployments/*` permissions in the **VNet's resource group**
+for the scoped modules, plus `Microsoft.Network/virtualNetworks/read`,
+`Microsoft.Network/virtualNetworks/join/action`, `Microsoft.Network/virtualNetworks/subnets/read`,
+`Microsoft.Network/virtualNetworks/subnets/write`, and
+`Microsoft.Network/virtualNetworks/subnets/join/action` for the foundation's VNet lookup,
+private DNS links, subnet updates, and private endpoints/gateway integration.
+These are additional to permissions on the deployment resource group; subnet-write/join alone
+is insufficient. This does not make an occupied preview gateway subnet reusable for migration.
+
+For a new VNet, all three sample-owned subnets are included in the same VNet update, so redeploying
+the stack does not omit the gateway's attached outbound subnet. The scoped outbound child-subnet
+module runs only for reused VNets. Verify same-stack redeployment with the gateway still attached
+as part of live validation; compilation does not prove that redeployment succeeds.
 
 ## Create an agent
 
@@ -144,7 +163,7 @@ by this revision. Compilation and static scope checks do not replace live deploy
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `region` | `swedencentral` | Single region for every resource. Must be an AI Gateway region (`eastus2` / `swedencentral`). |
+| `region` | `swedencentral` | Single region for every resource. This sample selects `eastus2` / `swedencentral`; verify current gateway and model availability. |
 | `aiServices` | `aiservices` | Base name for the Foundry account (a unique suffix is appended). |
 | `firstProjectName` | `project` | Base name for the project. |
 | `modelName` / `modelFormat` / `modelVersion` | `gpt-5.4` / `OpenAI` / `2026-03-05` | Model deployed on the consumer account and the private hub; the gateway imports the hub deployment. |

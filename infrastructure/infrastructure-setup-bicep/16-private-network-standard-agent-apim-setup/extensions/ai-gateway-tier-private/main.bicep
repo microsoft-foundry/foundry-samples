@@ -23,9 +23,9 @@
       - An apim-outbound subnet (delegated Microsoft.App/environments, NSG) on the VNet.
       - The standalone AI Gateway instance (Microsoft.ApiManagement/aigateways,
         2026-11-01) with INBOUND-PUBLIC + OUTBOUND-PRIVATE networking: backend.subnet
-        points to the delegated subnet. AI Gateway does not support inbound private
-        endpoints or disabling public access. The project's data proxy in the agent
-        subnet reaches the public frontend hostname with the runtime key, so that
+        points to the delegated subnet. This sample leaves the frontend public and
+        does not configure gateway inbound private endpoints. The project's data
+        proxy in the agent subnet reaches the public frontend hostname with the runtime key, so that
         subnet needs outbound HTTPS access to the gateway. The gateway reaches the
         private hub account over the VNet.
       - The Foundry model provider (managed-identity import), a gateway model with a
@@ -33,9 +33,10 @@
       - The ModelGateway "Admin-connected models" connection on the project, so an
         agent references the model as <connectionName>/<modelName>.
 
-  Single region: AI Gateway deploys only in East US 2 / Sweden Central, and
+  Single region: this sample selects East US 2 / Sweden Central, and
   outbound integration requires the VNet in the SAME region, so the whole sample
-  deploys in one of those regions (default swedencentral). The region parameter is
+  deploys in one of those regions (default swedencentral). Check current gateway
+  and model availability before deployment. The region parameter is
   named `region` (not `location`) so generic tooling that rewrites `location`
   cannot relocate an AI Gateway sample out of its supported regions.
 
@@ -56,7 +57,7 @@ targetScope = 'resourceGroup'
   'eastus2'
   'swedencentral'
 ])
-@description('Region for every resource in this sample. AI Gateway is available only in East US 2 / Sweden Central, and its outbound integration needs a co-regional VNet, so the whole sample deploys in one of these regions.')
+@description('Region for every resource in this sample. This sample selects East US 2 / Sweden Central; verify current gateway and model availability. Outbound integration needs a co-regional VNet.')
 param region string = 'swedencentral'
 
 // ===========================================================================
@@ -225,7 +226,7 @@ var effectiveGatewayName = empty(gatewayName) ? 'aigwp${uniqueSuffix}' : gateway
 // ===========================================================================
 
 // Create Virtual Network and Subnets
-module vnet '../../modules-network-secured/network-agent-vnet.bicep' = {
+module vnet './vnet-with-outbound-subnet.bicep' = {
   name: 'vnet-${trimVnetName}-${uniqueSuffix}-deployment'
   params: {
     location: region
@@ -238,6 +239,9 @@ module vnet '../../modules-network-secured/network-agent-vnet.bicep' = {
     agentSubnetPrefix: agentSubnetPrefix
     peSubnetPrefix: peSubnetPrefix
     existingVnetSubscriptionId: vnetSubscriptionId
+    apimOutboundSubnetName: apimOutboundSubnetName
+    apimOutboundSubnetPrefix: apimOutboundSubnetPrefix
+    apimOutboundNsgId: apimOutboundNsg.id
   }
 }
 
@@ -486,11 +490,8 @@ resource servicesAiDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' existi
 
 // ===========================================================================
 // Outbound integration subnet — delegated to Microsoft.App/environments, with an
-// associated NSG. AI Gateway REQUIRES an NSG on the integration subnet
-// (deploy fails NetworkSecurityGroupNotFound otherwise); the rules allow the
-// outbound 443 to Storage + Key Vault that the gateway uses during integration.
-// defaultOutboundAccess false: the platform brokers egress; also satisfies
-// guardrails requiring no default outbound.
+// associated NSG. This sample allows outbound 443 to Storage + Key Vault and
+// sets defaultOutboundAccess false on the integration subnet.
 // ===========================================================================
 resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   name: 'aigw-outbound-nsg-${uniqueSuffix}'
@@ -527,12 +528,13 @@ resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = 
   }
 }
 
-// Deploy the subnet in the VNet's resource group, including when reusing a VNet.
+// Reused VNets receive a child-subnet update in their own resource group.
+// New VNets include the outbound subnet inline in the vnet module.
 // Serialized AFTER the foundation and hub private endpoint + DNS: a subnet PUT and
 // private-endpoint creation both write the VNet, so running them concurrently
 // can fail with AnotherOperationInProgress. The gateway's subnet dependency then
 // ensures it joins the VNet only after the hub private endpoint and DNS are ready.
-module apimOutboundSubnet './gateway-outbound-subnet.bicep' = {
+module apimOutboundSubnet './gateway-outbound-subnet.bicep' = if (existingVnetPassedIn) {
   name: 'aigw-outbound-subnet-${uniqueSuffix}-deployment'
   scope: resourceGroup(vnetSubscriptionId, vnetResourceGroupName)
   params: {
@@ -671,10 +673,13 @@ resource aiGateway 'Microsoft.ApiManagement/aigateways@2026-11-01' = {
   properties: {
     backend: {
       subnet: {
-        id: apimOutboundSubnet.outputs.subnetId
+        id: existingVnetPassedIn ? apimOutboundSubnet!.outputs.subnetId : vnet.outputs.apimOutboundSubnetId
       }
     }
   }
+  dependsOn: [
+    hubAccountPeDns
+  ]
 }
 
 // Grant the gateway's managed identity Foundry User on the hub account (keyless backend).
