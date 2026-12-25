@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.46.1.21595",
-      "templateHash": "8402656451811108928"
+      "version": "0.39.26.7824",
+      "templateHash": "6216419013249203227"
     }
   },
   "parameters": {
@@ -17,7 +17,7 @@
         "swedencentral"
       ],
       "metadata": {
-        "description": "Region for every resource in this sample. The AIGateway SKU is a release-gated preview available only in East US 2 / Sweden Central, and its outbound integration needs a co-regional VNet, so the whole sample deploys in one of these regions."
+        "description": "Region for every resource in this sample. This sample selects East US 2 / Sweden Central; verify current gateway and model availability. Outbound integration needs a co-regional VNet."
       }
     },
     "aiServices": {
@@ -224,22 +224,9 @@
     "gatewayName": {
       "type": "string",
       "defaultValue": "",
+      "maxLength": 24,
       "metadata": {
-        "description": "Globally unique AI Gateway name. Resolves to <name>.azure-api.net. Leave empty to auto-generate."
-      }
-    },
-    "publisherEmail": {
-      "type": "string",
-      "defaultValue": "noreply@example.com",
-      "metadata": {
-        "description": "Publisher email required by the API Management service at create time."
-      }
-    },
-    "publisherName": {
-      "type": "string",
-      "defaultValue": "AI Gateway tier hub (private)",
-      "metadata": {
-        "description": "Publisher organization name required by the API Management service at create time."
+        "description": "AI Gateway resource name: 3-24 lowercase letters, digits or hyphens, starting and ending with a letter or digit. The service returns its runtime hostname. Leave empty to auto-generate."
       }
     },
     "tokensPerMinute": {
@@ -298,7 +285,6 @@
     "trimVnetName": "[trim(variables('existingVnetName'))]",
     "hubName": "[toLower(format('{0}{1}', parameters('hubAccountName'), variables('uniqueSuffix')))]",
     "effectiveGatewayName": "[if(empty(parameters('gatewayName')), format('aigwp{0}', variables('uniqueSuffix')), parameters('gatewayName'))]",
-    "foundryUserRoleId": "53ca6127-db72-4b80-b1b0-d745d6d5456d",
     "staticModels": [
       {
         "name": "[parameters('modelName')]",
@@ -348,31 +334,6 @@
           }
         ]
       }
-    },
-    {
-      "type": "Microsoft.Network/virtualNetworks/subnets",
-      "apiVersion": "2024-05-01",
-      "name": "[format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName'))]",
-      "properties": {
-        "addressPrefix": "[parameters('apimOutboundSubnetPrefix')]",
-        "defaultOutboundAccess": false,
-        "networkSecurityGroup": {
-          "id": "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]"
-        },
-        "delegations": [
-          {
-            "name": "Microsoft.Web/serverFarms",
-            "properties": {
-              "serviceName": "Microsoft.Web/serverFarms"
-            }
-          }
-        ]
-      },
-      "dependsOn": [
-        "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]",
-        "[resourceId('Microsoft.Resources/deployments', format('{0}-private-endpoint', variables('uniqueSuffix')))]",
-        "[resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix')))]"
-      ]
     },
     {
       "type": "Microsoft.CognitiveServices/accounts",
@@ -478,80 +439,64 @@
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways",
+      "apiVersion": "2026-11-01",
       "name": "[variables('effectiveGatewayName')]",
       "location": "[parameters('region')]",
       "identity": {
         "type": "SystemAssigned"
       },
       "sku": {
-        "name": "AIGateway",
-        "capacity": 1
+        "name": "Standard"
       },
       "properties": {
-        "publisherEmail": "[parameters('publisherEmail')]",
-        "publisherName": "[parameters('publisherName')]",
-        "virtualNetworkType": "External",
-        "virtualNetworkConfiguration": {
-          "subnetResourceId": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[0], split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[1])]"
-        },
-        "publicNetworkAccess": "Enabled"
-      },
-      "dependsOn": [
-        "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[0], split(format('{0}/{1}', variables('trimVnetName'), parameters('apimOutboundSubnetName')), '/')[1])]"
-      ]
-    },
-    {
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "scope": "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]",
-      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), variables('foundryUserRoleId'))]",
-      "properties": {
-        "principalId": "[reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview', 'full').identity.principalId]",
-        "principalType": "ServicePrincipal",
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('foundryUserRoleId'))]"
-      },
-      "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
-        "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
-      ]
-    },
-    {
-      "type": "Microsoft.ApiManagement/service/workspaces/modelProviders",
-      "apiVersion": "2025-09-01-preview",
-      "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', 'foundry')]",
-      "properties": {
-        "kind": "Foundry",
-        "displayName": "Foundry",
-        "foundry": {
-          "endpoint": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint))]",
-          "resourceIds": [
-            "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
-          ],
-          "authentication": {
-            "kind": "ManagedIdentity",
-            "managedIdentity": {
-              "resource": "https://cognitiveservices.azure.com/"
-            }
+        "backend": {
+          "subnet": {
+            "id": "[if(variables('existingVnetPassedIn'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('vnetSubscriptionId'), variables('vnetResourceGroupName')), 'Microsoft.Resources/deployments', format('aigw-outbound-subnet-{0}-deployment', variables('uniqueSuffix'))), '2025-04-01').outputs.subnetId.value, reference(resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix'))), '2025-04-01').outputs.apimOutboundSubnetId.value)]"
           }
         }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
-        "[extensionResourceId(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), variables('foundryUserRoleId')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('vnetSubscriptionId'), variables('vnetResourceGroupName')), 'Microsoft.Resources/deployments', format('aigw-outbound-subnet-{0}-deployment', variables('uniqueSuffix')))]",
+        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('aigw-hub-account-pe-{0}', variables('uniqueSuffix')), 'default')]",
+        "[resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', 'foundry')]",
+      "properties": {
+        "modelProviderType": "Foundry",
+        "displayName": "Foundry",
+        "foundry": {
+          "endpoint": {
+            "url": "[if(endsWith(reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, '/'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint, format('{0}/', reference(resourceId('Microsoft.CognitiveServices/accounts', variables('hubName')), '2025-04-01-preview').endpoint))]"
+          },
+          "resourceIds": [
+            "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
+          ]
+        },
+        "authentication": {
+          "managedIdentity": {
+            "resource": "https://cognitiveservices.azure.com/"
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.Resources/deployments', format('aigw-foundry-role-{0}-deployment', variables('uniqueSuffix')))]",
         "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]",
         "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('aigw-hub-account-pe-{0}', variables('uniqueSuffix')), 'default')]",
         "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('hubName'), parameters('modelName'))]"
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service/workspaces/modelProviders/models",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}/{2}/{3}', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
       "properties": {
         "displayName": "[parameters('modelName')]",
-        "apiFormat": "OpenAIChatCompletions",
         "supportedEndpoints": [
           "/openai/v1/chat/completions",
           "/openai/v1/responses"
@@ -566,24 +511,47 @@
             "type": "tokenLimit",
             "period": "minute",
             "count": "[parameters('tokensPerMinute')]",
-            "counterKey": "Identity"
+            "counterKey": [
+              "identity"
+            ]
           }
         ]
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service/workspaces/modelProviders', variables('effectiveGatewayName'), 'default', 'foundry')]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders', variables('effectiveGatewayName'), 'default', 'foundry')]",
         "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('hubName'), parameters('modelName'))]"
       ]
     },
     {
-      "type": "Microsoft.ApiManagement/service/apiKeys",
-      "apiVersion": "2025-09-01-preview",
+      "type": "Microsoft.ApiManagement/aigateways/workspaces/aliases",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}/{2}', variables('effectiveGatewayName'), 'default', replace(parameters('modelName'), '.', '-'))]",
+      "properties": {
+        "aliasName": "[parameters('modelName')]",
+        "backendModels": [
+          {
+            "resourceId": "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
+            "priority": 0
+          }
+        ],
+        "selectionOrder": [
+          "priority"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.ApiManagement/aigateways/apiKeys",
+      "apiVersion": "2026-11-01",
       "name": "[format('{0}/{1}', variables('effectiveGatewayName'), 'default')]",
       "properties": {
         "displayName": "AI Gateway tier hub runtime key"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]"
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]"
       ]
     },
     {
@@ -592,11 +560,11 @@
       "name": "[format('{0}/{1}/{2}', variables('accountName'), variables('projectName'), parameters('connectionName'))]",
       "properties": {
         "category": "ModelGateway",
-        "target": "[format('{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview').gatewayUrl)]",
+        "target": "[format('https://{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01').frontend.defaultHostname)]",
         "authType": "ApiKey",
         "isSharedToAll": "[parameters('isSharedToAll')]",
         "credentials": {
-          "key": "[listSecrets(resourceId('Microsoft.ApiManagement/service/apiKeys', variables('effectiveGatewayName'), 'default'), '2025-09-01-preview').primaryKey]"
+          "key": "[listSecrets(resourceId('Microsoft.ApiManagement/aigateways/apiKeys', variables('effectiveGatewayName'), 'default'), '2026-11-01').primaryKey]"
         },
         "metadata": {
           "models": "[string(variables('staticModels'))]",
@@ -608,9 +576,9 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', format('capabilityHost-configuration-{0}-deployment', variables('uniqueSuffix')))]",
-        "[resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName'))]",
-        "[resourceId('Microsoft.ApiManagement/service/workspaces/modelProviders/models', variables('effectiveGatewayName'), 'default', 'foundry', parameters('modelName'))]",
-        "[resourceId('Microsoft.ApiManagement/service/apiKeys', variables('effectiveGatewayName'), 'default')]"
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/workspaces/aliases', variables('effectiveGatewayName'), 'default', replace(parameters('modelName'), '.', '-'))]",
+        "[resourceId('Microsoft.ApiManagement/aigateways/apiKeys', variables('effectiveGatewayName'), 'default')]"
       ]
     },
     {
@@ -652,6 +620,15 @@
           },
           "existingVnetSubscriptionId": {
             "value": "[variables('vnetSubscriptionId')]"
+          },
+          "apimOutboundSubnetName": {
+            "value": "[parameters('apimOutboundSubnetName')]"
+          },
+          "apimOutboundSubnetPrefix": {
+            "value": "[parameters('apimOutboundSubnetPrefix')]"
+          },
+          "apimOutboundNsgId": {
+            "value": "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]"
           }
         },
         "template": {
@@ -660,252 +637,155 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "14734091743182868019"
+              "version": "0.39.26.7824",
+              "templateHash": "12529788187434316393"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "Azure region for the deployment"
+                "description": "Azure region for the VNet."
               }
             },
             "vnetName": {
               "type": "string",
               "metadata": {
-                "description": "The name of the virtual network"
+                "description": "Name of the virtual network."
               }
             },
             "useExistingVnet": {
               "type": "bool",
               "defaultValue": false,
               "metadata": {
-                "description": "Indicates if an existing VNet should be used"
+                "description": "Whether to reuse an existing VNet."
               }
             },
             "existingVnetSubscriptionId": {
               "type": "string",
               "defaultValue": "[subscription().subscriptionId]",
               "metadata": {
-                "description": "Subscription ID of the existing VNet (if different from current subscription)"
+                "description": "Subscription ID of the existing VNet."
               }
             },
             "existingVnetResourceGroupName": {
               "type": "string",
               "defaultValue": "[resourceGroup().name]",
               "metadata": {
-                "description": "Resource Group name of the existing VNet (if different from current resource group)"
+                "description": "Resource group of the existing VNet."
               }
             },
             "agentSubnetName": {
               "type": "string",
-              "defaultValue": "agent-subnet",
               "metadata": {
-                "description": "The name of Agents Subnet"
+                "description": "Name of the agent subnet."
               }
             },
             "peSubnetName": {
               "type": "string",
-              "defaultValue": "pe-subnet",
               "metadata": {
-                "description": "The name of Private Endpoint subnet"
+                "description": "Name of the private-endpoint subnet."
               }
             },
             "vnetAddressPrefix": {
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Address space for the VNet (only used for new VNet)"
+                "description": "Address space for a new VNet."
               }
             },
             "agentSubnetPrefix": {
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Address prefix for the agent subnet"
+                "description": "Address prefix for the agent subnet."
               }
             },
             "peSubnetPrefix": {
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Address prefix for the private endpoint subnet"
+                "description": "Address prefix for the private-endpoint subnet."
+              }
+            },
+            "apimOutboundSubnetName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the gateway outbound integration subnet."
+              }
+            },
+            "apimOutboundSubnetPrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Address prefix for the gateway outbound integration subnet."
+              }
+            },
+            "apimOutboundNsgId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the gateway outbound network security group."
               }
             }
+          },
+          "variables": {
+            "vnetAddress": "[if(empty(parameters('vnetAddressPrefix')), '192.168.0.0/16', parameters('vnetAddressPrefix'))]",
+            "agentSubnetAddress": "[if(empty(parameters('agentSubnetPrefix')), cidrSubnet(variables('vnetAddress'), 24, 0), parameters('agentSubnetPrefix'))]",
+            "peSubnetAddress": "[if(empty(parameters('peSubnetPrefix')), cidrSubnet(variables('vnetAddress'), 24, 1), parameters('peSubnetPrefix'))]",
+            "newVnetId": "[resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName'))]"
           },
           "resources": [
             {
               "condition": "[not(parameters('useExistingVnet'))]",
-              "type": "Microsoft.Resources/deployments",
-              "apiVersion": "2025-04-01",
-              "name": "vnet-deployment",
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-05-01",
+              "name": "[parameters('vnetName')]",
+              "location": "[parameters('location')]",
               "properties": {
-                "expressionEvaluationOptions": {
-                  "scope": "inner"
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "[variables('vnetAddress')]"
+                  ]
                 },
-                "mode": "Incremental",
-                "parameters": {
-                  "location": {
-                    "value": "[parameters('location')]"
-                  },
-                  "vnetName": {
-                    "value": "[parameters('vnetName')]"
-                  },
-                  "agentSubnetName": {
-                    "value": "[parameters('agentSubnetName')]"
-                  },
-                  "peSubnetName": {
-                    "value": "[parameters('peSubnetName')]"
-                  },
-                  "vnetAddressPrefix": {
-                    "value": "[parameters('vnetAddressPrefix')]"
-                  },
-                  "agentSubnetPrefix": {
-                    "value": "[parameters('agentSubnetPrefix')]"
-                  },
-                  "peSubnetPrefix": {
-                    "value": "[parameters('peSubnetPrefix')]"
-                  }
-                },
-                "template": {
-                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-                  "contentVersion": "1.0.0.0",
-                  "metadata": {
-                    "_generator": {
-                      "name": "bicep",
-                      "version": "0.46.1.21595",
-                      "templateHash": "10073991698149931912"
-                    }
-                  },
-                  "parameters": {
-                    "location": {
-                      "type": "string",
-                      "metadata": {
-                        "description": "Azure region for the deployment"
-                      }
-                    },
-                    "vnetName": {
-                      "type": "string",
-                      "defaultValue": "agents-vnet-test",
-                      "metadata": {
-                        "description": "The name of the virtual network"
-                      }
-                    },
-                    "agentSubnetName": {
-                      "type": "string",
-                      "defaultValue": "agent-subnet",
-                      "metadata": {
-                        "description": "The name of Agents Subnet"
-                      }
-                    },
-                    "peSubnetName": {
-                      "type": "string",
-                      "defaultValue": "pe-subnet",
-                      "metadata": {
-                        "description": "The name of Hub subnet"
-                      }
-                    },
-                    "vnetAddressPrefix": {
-                      "type": "string",
-                      "defaultValue": "",
-                      "metadata": {
-                        "description": "Address space for the VNet"
-                      }
-                    },
-                    "agentSubnetPrefix": {
-                      "type": "string",
-                      "defaultValue": "",
-                      "metadata": {
-                        "description": "Address prefix for the agent subnet"
-                      }
-                    },
-                    "peSubnetPrefix": {
-                      "type": "string",
-                      "defaultValue": "",
-                      "metadata": {
-                        "description": "Address prefix for the private endpoint subnet"
-                      }
-                    }
-                  },
-                  "variables": {
-                    "defaultVnetAddressPrefix": "192.168.0.0/16",
-                    "vnetAddress": "[if(empty(parameters('vnetAddressPrefix')), variables('defaultVnetAddressPrefix'), parameters('vnetAddressPrefix'))]",
-                    "agentSubnet": "[if(empty(parameters('agentSubnetPrefix')), cidrSubnet(variables('vnetAddress'), 24, 0), parameters('agentSubnetPrefix'))]",
-                    "peSubnet": "[if(empty(parameters('peSubnetPrefix')), cidrSubnet(variables('vnetAddress'), 24, 1), parameters('peSubnetPrefix'))]"
-                  },
-                  "resources": [
-                    {
-                      "type": "Microsoft.Network/virtualNetworks",
-                      "apiVersion": "2024-05-01",
-                      "name": "[parameters('vnetName')]",
-                      "location": "[parameters('location')]",
-                      "properties": {
-                        "addressSpace": {
-                          "addressPrefixes": [
-                            "[variables('vnetAddress')]"
-                          ]
-                        },
-                        "subnets": [
-                          {
-                            "name": "[parameters('agentSubnetName')]",
-                            "properties": {
-                              "addressPrefix": "[variables('agentSubnet')]",
-                              "delegations": [
-                                {
-                                  "name": "Microsoft.app/environments",
-                                  "properties": {
-                                    "serviceName": "Microsoft.App/environments"
-                                  }
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "name": "[parameters('peSubnetName')]",
-                            "properties": {
-                              "addressPrefix": "[variables('peSubnet')]"
-                            }
+                "subnets": [
+                  {
+                    "name": "[parameters('agentSubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[variables('agentSubnetAddress')]",
+                      "delegations": [
+                        {
+                          "name": "Microsoft.app/environments",
+                          "properties": {
+                            "serviceName": "Microsoft.App/environments"
                           }
-                        ]
-                      }
+                        }
+                      ]
                     }
-                  ],
-                  "outputs": {
-                    "peSubnetName": {
-                      "type": "string",
-                      "value": "[parameters('peSubnetName')]"
-                    },
-                    "agentSubnetName": {
-                      "type": "string",
-                      "value": "[parameters('agentSubnetName')]"
-                    },
-                    "agentSubnetId": {
-                      "type": "string",
-                      "value": "[format('{0}/subnets/{1}', resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')), parameters('agentSubnetName'))]"
-                    },
-                    "peSubnetId": {
-                      "type": "string",
-                      "value": "[format('{0}/subnets/{1}', resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')), parameters('peSubnetName'))]"
-                    },
-                    "virtualNetworkName": {
-                      "type": "string",
-                      "value": "[parameters('vnetName')]"
-                    },
-                    "virtualNetworkId": {
-                      "type": "string",
-                      "value": "[resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName'))]"
-                    },
-                    "virtualNetworkResourceGroup": {
-                      "type": "string",
-                      "value": "[resourceGroup().name]"
-                    },
-                    "virtualNetworkSubscriptionId": {
-                      "type": "string",
-                      "value": "[subscription().subscriptionId]"
+                  },
+                  {
+                    "name": "[parameters('peSubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[variables('peSubnetAddress')]"
+                    }
+                  },
+                  {
+                    "name": "[parameters('apimOutboundSubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[parameters('apimOutboundSubnetPrefix')]",
+                      "defaultOutboundAccess": false,
+                      "networkSecurityGroup": {
+                        "id": "[parameters('apimOutboundNsgId')]"
+                      },
+                      "delegations": [
+                        {
+                          "name": "Microsoft.App/environments",
+                          "properties": {
+                            "serviceName": "Microsoft.App/environments"
+                          }
+                        }
+                      ]
                     }
                   }
-                }
+                ]
               }
             },
             {
@@ -913,6 +793,8 @@
               "type": "Microsoft.Resources/deployments",
               "apiVersion": "2025-04-01",
               "name": "existing-vnet-deployment",
+              "subscriptionId": "[parameters('existingVnetSubscriptionId')]",
+              "resourceGroup": "[parameters('existingVnetResourceGroupName')]",
               "properties": {
                 "expressionEvaluationOptions": {
                   "scope": "inner"
@@ -947,8 +829,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.46.1.21595",
-                      "templateHash": "5675077355101359900"
+                      "version": "0.39.26.7824",
+                      "templateHash": "8066465040006132371"
                     }
                   },
                   "parameters": {
@@ -1037,8 +919,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.46.1.21595",
-                              "templateHash": "13658469154589346601"
+                              "version": "0.39.26.7824",
+                              "templateHash": "17043822047386586435"
                             }
                           },
                           "parameters": {
@@ -1120,8 +1002,8 @@
                           "metadata": {
                             "_generator": {
                               "name": "bicep",
-                              "version": "0.46.1.21595",
-                              "templateHash": "13658469154589346601"
+                              "version": "0.39.26.7824",
+                              "templateHash": "17043822047386586435"
                             }
                           },
                           "parameters": {
@@ -1220,19 +1102,19 @@
           "outputs": {
             "virtualNetworkName": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkName.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.virtualNetworkName.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkName.value, parameters('vnetName'))]"
             },
             "virtualNetworkId": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkId.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.virtualNetworkId.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkId.value, variables('newVnetId'))]"
             },
             "virtualNetworkSubscriptionId": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkSubscriptionId.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.virtualNetworkSubscriptionId.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkSubscriptionId.value, subscription().subscriptionId)]"
             },
             "virtualNetworkResourceGroup": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkResourceGroup.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.virtualNetworkResourceGroup.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.virtualNetworkResourceGroup.value, resourceGroup().name)]"
             },
             "agentSubnetName": {
               "type": "string",
@@ -1244,15 +1126,22 @@
             },
             "agentSubnetId": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.agentSubnetId.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.agentSubnetId.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.agentSubnetId.value, format('{0}/subnets/{1}', variables('newVnetId'), parameters('agentSubnetName')))]"
             },
             "peSubnetId": {
               "type": "string",
-              "value": "[if(parameters('useExistingVnet'), reference(resourceId('Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.peSubnetId.value, reference(resourceId('Microsoft.Resources/deployments', 'vnet-deployment'), '2025-04-01').outputs.peSubnetId.value)]"
+              "value": "[if(parameters('useExistingVnet'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingVnetSubscriptionId'), parameters('existingVnetResourceGroupName')), 'Microsoft.Resources/deployments', 'existing-vnet-deployment'), '2025-04-01').outputs.peSubnetId.value, format('{0}/subnets/{1}', variables('newVnetId'), parameters('peSubnetName')))]"
+            },
+            "apimOutboundSubnetId": {
+              "type": "string",
+              "value": "[format('{0}/subnets/{1}', variables('newVnetId'), parameters('apimOutboundSubnetName'))]"
             }
           }
         }
-      }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]"
+      ]
     },
     {
       "type": "Microsoft.Resources/deployments",
@@ -1295,8 +1184,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "9673420443876348537"
+              "version": "0.39.26.7824",
+              "templateHash": "13825756479720321982"
             }
           },
           "parameters": {
@@ -1442,8 +1331,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "631409727589283155"
+              "version": "0.39.26.7824",
+              "templateHash": "15994578372975581196"
             }
           },
           "parameters": {
@@ -1621,8 +1510,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "5653005875233198145"
+              "version": "0.39.26.7824",
+              "templateHash": "2754228344238136934"
             }
           },
           "parameters": {
@@ -1867,6 +1756,9 @@
           "peSubnetName": {
             "value": "[reference(resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix'))), '2025-04-01').outputs.peSubnetName.value]"
           },
+          "privateEndpointLocation": {
+            "value": "[parameters('region')]"
+          },
           "suffix": {
             "value": "[variables('uniqueSuffix')]"
           },
@@ -1910,8 +1802,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "17868436705071256497"
+              "version": "0.39.26.7824",
+              "templateHash": "8754389934198524375"
             }
           },
           "parameters": {
@@ -2539,8 +2431,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "2875191987890125630"
+              "version": "0.39.26.7824",
+              "templateHash": "5095087340309076800"
             }
           },
           "parameters": {
@@ -2714,8 +2606,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "14386080014614015364"
+              "version": "0.39.26.7824",
+              "templateHash": "6910483561575524105"
             }
           },
           "parameters": {
@@ -2769,8 +2661,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "3024430085288518946"
+              "version": "0.39.26.7824",
+              "templateHash": "14683840003859985069"
             }
           },
           "parameters": {
@@ -2785,7 +2677,7 @@
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('azureStorageName'))]",
+              "scope": "[format('Microsoft.Storage/storageAccounts/{0}', parameters('azureStorageName'))]",
               "name": "[guid(parameters('projectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'), resourceId('Microsoft.Storage/storageAccounts', parameters('azureStorageName')))]",
               "properties": {
                 "principalId": "[parameters('projectPrincipalId')]",
@@ -2827,8 +2719,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "16177566115792702331"
+              "version": "0.39.26.7824",
+              "templateHash": "2161753938341361575"
             }
           },
           "parameters": {
@@ -2849,7 +2741,7 @@
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.DocumentDB/databaseAccounts', parameters('cosmosDBName'))]",
+              "scope": "[format('Microsoft.DocumentDB/databaseAccounts/{0}', parameters('cosmosDBName'))]",
               "name": "[guid(parameters('projectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', '230815da-be43-4aae-9cb4-875f7bd000aa'), resourceId('Microsoft.DocumentDB/databaseAccounts', parameters('cosmosDBName')))]",
               "properties": {
                 "principalId": "[parameters('projectPrincipalId')]",
@@ -2891,8 +2783,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "115729599041300130"
+              "version": "0.39.26.7824",
+              "templateHash": "7968115481508840"
             }
           },
           "parameters": {
@@ -2913,7 +2805,7 @@
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Search/searchServices', parameters('aiSearchName'))]",
+              "scope": "[format('Microsoft.Search/searchServices/{0}', parameters('aiSearchName'))]",
               "name": "[guid(parameters('projectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', '8ebe5a00-799e-43f5-93ac-243d3dce84a7'), resourceId('Microsoft.Search/searchServices', parameters('aiSearchName')))]",
               "properties": {
                 "principalId": "[parameters('projectPrincipalId')]",
@@ -2924,7 +2816,7 @@
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Search/searchServices', parameters('aiSearchName'))]",
+              "scope": "[format('Microsoft.Search/searchServices/{0}', parameters('aiSearchName'))]",
               "name": "[guid(parameters('projectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', '7ca78c08-252a-4471-8644-bb5ff32d4ba0'), resourceId('Microsoft.Search/searchServices', parameters('aiSearchName')))]",
               "properties": {
                 "principalId": "[parameters('projectPrincipalId')]",
@@ -2976,8 +2868,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "6933633632905105141"
+              "version": "0.39.26.7824",
+              "templateHash": "17458377866351620215"
             }
           },
           "parameters": {
@@ -3070,8 +2962,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "17986987793198279116"
+              "version": "0.39.26.7824",
+              "templateHash": "16535347639253167655"
             }
           },
           "parameters": {
@@ -3101,7 +2993,7 @@
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]",
+              "scope": "[format('Microsoft.Storage/storageAccounts/{0}', parameters('storageName'))]",
               "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageName')), parameters('aiProjectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'), parameters('workspaceId'))]",
               "properties": {
                 "principalId": "[parameters('aiProjectPrincipalId')]",
@@ -3149,8 +3041,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "11120438127573246982"
+              "version": "0.39.26.7824",
+              "templateHash": "17187611271934567223"
             }
           },
           "parameters": {
@@ -3195,6 +3087,169 @@
         "[resourceId('Microsoft.Resources/deployments', format('format-project-workspace-id-{0}-deployment', variables('uniqueSuffix')))]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('azureStorageSubscriptionId'), variables('azureStorageResourceGroupName')), 'Microsoft.Resources/deployments', format('storage-containers-ra-{0}-deployment', variables('uniqueSuffix')))]"
       ]
+    },
+    {
+      "condition": "[variables('existingVnetPassedIn')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('aigw-outbound-subnet-{0}-deployment', variables('uniqueSuffix'))]",
+      "subscriptionId": "[variables('vnetSubscriptionId')]",
+      "resourceGroup": "[variables('vnetResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "vnetName": {
+            "value": "[variables('trimVnetName')]"
+          },
+          "subnetName": {
+            "value": "[parameters('apimOutboundSubnetName')]"
+          },
+          "addressPrefix": {
+            "value": "[parameters('apimOutboundSubnetPrefix')]"
+          },
+          "networkSecurityGroupId": {
+            "value": "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.39.26.7824",
+              "templateHash": "15812334253235304556"
+            }
+          },
+          "parameters": {
+            "vnetName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the VNet in this module deployment resource group."
+              }
+            },
+            "subnetName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the outbound integration subnet."
+              }
+            },
+            "addressPrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Free CIDR range for the outbound integration subnet."
+              }
+            },
+            "networkSecurityGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the network security group for outbound integration."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/virtualNetworks/subnets",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('vnetName'), parameters('subnetName'))]",
+              "properties": {
+                "addressPrefix": "[parameters('addressPrefix')]",
+                "defaultOutboundAccess": false,
+                "networkSecurityGroup": {
+                  "id": "[parameters('networkSecurityGroupId')]"
+                },
+                "delegations": [
+                  {
+                    "name": "Microsoft.App/environments",
+                    "properties": {
+                      "serviceName": "Microsoft.App/environments"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "subnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('vnetName'), parameters('subnetName')), '/')[0], split(format('{0}/{1}', parameters('vnetName'), parameters('subnetName')), '/')[1])]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkSecurityGroups', format('aigw-outbound-nsg-{0}', variables('uniqueSuffix')))]",
+        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('aigw-hub-account-pe-{0}', variables('uniqueSuffix')), 'default')]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-private-endpoint', variables('uniqueSuffix')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('vnet-{0}-{1}-deployment', variables('trimVnetName'), variables('uniqueSuffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('aigw-foundry-role-{0}-deployment', variables('uniqueSuffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "hubAccountName": {
+            "value": "[variables('hubName')]"
+          },
+          "principalId": {
+            "value": "[reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01', 'full').identity.principalId]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.39.26.7824",
+              "templateHash": "13117502127705021602"
+            }
+          },
+          "parameters": {
+            "hubAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private hub Foundry account in this module deployment resource group."
+              }
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the gateway managed identity."
+              }
+            }
+          },
+          "variables": {
+            "foundryUserRoleId": "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', parameters('hubAccountName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('hubAccountName')), parameters('principalId'), variables('foundryUserRoleId'))]",
+              "properties": {
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('foundryUserRoleId'))]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('hubName'))]"
+      ]
     }
   ],
   "outputs": {
@@ -3220,7 +3275,7 @@
     },
     "gatewayModelsBaseUrl": {
       "type": "string",
-      "value": "[format('{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/service', variables('effectiveGatewayName')), '2025-09-01-preview').gatewayUrl)]"
+      "value": "[format('https://{0}/default/models/openai/v1', reference(resourceId('Microsoft.ApiManagement/aigateways', variables('effectiveGatewayName')), '2026-11-01').frontend.defaultHostname)]"
     },
     "connectionName": {
       "type": "string",
