@@ -7,11 +7,18 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+import asyncio
 import json
+import logging
 import os
 
 from aiohttp.web import Request, Response
-from microsoft_agents.activity import Activity, InvokeResponse
+from microsoft_agents.activity import (
+    Activity,
+    ActivityTypes,
+    DeliveryModes,
+    InvokeResponse,
+)
 from microsoft_agents.hosting.aiohttp import CloudAdapter
 from microsoft_agents.hosting.core import Agent, ClaimsIdentity, TurnContext
 from opentelemetry import propagate, trace
@@ -19,6 +26,7 @@ from opentelemetry.trace import Span, Status, StatusCode
 
 
 _TRACE_PARENT_ATTRIBUTE = "_foundry_request_trace_parent"
+logger = logging.getLogger(__name__)
 _request_trace_parent: ContextVar[str | None] = ContextVar(
     "foundry_request_trace_parent",
     default=None,
@@ -59,8 +67,26 @@ def _capture_current_trace_parent() -> str | None:
     return carrier.get("traceparent")
 
 
+def _requires_synchronous_response(activity: Activity) -> bool:
+    """Whether the caller reads the turn's result from the HTTP response."""
+    return activity.type == ActivityTypes.invoke or activity.delivery_mode in (
+        DeliveryModes.expect_replies,
+        DeliveryModes.stream,
+    )
+
+
 class CorrelatingCloudAdapter(CloudAdapter):
-    """Attach the current HTTP trace parent to each inbound activity."""
+    """Attach the trace parent to each activity and acknowledge long turns early.
+
+    The channel caller abandons the HTTP request after about 30 seconds, while a
+    model turn with tool calls can take longer. Activities whose replies are sent
+    through the Bot Connector are therefore acknowledged with ``202`` once the
+    request is validated, and the turn finishes in the background.
+    """
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._background_turns: set[asyncio.Task[None]] = set()
 
     async def process(self, request: Request, agent: Agent) -> Response | None:
         token = _request_trace_parent.set(_capture_current_trace_parent())
@@ -79,7 +105,37 @@ class CorrelatingCloudAdapter(CloudAdapter):
         if trace_parent:
             object.__setattr__(activity, _TRACE_PARENT_ATTRIBUTE, trace_parent)
 
-        return await super().process_activity(claims_identity, activity, callback)
+        if _requires_synchronous_response(activity):
+            return await super().process_activity(claims_identity, activity, callback)
+
+        turn = asyncio.create_task(
+            super().process_activity(claims_identity, activity, callback)
+        )
+        self._background_turns.add(turn)
+        turn.add_done_callback(self._complete_background_turn)
+        return None
+
+    def _complete_background_turn(self, turn: asyncio.Task[None]) -> None:
+        self._background_turns.discard(turn)
+        if not turn.cancelled() and turn.exception() is not None:
+            logger.error(
+                "Background agent turn failed after the activity was acknowledged.",
+                exc_info=turn.exception(),
+            )
+
+    async def wait_for_background_turns(self, timeout_seconds: float) -> None:
+        """Wait for acknowledged turns to send their replies before shutdown."""
+        if not self._background_turns:
+            return
+
+        _, pending = await asyncio.wait(
+            set(self._background_turns), timeout=timeout_seconds
+        )
+        if pending:
+            logger.warning(
+                "%d acknowledged agent turn(s) did not finish before shutdown.",
+                len(pending),
+            )
 
 
 class AgentRequestCorrelationMiddleware:

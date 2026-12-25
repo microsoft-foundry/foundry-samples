@@ -76,6 +76,8 @@ _CITATION_REFERENCE_PATTERN = re.compile(
     r'^\[(\d+)\]:\s+(https?://\S+?)(?:\s+"([^"]*)")?\s*$',
     re.MULTILINE,
 )
+# Bounded so a stuck turn cannot block container shutdown indefinitely.
+_BACKGROUND_TURN_SHUTDOWN_TIMEOUT_SECONDS = 50
 
 
 def _create_message_activity(text: str) -> Activity:
@@ -184,6 +186,7 @@ def _configure_application_insights() -> None:
     try:
         from azure.ai.projects.telemetry import AIProjectInstrumentor
         from azure.monitor.opentelemetry import configure_azure_monitor
+        from opentelemetry.instrumentation.aiohttp_client import AioHttpClientInstrumentor
         from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
         os.environ.setdefault("AZURE_EXPERIMENTAL_ENABLE_GENAI_TRACING", "true")
@@ -207,6 +210,7 @@ def _configure_application_insights() -> None:
             span_processors=span_processors,
         )
         AIProjectInstrumentor().instrument()
+        AioHttpClientInstrumentor().instrument()
         HTTPXClientInstrumentor().instrument()
         logger.info("Application Insights and Foundry GenAI telemetry configured.")
     except Exception:
@@ -510,6 +514,9 @@ class GenericAgentHost:
             await self.agent_instance.initialize()
 
     async def cleanup(self) -> None:
+        await self.adapter.wait_for_background_turns(
+            _BACKGROUND_TURN_SHUTDOWN_TIMEOUT_SECONDS
+        )
         if self.agent_instance:
             try:
                 await self.agent_instance.cleanup()
