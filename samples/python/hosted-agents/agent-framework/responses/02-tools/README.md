@@ -36,17 +36,19 @@ Follow the prompts to select or create a Foundry project in a region that suppor
 
 ### Provision Azure resources (if needed)
 
-If you don't already have a Foundry project:
+If you don't already have a Foundry project **and are using Model Router Auto**, run:
 
 ```bash
 azd provision
 ```
 
+If you are creating a new project for a **non-Model-Router region or a dedicated model**, skip the command above and follow step 1 in the next section so the project and model deployment are provisioned together.
+
 #### Deploying in a non-Model-Router region (or using a dedicated model)
 
 If you deploy to a region that doesn't support Model Router (such as `westus2`), or if Auto is unavailable or you prefer a dedicated model deployment:
 
-1. **For a new project:** Add a `deployments` entry under `services.ai-project` in `azure.yaml` for a tool-capable [Responses API model](https://learn.microsoft.com/azure/foundry/openai/how-to/responses#supported-models), version, and SKU [available in your target region](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) (model and SKU availability varies by region—for example, `gpt-5.4-mini` with `GlobalStandard` is broadly available across Azure OpenAI regions, but not in `westus2`). Clear any empty `AI_PROJECT_DEPLOYMENTS` override in the active `azd` environment (so `AI_PROJECT_DEPLOYMENTS=[]` does not override `azure.yaml`), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to the same deployment name, and then run `azd provision` to create the project and model deployment together.
+1. **For a new project (before running `azd provision`):** Add a `deployments` entry under `services.ai-project` in `azure.yaml` for a tool-capable [Responses API model](https://learn.microsoft.com/azure/foundry/openai/how-to/responses#supported-models), version, and SKU [available in your target region](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) (model and SKU availability varies by region—for example, `gpt-5.4-mini` with `GlobalStandard` is broadly available across Azure OpenAI regions, but not in `westus2`). Clear any empty `AI_PROJECT_DEPLOYMENTS` override in the active `azd` environment (so `AI_PROJECT_DEPLOYMENTS=[]` does not override `azure.yaml`), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to the same deployment name, and then provision the project and model deployment together. During interactive `azd provision`, verify that the selected model, version, and SKU match a tool-capable Responses model—or run `azd provision --no-prompt` once your subscription and location are configured to apply the `azure.yaml` defaults unchanged.
 
    **Example `azure.yaml` deployment block** (replace `name`, `model`, `version`, and `sku` with a model available in your region):
 
@@ -68,7 +70,7 @@ If you deploy to a region that doesn't support Model Router (such as `westus2`),
    ```bash
    azd env set AI_PROJECT_DEPLOYMENTS ""
    azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>" # match `deployments[].name` above (e.g., "gpt-5.4-mini")
-   azd provision
+   azd provision # verify interactive model prompts, or use `azd provision --no-prompt` once subscription and location are set
    ```
 
 2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a model in your project (or pick an existing deployment) and set:
