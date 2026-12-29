@@ -66,6 +66,8 @@ by the agent in step 6 (e.g. `ai-gateway/gpt-4o`).
 > a 3P provider, or your own gateway). Variant 6 adds a direct `ApiManagement` connection
 > to an existing Foundry account without creating a gateway. In every case the model is invoked through a
 > **prompt agent + Responses API** — see [Step 6](#step-6--create-an-agent-both-paths).
+> For variant **5**, follow the sample's [required permissions](../01-connections/ai-gateway-tier/README.md#required-permissions)
+> for hub deployment and runtime-key retrieval instead of the generic Admin role guidance below.
 
 ### Step 6 — create an agent
 
