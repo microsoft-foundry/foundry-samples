@@ -6,7 +6,7 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent with **
 
 ## How it works
 
-The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. By default it sets `model` to `"Auto"` (Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router)), so no model deployment is required in supported Model Router regions — override `AZURE_AI_MODEL_DEPLOYMENT_NAME` to target a dedicated deployment for production. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
+The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. By default it sets `model` to `"Auto"` (Foundry Model Router [Auto (preview)](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router)), so no model deployment is required in supported Model Router regions. Note that Auto processes requests as Global Standard and may route prompts and tool results outside Azure if your Foundry resource has an [eligible Claude deployment on Anthropic infrastructure](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#claude-models); if you have provider, data-residency, or data-handling requirements (or prefer a dedicated model for production), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to a compatible deployment that meets those requirements before invoking the sample. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
 
 ## Option 1: Azure Developer CLI (`azd`)
 
@@ -26,13 +26,14 @@ The agent uses `FoundryChatClient` from the Agent Framework and is served via `R
 
 No cloning required. Create a new folder and initialize from the manifest:
 
+- **Using Model Router Auto (default):** During `azd ai agent init`, select or create a Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with [Auto enabled](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#turn-off-auto) and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset so no model deployment is required.
+- **Using a dedicated model or a non-Model-Router region (such as `westus2`):** Select any [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) region during initialization, then follow [Deploying in a non-Model-Router region (or using a dedicated model)](#deploying-in-a-non-model-router-region-or-using-a-dedicated-model) below before provisioning or running the agent.
+
 ```bash
 mkdir my-tools-agent && cd my-tools-agent
 
 azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/02-tools/azure.yaml
 ```
-
-Follow the prompts to select or create a Foundry project in a region that supports **both** [Hosted Agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions) and [Model Router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models#supported-regions) (for example, `westus3`, `northcentralus`, or `eastus2`), with [Auto enabled](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure#turn-off-auto) and unassigned [Global Standard Model Router quota](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-quotas#quota-for-auto). Leave `AZURE_AI_MODEL_DEPLOYMENT_NAME` unset to use Model Router Auto with no model deployment required.
 
 ### Provision Azure resources (if needed)
 
@@ -73,7 +74,7 @@ If you deploy to a region that doesn't support Model Router (such as `westus2`),
    azd provision # verify interactive model prompts, or use `azd provision --no-prompt` once subscription and location are set
    ```
 
-2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a model in your project (or pick an existing deployment) and set:
+2. **For an existing Foundry project (including one already provisioned without a model):** Deploy a tool-capable [Responses API model](https://learn.microsoft.com/azure/foundry/openai/how-to/responses#supported-models) in your project—or pick an existing deployment that supports the Responses API and function calling (for example, not an embedding-only deployment)—and set:
 
    ```bash
    azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "<deployment-name>"
