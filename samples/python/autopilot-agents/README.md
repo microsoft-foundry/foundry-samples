@@ -14,6 +14,7 @@ participate in Microsoft Teams conversations.
 | [Meeting Assistant](meeting-assistant/README.md) | Post meeting agenda reminders and transcript-grounded closure reports. |
 | [Routines](routines/README.md) | Create timers and recurring reminders, inspect their stored schedule, and disable them from a personal Teams chat. |
 | [Calendar Assistant](calendar-assistant/README.md) | Read the assigned manager's calendar, find meeting times, and create a meeting after a complete preview and explicit approval in a personal Teams chat. |
+| [Workstream Manager](workstream-manager/README.md) | Index transcripts from invited Teams meetings and draft source-linked workstream updates, with one optional recurring or one-time delivery, in a personal Teams chat. |
 
 Start with the [Hello World walkthrough](hello-world/README.md#step-1-install-the-prerequisites).
 It contains the complete sequence: prerequisites, permissions, sign-in,
