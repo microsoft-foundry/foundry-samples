@@ -1,20 +1,19 @@
 # Long-horizon research with Deep Agents
 
 This sample adapts LangChain's [Build a deep research agent](https://docs.langchain.com/oss/python/deepagents/deep-research)
-tutorial to Microsoft Foundry hosting. The agent turns a broad research question
-into a plan, delegates focused searches to subagents, and saves a report with
-citations. Continue the same conversation to
-[revise the saved report and publish a new version](#download-and-update-reports).
+tutorial to Microsoft Foundry hosting over the Responses protocol.
 
-## What the sample demonstrates
+## Try these scenarios
 
-- Planning research with `TodoListMiddleware` and state-backed files.
-- Delegating focused topics to a single `research-agent` subagent type.
-- Discovering current sources with the managed `web_search` tool in a Foundry Toolbox.
-- Producing a structured report with consolidated inline citations.
-- Hosting the compiled Deep Agents graph through `ResponsesHostServer`.
-- Persisting LangGraph checkpoints with `FoundryCheckpointSaver`.
-- Publishing saved reports as private Azure Blob snapshots downloaded with Microsoft Entra ID.
+- **Bring together evidence from multiple sources.** Give the agent a broad
+  research question. It plans the work, delegates focused searches to research
+  subagents that use Foundry web search, and saves a report with citations.
+- **Continue after a review.** Return to the same conversation with new
+  evidence. The graph restores the saved report from its checkpoint and uses
+  it to [create a revised version](#download-and-update-reports).
+- **Share and verify both report versions.** Publish the original and revised
+  reports as separate private Azure Blob snapshots. Download each version with
+  Microsoft Entra ID and verify its SHA256 digest.
 
 ## How it works
 
@@ -196,7 +195,7 @@ configure these external grants. Recheck the instance principal after deployment
 wait for propagation, and then invoke:
 
 ```bash
-azd ai agent invoke "Research recent advances in small language models, publish the report, and return its Blob URL and SHA256 for Entra-authenticated download."
+azd ai agent invoke "Compare recent on-device small language models on memory use, latency, and quality. Delegate research on those topics and reconcile claims across sources. Save and publish the cited report, then return its Blob URL and SHA256."
 ```
 
 See [Microsoft Foundry hosted agents](https://learn.microsoft.com/azure/foundry/agents/how-to/deploy-hosted-agent) for the complete deployment workflow.
@@ -229,12 +228,19 @@ az storage blob download --account-name "$REPORT_STORAGE_ACCOUNT" --container-na
 Unlike the included downloader, the Azure CLI command does not compare SHA256;
 check the downloaded digest separately.
 
-In the same conversation, ask the agent to read `/report-v1.md`, copy it to
-`/report-v2.md`, and make the requested edits only to that copy. Ask it to read
-both saved files and return clearly labeled Blob URLs and digests for both.
-Download both with your own Entra identity and confirm the original saved file
-and earlier Blob remain unchanged. When calling the Responses API directly,
-carry the latest response ID and the hosted session ID.
+After reviewing the report, return to the same conversation and session. Send
+a follow-up request that requires the agent to use the saved report.
+
+```text
+Read /report-v1.md and find an additional source on memory use. Copy the original
+to /report-v2.md, then revise the copy to explain whether the new evidence changes
+the comparison. Publish the revised report and return its Blob URL and SHA256.
+```
+
+Download the revised report with your Entra identity. Check that it cites the
+new source, and use the original URL and digest to verify that the first
+published version is unchanged. For direct Responses API calls, pass the
+latest response ID as `previous_response_id` and reuse the hosted session ID.
 
 Publication failures leave the saved report editable and return no URL. Download
 access is evaluated using the downloader's Entra identity and current Blob RBAC,

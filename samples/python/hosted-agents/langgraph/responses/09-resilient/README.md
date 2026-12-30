@@ -3,25 +3,28 @@
 This sample hosts a [LangGraph](https://langchain-ai.github.io/langgraph/)
 trip-planning agent on Microsoft Foundry over the **Responses protocol** using
 [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting).
-Submit a stored background request and use its response ID to track the job
-after the client disconnects. If the host restarts, Agent Server restores the
-response and LangGraph resumes the turn from a durable checkpoint.
 
 > **Work in progress / experimental.** The resilience APIs and recovery
 > behavior demonstrated by this sample may change.
 
-[Create and retrieve a background response](#create-and-retrieve-a-response) or
-[test crash recovery](#test-crash-recovery) with the included client.
+## Try these scenarios
 
-The sample demonstrates:
-
-- background Responses with replayable SSE output;
-- exact LangGraph checkpoint recovery after a process restart;
-- linear multi-turn conversations and optional active-turn steering;
-- durable human approval before a sensitive tool executes;
-- retrieval and cancellation of stored responses; and
-- client recovery from connection failures, interrupted SSE streams, and HTTP
-  `5xx` responses.
+- **Start a background job and check it later.**
+  [Create a stored background response](#create-and-retrieve-a-response) and
+  use its response ID to check progress after the client disconnects.
+- **Reconnect to an interrupted stream.** The included client retrieves the
+  same response and replays events after its last SSE cursor when a connection
+  drops, the stream ends early, or the server returns an HTTP `5xx` error.
+- **Cancel an active job.** [Cancel a background response](#cancel-a-response)
+  by ID and check its terminal status.
+- **Recover after a host restart.** [Test crash recovery](#test-crash-recovery)
+  during a tool call. The same response continues from a durable LangGraph
+  checkpoint. [A step can run again](#graph-and-handler-behavior) if the host
+  stops before its progress is saved.
+- **Wait for human approval.** The graph pauses before booking a trip. In a
+  later turn, [approve or deny the booking](#approve-the-booking) to resolve it.
+- **Redirect a running turn.** Send a new instruction when the host advertises
+  steering support for the conversation.
 
 ## How It Works
 
@@ -188,7 +191,8 @@ uv run --no-sync python client.py --url "<hosted-responses-endpoint>" --auth
 
 After the hosted process restarts, the CUI retrieves the same stored response,
 resumes after its last SSE cursor, and restores the graph from its Foundry
-checkpoint.
+checkpoint. Check that the original response completes and reports that the
+pending tool call resumed from the checkpoint.
 
 ## Protocol reference
 
@@ -214,6 +218,11 @@ Retrieve the stored response by that same ID:
 ```bash
 curl "http://127.0.0.1:8088/responses/<response-id>"
 ```
+
+To poll for completion without streaming, set `stream` to `false` in the
+create request. You can close the client after submission and retrieve the
+response later by the same ID. Check the `status` field until it reaches a
+terminal state.
 
 ### Approve the booking
 
@@ -247,8 +256,8 @@ The sample CUI constructs both approval and denial responses automatically.
 curl -X POST "http://127.0.0.1:8088/responses/<response-id>/cancel"
 ```
 
-Cancellation stops future work but does not roll back completed checkpoints or
-external effects.
+Send the request while the response is active, then retrieve the same response
+and check for `cancelled`. Completed checkpoints and external effects persist.
 
 ## Recovery contract
 
