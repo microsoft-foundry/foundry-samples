@@ -1,6 +1,10 @@
-# LangGraph Deep Research Agent
+# Long-horizon research with Deep Agents
 
-This sample adapts LangChain's official [Build a deep research agent](https://docs.langchain.com/oss/python/deepagents/deep-research) tutorial to Microsoft Foundry hosting. The research workflow follows the tutorial, while the model, web search, durable checkpointing, and Responses protocol server use Microsoft Foundry.
+This sample adapts LangChain's [Build a deep research agent](https://docs.langchain.com/oss/python/deepagents/deep-research)
+tutorial to Microsoft Foundry hosting. The agent turns a broad research question
+into a plan, delegates focused searches to subagents, and saves a report with
+citations. Continue the same conversation to
+[revise the saved report and publish a new version](#download-and-update-reports).
 
 ## What the sample demonstrates
 
