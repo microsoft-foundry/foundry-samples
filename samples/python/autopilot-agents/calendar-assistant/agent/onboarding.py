@@ -149,11 +149,9 @@ Use exactly nine outcomes:
    Change the one remembered meeting when the user refers to "that meeting",
    "the meeting", or otherwise targets the most recent meeting. Return target
    last and exactly one action: add_attendee, remove_attendee, move, or cancel.
-   When the user includes a number or ordinal from the most recently displayed
-   meeting list, also return that result number as selection_number. It is
-   usually the number after move, cancel, remove, change, or select, or after
-   "meeting", "#", or "number", or an ordinal such as "the second one" or
-   "2nd". Never use a time or date number as selection_number. A request to
+   selection_number is only for choosing from a numbered meeting list the agent
+   just showed; never use it for clock times, dates, durations, or other
+   numbers. A request to
    edit a result by adding a literal email is add_attendee. This selects that
    meeting and proposes the requested change in one turn; do not tell the user
    to select it separately or invent a number.
@@ -1153,11 +1151,6 @@ def admit_proposal(
         return _admit_calendar_modify_proposal(source_text, proposal)
     if isinstance(proposal, CalendarDetailsProposal):
         if (
-            proposal.selection_number is not None
-            and proposal.subject_hint is not None
-        ):
-            raise InterpretationError("calendar_details_target_ambiguous")
-        if (
             proposal.subject_hint is None
             and (
                 proposal.start_date is not None
@@ -1165,8 +1158,6 @@ def admit_proposal(
             )
         ):
             raise InterpretationError("calendar_details_date_without_title")
-        if proposal.selection_number is not None:
-            _validate_grounded_selection(source_text, proposal.selection_number)
         subject_hint = _admit_subject_hint(source_text, proposal.subject_hint)
         if (
             proposal.start_date is not None
@@ -1192,7 +1183,6 @@ def admit_proposal(
             }
         )
     if isinstance(proposal, CalendarPickProposal):
-        _validate_grounded_selection(source_text, proposal.selection_number)
         return proposal
     if isinstance(proposal, (BriefingProposal, SuggestTimesProposal)):
         return _admit_resolved_calendar_proposal(
@@ -1389,7 +1379,6 @@ def _admit_calendar_modify_proposal(
     source_text: str,
     proposal: CalendarModifyProposal,
 ) -> CalendarModifyProposal | ElseProposal:
-    _validate_grounded_modify_selection(source_text, proposal)
     subject_hint = _admit_subject_hint(source_text, proposal.subject_hint)
     proposal = proposal.model_copy(update={"subject_hint": subject_hint})
     if subject_hint is None and (
@@ -1428,7 +1417,7 @@ def _admit_subject_hint(source_text: str, value: str | None) -> str | None:
     if subject_hint is None:
         return None
     evidence = _source_evidence_text(source_text)
-    subject_words = re.findall(r"[a-z0-9]+", subject_hint.casefold())
+    subject_words = re.findall(r"[^\W_]+", subject_hint.casefold())
     if (
         not subject_words
         or all(word in _GENERIC_MEETING_SUBJECT_WORDS for word in subject_words)
@@ -1436,45 +1425,6 @@ def _admit_subject_hint(source_text: str, value: str | None) -> str | None:
     ):
         raise InterpretationError("meeting_subject_not_grounded")
     return subject_hint
-
-
-def _validate_grounded_modify_selection(
-    source_text: str,
-    proposal: CalendarModifyProposal,
-) -> None:
-    if proposal.selection_number is not None:
-        _validate_grounded_selection(source_text, proposal.selection_number)
-
-
-def _validate_grounded_selection(
-    source_text: str,
-    selection_number: int,
-) -> None:
-    evidence = _EMAIL_TOKEN.sub("", _source_evidence_text(source_text))
-    numbers = re.findall(r"(?<!\d)([1-9]\d?)(?!\d)", evidence)
-    grounded = {int(number) for number in numbers}
-    ordinal_words = {
-        "first": 1,
-        "second": 2,
-        "third": 3,
-        "fourth": 4,
-        "fifth": 5,
-    }
-    grounded.update(
-        number
-        for word, number in ordinal_words.items()
-        if re.search(rf"\b{word}\b", evidence, flags=re.IGNORECASE)
-    )
-    grounded.update(
-        int(number)
-        for number in re.findall(
-            r"(?<!\d)([1-9]\d?)(?:st|nd|rd|th)(?![a-z0-9])",
-            evidence,
-            flags=re.IGNORECASE,
-        )
-    )
-    if selection_number not in grounded:
-        raise InterpretationError("meeting_selection_not_grounded")
 
 
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")

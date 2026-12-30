@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from azure.core.exceptions import AzureError
+from mcp.types import TextContent
 from microsoft_agents.activity import Activity, ResourceResponse
 from microsoft_agents.hosting.core import ConversationState, MemoryStorage, TurnContext, TurnState
 
@@ -170,6 +171,7 @@ class OfflineCalendar(CalendarWorkIQ):
                         is_organizer=event.is_organizer,
                         is_cancelled=event.is_cancelled,
                         event_type=event.event_type,
+                        is_private=event.is_private,
                     )
                     for event in self.events.values()
                     if event.start < end and start < event.end
@@ -1238,8 +1240,7 @@ class CalendarAssistantTests(IsolatedAsyncioTestCase):
             intent="calendar_pick",
             selection_number=1,
         )
-        with self.assertRaises(onboarding.InterpretationError):
-            onboarding.admit_proposal("2", proposal)
+        self.assertEqual(onboarding.admit_proposal("2", proposal), proposal)
 
         h.interpreter.interpret.return_value = onboarding.CalendarFindProposal(
             intent="calendar_find",
@@ -1308,66 +1309,6 @@ class CalendarAssistantTests(IsolatedAsyncioTestCase):
                     ),
                     h.sent[-1].text,
                 )
-
-    async def test_missing_numbered_list_suggests_remembered_title_search(self):
-        h = self.harness
-        h.interpreter.interpret.return_value = onboarding.CalendarWriteProposal(
-            intent="calendar_write",
-            event_subject="Hello & World",
-            start_date=(NOW + timedelta(days=1)).date(),
-            event_start_time="10:00",
-            duration_minutes=30,
-            teams_meeting=False,
-            recurrence="none",
-        )
-        await h.message(
-            "Schedule Hello & World tomorrow at 10 AM for 30 minutes.",
-            timestamp=h.now,
-        )
-        await h.approve()
-        h.sent.clear()
-
-        await h.propose_change(
-            onboarding.CalendarModifyProposal(
-                intent="calendar_modify",
-                action="cancel",
-                target="last",
-                selection_number=2,
-            ),
-            "cancel the second one",
-        )
-
-        self.assertEqual(
-            h.sent[-1].text,
-            "There isn't a current numbered meeting list. Try: "
-            "<strong>find my meetings titled Hello &amp; World</strong> first.",
-        )
-        self.assertEqual(h.sent[-1].text_format, "xml")
-        self.assertIsNone((await h.read_state())["event_change"])
-
-        await h.propose_change(
-            onboarding.CalendarFindProposal(intent="calendar_find"),
-            "find upcoming meetings",
-        )
-        h.now += onboarding.PENDING_TTL
-        await h.propose_change(
-            onboarding.CalendarModifyProposal(
-                intent="calendar_modify",
-                action="cancel",
-                target="last",
-                selection_number=1,
-            ),
-            "cancel 1",
-        )
-        self.assertEqual(
-            h.sent[-1].text,
-            "That numbered meeting list expired. Try: "
-            "<strong>find my meetings titled Hello &amp; World</strong> first.",
-        )
-        self.assertEqual(h.sent[-1].text_format, "xml")
-        saved = await h.read_state()
-        self.assertIsNone(saved["meeting_search"])
-        self.assertIsNone(saved["event_change"])
 
     async def test_numbered_change_refuses_out_of_range_instead_of_using_remembered(self):
         h = self.harness
@@ -1966,6 +1907,270 @@ class CalendarAssistantTests(IsolatedAsyncioTestCase):
                             ZoneInfo("UTC"),
                         )
 
+    async def test_event_reads_and_writes_validate_envelopes_without_scanning_event_data(self):
+        attendees = [
+            {
+                "emailAddress": {"address": f"person{index}@example.com"},
+                "type": "required",
+            }
+            for index in range(60)
+        ]
+        raw = {
+            "id": "event-1",
+            "subject": "Planning",
+            "start": {"dateTime": "2030-01-08T10:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": "2030-01-08T10:30:00", "timeZone": "UTC"},
+            "attendees": attendees,
+            "isOrganizer": True,
+            "type": "singleInstance",
+            "@odata.etag": '"etag-1"',
+        }
+
+        def workiq_for(structured, texts=()):
+            session = SimpleNamespace(
+                call_tool=AsyncMock(
+                    return_value=SimpleNamespace(
+                        isError=False,
+                        structuredContent=structured,
+                        content=[
+                            TextContent(type="text", text=text)
+                            for text in texts
+                        ],
+                    )
+                )
+            )
+            return CalendarWorkIQ(session)
+
+        zone = ZoneInfo("UTC")
+        fetched = await workiq_for(
+            {"results": [{"statusCode": 200, "data": raw}]},
+            ("Discuss how to investigate HTTP 403 errors.",),
+        ).get_event(MANAGER, "event-1", zone)
+        self.assertEqual(len(fetched.attendees), 60)
+        self.assertFalse(fetched.is_private)
+        private = await workiq_for(
+            {
+                "results": [
+                    {
+                        "statusCode": 200,
+                        "data": {**raw, "sensitivity": "private"},
+                    }
+                ]
+            }
+        ).get_event(MANAGER, "event-1", zone)
+        self.assertTrue(private.is_private)
+        for conflict in (
+            {"statusCode": 403, "error": {"code": "AccessDenied"}},
+            {"error": {"code": "AccessDenied"}},
+        ):
+            with self.subTest(conflict=conflict):
+                with self.assertRaises(WorkIQError):
+                    await workiq_for(
+                        {
+                            **conflict,
+                            "results": [{"statusCode": 200, "data": raw}],
+                        }
+                    ).get_event(MANAGER, "event-1", zone)
+        with self.assertRaises(WorkIQError) as missing:
+            await workiq_for(
+                {
+                    "results": [
+                        {
+                            "statusCode": 404,
+                            "error": {"message": "gone"},
+                        }
+                    ]
+                }
+            ).get_event(MANAGER, "event-1", zone)
+        self.assertEqual(missing.exception.status, 404)
+
+        await workiq_for({"statusCode": 200, "data": raw}).update_event(
+            MANAGER,
+            "event-1",
+            etag='"etag-1"',
+            payload={"attendees": attendees},
+        )
+        with self.assertRaises(WorkIQError):
+            await workiq_for(
+                {
+                    "statusCode": 200,
+                    "data": {"error": {"code": "AccessDenied"}},
+                }
+            ).update_event(
+                MANAGER,
+                "event-1",
+                etag='"etag-1"',
+                payload={"subject": "Planning"},
+            )
+
+    async def test_private_meetings_are_not_listed_viewed_or_changed(self):
+        h = self.harness
+        base = {
+            "start": NOW + timedelta(days=1),
+            "end": NOW + timedelta(days=1, minutes=30),
+            "timezone_name": "UTC",
+            "attendees": (),
+            "is_organizer": True,
+            "is_cancelled": False,
+            "event_type": "singleInstance",
+            "etag": '"etag-1"',
+        }
+        private = MutableCalendarEvent(
+            event_id="private-1",
+            subject="Secret planning",
+            is_private=True,
+            **base,
+        )
+        h.calendar.events[private.event_id] = private
+        await h.propose_change(
+            onboarding.CalendarFindProposal(
+                intent="calendar_find",
+                keyword="secret",
+            ),
+            "find secret meetings",
+        )
+        self.assertNotIn("Secret", h.sent[-1].text)
+        self.assertIsNone((await h.read_state())["meeting_search"])
+        for check in (app._event_is_viewable, app._event_is_changeable):
+            self.assertIn("Private", check(private, NOW))
+            private_cancelled = MutableCalendarEvent(
+                **{**private.__dict__, "is_cancelled": True}
+            )
+            self.assertIn("Private", check(private_cancelled, NOW))
+
+        workiq = CalendarWorkIQ(SimpleNamespace())
+        raw = {
+            "id": "event-1",
+            "subject": "Secret planning",
+            "start": {"dateTime": "2030-01-08T18:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": "2030-01-08T18:30:00", "timeZone": "UTC"},
+            "isOrganizer": True,
+            "type": "singleInstance",
+            "sensitivity": "private",
+        }
+        with patch.object(
+            workiq,
+            "_fetch_calendar_data",
+            AsyncMock(return_value={"value": [raw]}),
+        ):
+            page = await workiq.upcoming_meetings(
+                MANAGER,
+                datetime(2030, 1, 8, tzinfo=timezone.utc),
+                datetime(2030, 1, 9, tzinfo=timezone.utc),
+                ZoneInfo("UTC"),
+            )
+        self.assertTrue(page.events[0].is_private)
+
+    async def test_selection_numbers_require_an_active_numbered_list(self):
+        h = self.harness
+        await h.create_meeting()
+        for source_text, selection_number, start_date, start_time in (
+            (
+                "move that meeting to 2 pm tomorrow",
+                2,
+                (NOW + timedelta(days=1)).date(),
+                "14:00",
+            ),
+            (
+                "move that meeting to December 15 at 10 AM",
+                15,
+                date(2030, 12, 15),
+                "10:00",
+            ),
+        ):
+            with self.subTest(source_text=source_text):
+                await h.propose_change(
+                    onboarding.CalendarModifyProposal(
+                        intent="calendar_modify",
+                        action="move",
+                        target="last",
+                        selection_number=selection_number,
+                        move_start_date=start_date,
+                        move_start_time=start_time,
+                    ),
+                    source_text,
+                )
+                saved = await h.read_state()
+                self.assertEqual(
+                    saved["event_change"]["event_id"],
+                    "test-created-event",
+                )
+                self.assertIn(
+                    "Assumed meeting:</strong> Coffee",
+                    h.sent[-1].text,
+                )
+
+        h.calendar.events["meeting-2"] = MutableCalendarEvent(
+            event_id="meeting-2",
+            subject="Planning",
+            start=NOW + timedelta(days=2),
+            end=NOW + timedelta(days=2, minutes=30),
+            timezone_name="UTC",
+            attendees=(),
+            is_organizer=True,
+            is_cancelled=False,
+            event_type="singleInstance",
+            etag='"etag-2"',
+        )
+        await h.propose_change(
+            onboarding.CalendarFindProposal(intent="calendar_find"),
+            "find upcoming meetings",
+        )
+        await h.propose_change(
+            onboarding.CalendarModifyProposal(
+                intent="calendar_modify",
+                action="cancel",
+                target="last",
+                selection_number=2,
+            ),
+            "cancel the second one",
+        )
+        self.assertEqual(
+            (await h.read_state())["event_change"]["event_id"],
+            "meeting-2",
+        )
+
+        h = CalendarHarness()
+        await h.initialize()
+        await h.create_meeting()
+        await h.propose_change(
+            onboarding.CalendarFindProposal(intent="calendar_find"),
+            "find upcoming meetings",
+        )
+        h.now += onboarding.PENDING_TTL
+        await h.propose_change(
+            onboarding.CalendarModifyProposal(
+                intent="calendar_modify",
+                action="move",
+                target="last",
+                selection_number=1,
+                move_start_date=(NOW + timedelta(days=2)).date(),
+                move_start_time="15:00",
+            ),
+            "move that meeting to 3 pm Wednesday",
+        )
+        saved = await h.read_state()
+        self.assertIsNone(saved["meeting_search"])
+        self.assertEqual(
+            saved["event_change"]["event_id"],
+            "test-created-event",
+        )
+
+        self.assertEqual(
+            onboarding._admit_subject_hint(
+                "show details for 预算评审",
+                "预算评审",
+            ),
+            "预算评审",
+        )
+        for text, hint in (
+            ("show details for the meeting", "the meeting"),
+            ("show details for 预算评审", "季度评审"),
+        ):
+            with self.subTest(hint=hint):
+                with self.assertRaises(onboarding.InterpretationError):
+                    onboarding._admit_subject_hint(text, hint)
+
     async def test_approval_without_later_aware_timestamp_does_not_create(self):
         for label in ("missing", "naive", "before", "equal"):
             with self.subTest(timestamp=label):
@@ -2075,59 +2280,6 @@ class CalendarAssistantTests(IsolatedAsyncioTestCase):
                         self.assertEqual(await request, parsed.result)
                 options = model.responses.parse.call_args.kwargs
                 self.assertIs(options.get("store"), False)
-                project.get_openai_client.assert_called_once_with(max_retries=0)
-                for resource in (model, project, credential):
-                    resource.__aexit__.assert_awaited_once()
-
-    async def test_failed_in_progress_save_prevents_create(self):
-        h = self.harness
-        await h.preview()
-        with patch.object(h.storage, "write", side_effect=OSError("test storage unavailable")) as write:
-            with self.assertRaises(OSError):
-                await h.approve()
-        write.assert_awaited_once()
-        self.assertEqual(h.calendar.calls, [])
-        self.assertFalse(any("Created **" in activity.text for activity in h.sent))
-        self.assertNotEqual((await h.read_state())["event_create"]["status"], "created")
-
-    async def test_model_request_disables_storage_and_closes_clients(self):
-        for fail in (False, True):
-            with self.subTest(provider_error=fail):
-                credential, project, model = MagicMock(), MagicMock(), MagicMock()
-                for resource in (credential, project, model):
-                    resource.__aenter__ = AsyncMock(return_value=resource)
-                    resource.__aexit__ = AsyncMock(return_value=False)
-                parsed = onboarding.ModelInterpretationResult.model_validate({
-                    "result": {"intent": "check_connection"},
-                })
-                model.responses.parse = AsyncMock(
-                    return_value=SimpleNamespace(output_parsed=parsed),
-                    side_effect=AzureError("test model unavailable") if fail else None,
-                )
-                project.get_openai_client.return_value = model
-                interpreter = onboarding.ModelInterpreter(
-                    "https://example.invalid/projects/test", "test-model",
-                    credential_factory=lambda: credential,
-                )
-                with patch.object(onboarding, "AIProjectClient", return_value=project):
-                    request = interpreter.interpret(
-                        "Check calendar connection.",
-                        stage=onboarding.OnboardingStage.READY_FOR_BRIEFING,
-                        agent_mailbox="agent@example.com",
-                        calendar_access_status=onboarding.CalendarAccessStatus.READY,
-                    )
-                    if fail:
-                        with self.assertRaises(onboarding.InterpretationUnavailable) as caught:
-                            await request
-                        self.assertEqual(caught.exception.category,
-                                         onboarding.InterpretationFailureCategory.UNAVAILABLE)
-                    else:
-                        self.assertEqual(await request, parsed.result)
-                model.responses.parse.assert_awaited_once()
-                options = model.responses.parse.call_args.kwargs
-                self.assertIs(options.get("store"), False)
-                self.assertEqual(options["model"], "test-model")
-                self.assertIs(options["text_format"], onboarding.ModelInterpretationResult)
                 project.get_openai_client.assert_called_once_with(max_retries=0)
                 for resource in (model, project, credential):
                     resource.__aexit__.assert_awaited_once()

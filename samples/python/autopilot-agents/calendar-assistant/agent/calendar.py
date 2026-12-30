@@ -491,6 +491,7 @@ class RawMutableCalendarEvent(BaseModel):
     is_cancelled: bool = Field(default=False, alias="isCancelled")
     event_type: str = Field(alias="type", min_length=1, max_length=40)
     etag: str = Field(alias="@odata.etag", min_length=1, max_length=1000)
+    sensitivity: str | None = Field(default=None, max_length=40)
 
 
 class RawMeetingSearchEvent(BaseModel):
@@ -503,6 +504,7 @@ class RawMeetingSearchEvent(BaseModel):
     is_organizer: bool = Field(alias="isOrganizer")
     is_cancelled: bool = Field(default=False, alias="isCancelled")
     event_type: str = Field(alias="type", min_length=1, max_length=40)
+    sensitivity: str | None = Field(default=None, max_length=40)
 
 
 @dataclass(frozen=True)
@@ -541,6 +543,7 @@ class MutableCalendarEvent:
     recurrence_end_date: date | None = None
     recurrence_open_ended: bool = False
     is_recurring: bool = False
+    is_private: bool = False
 
 
 @dataclass(frozen=True)
@@ -552,6 +555,7 @@ class MeetingSearchEvent:
     is_organizer: bool
     is_cancelled: bool
     event_type: str
+    is_private: bool = False
 
 
 @dataclass(frozen=True)
@@ -697,6 +701,20 @@ _DIAGNOSTIC_CODE_PATHS = frozenset(
 )
 
 
+def _diagnostic_container_paths() -> frozenset[str]:
+    containers: set[str] = set()
+    for leaf in _DIAGNOSTIC_STATUS_PATHS | _DIAGNOSTIC_CODE_PATHS:
+        parts = leaf.split(".")[:-1]
+        for end in range(1, len(parts) + 1):
+            path = ".".join(parts[:end])
+            containers.add(path)
+            containers.add(path.removesuffix("[]"))
+    return frozenset(containers)
+
+
+_DIAGNOSTIC_CONTAINER_PATHS = _diagnostic_container_paths()
+
+
 def _project_value(
     value: object,
     *,
@@ -760,7 +778,8 @@ def _project_value(
                 )
             for key, child in item.items():
                 child_path = _diagnostic_path(path, key)
-                visit(child, child_path, depth + 1)
+                if child_path in _DIAGNOSTIC_CONTAINER_PATHS:
+                    visit(child, child_path, depth + 1)
             return
         if isinstance(item, list):
             for child in item:
@@ -1830,6 +1849,29 @@ class CalendarWorkIQ:
             )
             if conflicting is not None:
                 raise conflicting
+        elif operation is WorkIQOperation.GET_EVENT:
+            diagnostic_texts = (
+                []
+                if result.structuredContent is not None
+                else [
+                    item.text
+                    for item in result.content
+                    if isinstance(item, TextContent)
+                ]
+            )
+            status, code, diagnostic = _project_error_channels(
+                result.structuredContent,
+                diagnostic_texts,
+            )
+            if diagnostic.conflict:
+                raise _tool_failure(
+                    status,
+                    code,
+                    origin=WorkIQErrorOrigin.RESPONSE_VALIDATION,
+                    operation=operation,
+                    exception_class=WorkIQExceptionClass.RESPONSE_VALIDATION,
+                    diagnostic=diagnostic,
+                )
         data = result.structuredContent
         if data is None:
             texts = [item.text for item in result.content if isinstance(item, TextContent)]
@@ -2291,7 +2333,7 @@ class CalendarWorkIQ:
             raise _invalid_event_input()
         fields = (
             "id,subject,start,end,attendees,body,location,isOnlineMeeting,"
-            "recurrence,isOrganizer,isCancelled,type"
+            "recurrence,isOrganizer,isCancelled,type,sensitivity"
         )
         path = (
             f"/users/{quote(owner, safe='')}/events/"
@@ -2359,6 +2401,7 @@ class CalendarWorkIQ:
                 raw.recurrence is not None
                 or raw.event_type != "singleInstance"
             ),
+            is_private=(raw.sensitivity or "").lower() == "private",
         )
 
     async def update_event(
@@ -2483,7 +2526,9 @@ class CalendarWorkIQ:
             "startDateTime": start.isoformat(),
             "endDateTime": end.isoformat(),
             "$top": str(MAX_ITEMS),
-            "$select": "id,subject,start,end,isOrganizer,isCancelled,type",
+            "$select": (
+                "id,subject,start,end,isOrganizer,isCancelled,type,sensitivity"
+            ),
         }
         data = await self._fetch_calendar_data(f"{path}?{urlencode(params)}")
         values = data.get("value")
@@ -2512,6 +2557,7 @@ class CalendarWorkIQ:
                         is_organizer=raw.is_organizer,
                         is_cancelled=raw.is_cancelled,
                         event_type=raw.event_type,
+                        is_private=(raw.sensitivity or "").lower() == "private",
                     )
                 )
             except (

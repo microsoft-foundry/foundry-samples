@@ -429,6 +429,19 @@ def _meeting_search_suggestion(state: OnboardingState) -> str:
     return "find my upcoming meetings"
 
 
+def _has_active_meeting_search(
+    state: OnboardingState,
+    now: datetime,
+) -> bool:
+    search = state.meeting_search
+    if search is None:
+        return False
+    if now.astimezone(timezone.utc) >= search.expires_at.astimezone(timezone.utc):
+        state.meeting_search = None
+        return False
+    return True
+
+
 def _event_change_confirmation(change: PendingEventChange) -> str:
     subject = escape(change.subject)
     current_offset = _utc_offset_text(change.current_start)
@@ -544,6 +557,8 @@ def _event_is_changeable(
     event: MutableCalendarEvent | MeetingSearchEvent,
     now: datetime,
 ) -> str | None:
+    if event.is_private:
+        return "Private meetings can't be viewed or changed here."
     if event.is_cancelled:
         return "That meeting is already cancelled."
     if event.event_type != "singleInstance":
@@ -559,6 +574,8 @@ def _event_is_viewable(
     event: MutableCalendarEvent | MeetingSearchEvent,
     now: datetime,
 ) -> str | None:
+    if event.is_private:
+        return "Private meetings can't be viewed or changed here."
     if event.is_cancelled:
         return "That meeting is already cancelled."
     if (
@@ -1584,7 +1601,10 @@ class CalendarHandlers:
         if barrier is not None:
             return barrier[1], barrier[2]
         state.event_change = None
-        if request.selection_number is not None:
+        if (
+            request.selection_number is not None
+            and _has_active_meeting_search(state, now)
+        ):
             event, refusal = await self._select_meeting(
                 workiq,
                 state,
@@ -1987,7 +2007,10 @@ class CalendarHandlers:
         now: datetime,
     ) -> tuple[str, str]:
         selected_target = False
-        if request.selection_number is not None:
+        if (
+            request.selection_number is not None
+            and _has_active_meeting_search(state, now)
+        ):
             event, refusal = await self._select_meeting(
                 workiq,
                 state,
