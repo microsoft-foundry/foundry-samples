@@ -131,7 +131,7 @@ azd ai agent invoke "What is the weather in Seattle?"
 
 ### Configure environment variables
 
-Copy [.env.example](src/agent-framework-agent-with-local-tools-responses/.env.example) to `.env` in `src/agent-framework-agent-with-local-tools-responses/` (VS Code / Foundry Toolkit reads this `.env` file rather than the active `azd` environment). Set `FOUNDRY_PROJECT_ENDPOINT`, and if you are using a dedicated model deployment instead of Model Router Auto (or deploying to a non-Model-Router region), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to a tool-capable Responses API deployment name before running or deploying from the Toolkit.
+Copy [.env.example](src/agent-framework-agent-with-local-tools-responses/.env.example) to `.env` in `src/agent-framework-agent-with-local-tools-responses/` (VS Code / Foundry Toolkit reads this `.env` file rather than the active `azd` environment). Set `FOUNDRY_PROJECT_ENDPOINT` and review the Auto prerequisites in [Initialize the agent project](#initialize-the-agent-project) (supported region, Auto enabled, unassigned Global Standard Model Router quota, and verifying a reused resource has no existing deployment named `Auto`) before running or deploying. If you are using a dedicated model deployment instead of Model Router Auto (or deploying to a non-Model-Router region), set `AZURE_AI_MODEL_DEPLOYMENT_NAME` to a tool-capable Responses API deployment name before running or deploying from the Toolkit.
 
 ### Run and debug the agent
 
@@ -145,7 +145,7 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ### Deploy to Foundry
 
-1. Open the Command Palette (`Ctrl+Shift+P`) and run **Foundry Toolkit: Deploy Hosted Agent**. The extension opens a **Deploy Hosted Agent** wizard and reads `agent.yaml` to auto-populate settings.
+1. Open the sample root folder (`02-tools`) in VS Code, open the Command Palette (`Ctrl+Shift+P`), and run **Foundry Toolkit: Deploy Hosted Agent**. The extension opens a **Deploy Hosted Agent** wizard and reads [azure.yaml](azure.yaml) to auto-populate settings (including resolving `AZURE_AI_MODEL_DEPLOYMENT_NAME` from `.env` via the hosted service's `env` map).
 2. If prompted, complete **Foundry Project Setup** to select subscription and project.
 3. On the **Basics** tab, choose deployment method (**Code** or **Container**) and confirm the agent name.
 4. On **Review + Deploy**, confirm runtime details, pick **CPU and Memory** size, and click **Deploy**.
