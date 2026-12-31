@@ -3,6 +3,8 @@
 This sample hosts a [LangGraph](https://langchain-ai.github.io/langgraph/)
 trip-planning agent on Microsoft Foundry over the **Responses protocol** using
 [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting).
+Submit a job in the background and use its response ID to check progress after
+the client disconnects.
 
 > **Work in progress / experimental.** The resilience APIs and recovery
 > behavior demonstrated by this sample may change.
@@ -17,7 +19,7 @@ trip-planning agent on Microsoft Foundry over the **Responses protocol** using
   drops, the stream ends early, or the server returns an HTTP `5xx` error.
 - **Cancel an active job.** [Cancel a background response](#cancel-a-response)
   by ID and check its terminal status.
-- **Recover after a host restart.** [Test crash recovery](#test-crash-recovery)
+- **Recover after a host restart.** [Validate crash recovery](#validate-crash-recovery)
   during a tool call. The same response continues from a durable LangGraph
   checkpoint. [A step can run again](#graph-and-handler-behavior) if the host
   stops before its progress is saved.
@@ -155,7 +157,11 @@ Use the Textual client for the approval, reconnect, steering, and
 crash-recovery flows because it preserves the stable response and conversation
 IDs required by this sample.
 
-## Test crash recovery
+<a name="test-crash-recovery"></a>
+
+## Validate crash recovery
+
+### Validate locally with the Textual client
 
 Start the host normally:
 
@@ -173,26 +179,45 @@ uv run --no-sync python client.py
 Enter:
 
 ```text
-Call simulate_crash, recover, and report the result.
+Call simulate_crash once. After it returns, repeat the tool result verbatim.
 ```
 
 The tool terminates the host on its first execution. Restart the host with the
-same command before the client timeout expires. The CUI retrieves the same
-stored response, resumes after its last SSE cursor, and restores the graph from
-the local state store; do not submit the original request again. By default,
-Agent Server and LangGraph persist local state beneath `~/.agentserver`.
+same command before the client timeout expires. Leave the client open. It
+retrieves the original response and replays events after its last SSE cursor.
+By default, Agent Server and LangGraph store local state under `~/.agentserver`.
+Check that the client shows `completed` and reports that the pending tool call
+resumed from the checkpoint.
 
-The same flow works against a deployed Foundry agent:
+### Validate on Foundry with azd
+
+After [deploying the agent](#deploying-the-agent-to-foundry), submit the same
+test as a stored background response. Save the response ID returned by `azd`.
 
 ```bash
-cd client
-uv run --no-sync python client.py --url "<hosted-responses-endpoint>" --auth
+azd ai agent invoke --new-session --new-conversation --long-running --no-wait \
+  "Call simulate_crash once. After it returns, repeat the tool result verbatim."
 ```
 
-After the hosted process restarts, the CUI retrieves the same stored response,
-resumes after its last SSE cursor, and restores the graph from its Foundry
-checkpoint. Check that the original response completes and reports that the
-pending tool call resumed from the checkpoint.
+Use the saved ID to follow the response through host replacement and check its
+final status.
+
+```bash
+azd ai agent invocations follow --protocol responses --id "<response-id>"
+azd ai agent invocations show --protocol responses --id "<response-id>"
+```
+
+If the connection drops while Foundry replaces the process, run `follow` again
+with the same ID. Confirm that the original response reaches `completed` and
+reports the following result from the recovered tool call.
+
+```text
+Crash recovery succeeded; resumed the pending tool call from checkpoint.
+```
+
+To watch stream replay in the Textual client, start it with
+`uv run --no-sync python client.py --url "<hosted-responses-endpoint>" --auth`
+from the `client` directory and send the same recovery prompt.
 
 ## Protocol reference
 

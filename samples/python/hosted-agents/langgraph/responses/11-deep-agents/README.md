@@ -1,6 +1,8 @@
-# Long-horizon research with Deep Agents
+# Run multi-step research with Deep Agents
 
-This sample adapts LangChain's [Build a deep research agent](https://docs.langchain.com/oss/python/deepagents/deep-research)
+Plan research, delegate focused searches, and save a cited report that you can
+revise in a later turn. This sample adapts LangChain's
+[Build a deep research agent](https://docs.langchain.com/oss/python/deepagents/deep-research)
 tutorial to Microsoft Foundry hosting over the Responses protocol.
 
 ## Try these scenarios
