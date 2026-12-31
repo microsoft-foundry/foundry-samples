@@ -1,7 +1,7 @@
-# What this sample demonstrates
+# Run long-running LangGraph jobs with resilient Responses
 
-A [LangGraph](https://langchain-ai.github.io/langgraph/) trip-planning agent
-hosted on Microsoft Foundry over the **Responses protocol** using
+This sample hosts a [LangGraph](https://langchain-ai.github.io/langgraph/)
+trip-planning agent on Microsoft Foundry over the **Responses protocol** using
 [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting).
 The sample combines Agent Server's resilient background response lifecycle
 with durable LangGraph checkpoints so an interrupted turn can continue after
@@ -10,15 +10,24 @@ the host restarts.
 > **Work in progress / experimental.** The resilience APIs and recovery
 > behavior demonstrated by this sample may change.
 
-It demonstrates:
+## Try these scenarios
 
-- background Responses with replayable SSE output;
-- exact LangGraph checkpoint recovery after a process restart;
-- linear multi-turn conversations and optional active-turn steering;
-- durable human approval before a sensitive tool executes;
-- retrieval and cancellation of stored responses; and
-- client recovery from connection failures, interrupted SSE streams, and HTTP
-  `5xx` responses.
+- **Start a background job and check it later.**
+  [Create a stored background response](#create-and-retrieve-a-response) and
+  use its response ID to check progress after the client disconnects.
+- **Reconnect to an interrupted stream.** The included client retrieves the
+  same response and replays events after its last SSE cursor when a connection
+  drops, the stream ends early, or the server returns an HTTP `5xx` error.
+- **Cancel an active job.** [Cancel a background response](#cancel-a-response)
+  by ID and check its terminal status.
+- **Recover after a host restart.** [Validate crash recovery](#validate-crash-recovery)
+  during a tool call. The same response continues from a durable LangGraph
+  checkpoint. [A step can run again](#graph-and-handler-behavior) if the host
+  stops before its progress is saved.
+- **Wait for human approval.** The graph pauses before booking a trip. In a
+  later turn, [approve or deny the booking](#approve-the-booking) to resolve it.
+- **Redirect a running turn.** Send a new instruction when the host advertises
+  steering support for the conversation.
 
 ## How It Works
 
@@ -145,47 +154,74 @@ Then open **Agent Inspector** in VS Code
 Find flights and a hotel for a two-night trip to Paris.
 ```
 
-Use the Textual client for the approval, reconnect, steering, and
-crash-recovery flows because it preserves the stable response and conversation
-IDs required by this sample.
+Use the Textual client to try approval, stream reconnect, and steering. To test
+recovery from a host process crash, follow the [crash recovery walkthrough](#validate-crash-recovery).
 
-## Test crash recovery
+<a name="test-crash-recovery"></a>
 
-Start the host normally:
+## Validate crash recovery
+
+### Validate locally with azd
+
+From the sample root, start the host.
 
 ```bash
 azd ai agent run --no-client
 ```
 
-Start the CUI in another terminal:
+In a second terminal, submit a stored background response to the local
+endpoint. Save the `id` from the JSON response.
 
 ```bash
-cd client
-uv run --no-sync python client.py
+curl -sS -X POST http://127.0.0.1:8088/responses \
+  -H "Content-Type: application/json" \
+  -d '{
+    "input": "Call simulate_crash once. After it returns, repeat the tool result verbatim.",
+    "background": true,
+    "store": true
+  }'
 ```
 
-Enter:
+The tool stops the host on its first execution. Restart the host with
+`azd ai agent run --no-client` from the same directory and with the same
+environment and local state. Retrieve the original response by ID.
+
+```bash
+curl -sS "http://127.0.0.1:8088/responses/<response-id>"
+```
+
+If the response is still in progress, repeat the GET request with the same ID.
+
+### Validate on Foundry with azd
+
+After [deploying the agent to Foundry](#deploying-the-agent-to-foundry), use
+`azd` to submit a stored background response. The `simulate_crash` tool stops
+the host process on its first execution. Save the response ID returned by `azd`.
+
+```bash
+azd ai agent invoke --new-session --new-conversation --long-running --no-wait \
+  "Call simulate_crash once. After it returns, repeat the tool result verbatim."
+```
+
+Use the saved ID to follow the response through host replacement and check its
+final status.
+
+```bash
+azd ai agent invocations follow --protocol responses --id "<response-id>"
+azd ai agent invocations show --protocol responses --id "<response-id>"
+```
+
+If the connection drops while Foundry replaces the process, run `follow` again
+with the same ID.
+
+### Check the recovered response
+
+In either environment, confirm that the original response reaches `completed`
+and reports the following result from the recovered tool call.
 
 ```text
-Call simulate_crash, recover, and report the result.
+Crash recovery succeeded; resumed the pending tool call from checkpoint.
 ```
-
-The tool terminates the host on its first execution. Restart the host with the
-same command before the client timeout expires. The CUI retrieves the same
-stored response, resumes after its last SSE cursor, and restores the graph from
-the local state store; do not submit the original request again. By default,
-Agent Server and LangGraph persist local state beneath `~/.agentserver`.
-
-The same flow works against a deployed Foundry agent:
-
-```bash
-cd client
-uv run --no-sync python client.py --url "<hosted-responses-endpoint>" --auth
-```
-
-After the hosted process restarts, the CUI retrieves the same stored response,
-resumes after its last SSE cursor, and restores the graph from its Foundry
-checkpoint.
 
 ## Protocol reference
 
@@ -211,6 +247,11 @@ Retrieve the stored response by that same ID:
 ```bash
 curl "http://127.0.0.1:8088/responses/<response-id>"
 ```
+
+To poll for completion without streaming, set `stream` to `false` in the
+create request. You can close the client after submission and retrieve the
+response later by the same ID. Check the `status` field until it reaches a
+terminal state.
 
 ### Approve the booking
 
@@ -244,8 +285,8 @@ The sample CUI constructs both approval and denial responses automatically.
 curl -X POST "http://127.0.0.1:8088/responses/<response-id>/cancel"
 ```
 
-Cancellation stops future work but does not roll back completed checkpoints or
-external effects.
+Send the request while the response is active, then retrieve the same response
+and check for `cancelled`. Completed checkpoints and external effects persist.
 
 ## Recovery contract
 
