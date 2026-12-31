@@ -166,7 +166,7 @@ wheels = [
 
 [[package]]
 name = "azure-ai-agentserver-core"
-version = "2.1.0"
+version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -179,23 +179,24 @@ dependencies = [
     { name = "opentelemetry-sdk" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/8d/cd4e4231b35cb966def75ed9e63d16704423d07b29e6ca9474921caf5751/azure_ai_agentserver_core-2.1.0.tar.gz", hash = "sha256:b4d6422357a03baa2c74e86fe121473aed99669a3f5f5f4904812c213038eb0f", size = 381781, upload-time = "2026-08-27T07:48:36Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/f5/33c20e16fb09950a9c557356eb5b7f07dd4726aa9a795ac82ad054447453/azure_ai_agentserver_core-2.4.0.tar.gz", hash = "sha256:644a458804639677ff1d20595e45f8b840af127054d434ad1c2f7c54d06e6b09", size = 479526, upload-time = "2026-12-17T09:10:35.853Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/54/5a/c369f89bdd1b64cdc17f70043ac060c6021a689c9696baf0a670a689443c/azure_ai_agentserver_core-2.1.0-py3-none-any.whl", hash = "sha256:d70291f79e9676d62462b0ba7e8755fd129260c28f41a91158fe590bf9a2c975", size = 209663, upload-time = "2026-08-26T07:53:09Z" },
+    { url = "https://files.pythonhosted.org/packages/24/5c/26d8e76318d4c8fa3cff2c5542817e89e8372a4b8fd9b471a72b07dcea73/azure_ai_agentserver_core-2.4.0-py3-none-any.whl", hash = "sha256:2328827a7b623e77d779fa5766f1f750428a584f3d526f593df44d19a4704c8c", size = 235964, upload-time = "2026-12-17T09:10:37.795Z" },
 ]
 
 [[package]]
 name = "azure-ai-agentserver-invocations"
-version = "1.1.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "azure-ai-agentserver-core" },
     { name = "azure-core" },
+    { name = "opentelemetry-api" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/fc/e419daf6e426dbfd85697f933f7fe5e7de6ee7f894b760a2b237d0768ef8/azure_ai_agentserver_invocations-1.1.0.tar.gz", hash = "sha256:598ad66779283d3b397b3c882075b8c1a32f745e517340e67e47f428646df3ed", size = 150610, upload-time = "2026-08-27T08:23:51Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/82/46b0dc477328241756346b871814dbc6781c78f419d82f621d5ee4822949/azure_ai_agentserver_invocations-1.4.0.tar.gz", hash = "sha256:d02c2f7570f9901747a1ceeba14ecf76a7696256e101bbe006b953625f78e0d2", size = 234792, upload-time = "2026-12-17T09:57:58.282Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/ed/dd64f3e6a74d400ca3b7721485eb15d7388bb216c58a31984ee1f3740a42/azure_ai_agentserver_invocations-1.1.0-py3-none-any.whl", hash = "sha256:99b5a848647075396b872f7e7e1285d4565ea1cdded160fef4c668dfd4bf0c7d", size = 48170, upload-time = "2026-08-26T07:53:18Z" },
+    { url = "https://files.pythonhosted.org/packages/97/7f/f9613446fde92bbe15c1b42edb8084b18a90bd779f1ca1f0f3e6736a165b/azure_ai_agentserver_invocations-1.4.0-py3-none-any.whl", hash = "sha256:9edb86007565cc966eeba2e054dd1d370de100d1f291086716846dfa3f256676", size = 63583, upload-time = "2026-12-17T09:57:59.879Z" },
 ]
 
 [[package]]
@@ -656,7 +657,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "azure-ai-agentserver-invocations", specifier = "==1.1.0" },
+    { name = "azure-ai-agentserver-invocations", specifier = "==1.4.0" },
     { name = "azure-identity", specifier = ">=1.17.0" },
     { name = "debugpy" },
     { name = "github-copilot-sdk", specifier = "==1.0.11" },

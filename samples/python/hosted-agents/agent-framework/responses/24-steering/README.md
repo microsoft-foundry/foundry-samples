@@ -20,18 +20,12 @@ Agent Server owns conversation admission:
 1. The first stored background response starts on a conversation.
 2. A second request uses the same `conversation` while the first response is
    active.
-3. The second response is accepted while the first remains `in_progress`.
-4. Both response IDs independently reach a terminal state.
+3. The second create returns `queued` with a distinct response ID.
+4. The host winds down the active turn before running the queued turn. Both
+   responses can be retrieved by ID.
 
 Do not include `previous_response_id` in the steering request. Responses rejects
 a request that supplies both `conversation` and `previous_response_id`.
-
-> [!NOTE]
-> The current published Python hosting beta differs from the .NET host used by
-> the reference sample. It reports the admitted second response as
-> `in_progress`, not `queued`, and does not guarantee serialized completion
-> order. This sample demonstrates the Python API that is currently supported;
-> it does not claim the .NET queue semantics.
 
 ## Prerequisites
 
@@ -159,9 +153,10 @@ azd ai agent invocations follow --id <first-response-id>
 azd ai agent invocations follow
 ```
 
-The current published Python beta reports the admitted second response as
-`in_progress`, not `queued`, and it can complete before or after the first.
-Use `show` to inspect either response without following its output:
+With the Python Responses SDK 2.5.0, the second create returns `queued` if the
+first turn is still active. The first turn can wind down before its tool
+finishes, so `[FIRST-NATURAL-COMPLETE]` is not required. Use `show` to inspect
+either response without following its output:
 
 ```bash
 azd ai agent invocations show --id <first-response-id>
@@ -171,12 +166,12 @@ azd ai agent invocations show
 Successful steering proves all of the following:
 
 - the first create returned `in_progress`;
-- the second create was accepted before the first completed;
+- the second create returned `queued` while the first turn was active;
 - `azd` reused the same session and conversation;
+- the first response reached a terminal state before the second turn ran;
 - the second response completed and contains
   `[STEERING-SUCCEEDED:AZD]`;
-- the second request did not use `previous_response_id`;
-- the first response eventually completed with `[FIRST-NATURAL-COMPLETE]`.
+- the second request did not use `previous_response_id`.
 
 ## Steering contract
 

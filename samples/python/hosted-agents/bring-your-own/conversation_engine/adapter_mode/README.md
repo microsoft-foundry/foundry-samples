@@ -123,7 +123,7 @@ producer-pump task, forced thread termination or business-state rollback.
 ## Prerequisites
 
 1. Python 3.13 and uv. Runtime dependencies are fully pinned in `uv.lock`, including public
-   `azure-ai-agentserver-invocations==1.3.0b1` and Core `2.3.0b2`.
+   `azure-ai-agentserver-invocations==1.4.0` and Core `2.4.0`.
 2. For deployment: azd 1.32.0+ with `azure.ai.agents` 1.0.0-beta.13+,
    a Foundry project and permissions to deploy Hosted and Voice agents.
 3. The target environment must support dedicated Vienna/APIM CE routing and

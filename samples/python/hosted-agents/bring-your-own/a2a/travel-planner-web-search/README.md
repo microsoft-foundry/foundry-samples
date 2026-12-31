@@ -108,9 +108,9 @@ updates preserve requirements, revision and recommendation without repricing.
 
 Follow the shared [Python startup configuration](../../../README.md#python-startup-configuration).
 Each runtime has its own pinned `pyproject.toml` and `uv.lock`; no Docker is needed.
-All three runtimes pin the November 5, 2026 public PyPI beta releases:
+All three runtimes pin these public PyPI releases:
 `azure-ai-agentserver-a2a==1.0.0b1` and
-`azure-ai-agentserver-core==2.3.1b1`. No development-feed configuration is needed.
+`azure-ai-agentserver-core==2.4.0`. No development-feed configuration is needed.
 
 Run the offline research regressions from this sample directory using the
 planner's pinned runtime dependencies:
