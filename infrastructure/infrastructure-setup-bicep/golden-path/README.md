@@ -41,7 +41,7 @@ Deploy [`41-standard-agent-setup`](../41-standard-agent-setup/) (standard, BYO d
 | 2 | **No separate gateway** — model in another Foundry / Azure OpenAI account | Reach a model that lives in another account/project without standing up your own APIM — point a **ModelGateway** connection straight at that account's inference endpoint | [`01-connections/model-gateway`](../01-connections/model-gateway/) (`samples/parameters-foundryazureai.json`, `parameters-foundryopenai.json`, or `parameters-foundryanthropic.json`) | API key / OAuth2 |
 | 3 | **Third-party model provider** | Model hosted by a 3P provider (e.g. OpenAI) reached through the Foundry **ModelGateway** connection | [`01-connections/model-gateway`](../01-connections/model-gateway/) (`samples/parameters-openai.json`) | API key / OAuth2 |
 | 4 | **BYOM + BYOG** (your own 3P gateway) | Your own non-APIM gateway (LiteLLM, Kong, a custom proxy, …) in front of your models | [`01-connections/model-gateway`](../01-connections/model-gateway/) (custom `targetUrl` + headers / auth) | API key / OAuth2 |
-| 5 | **AI Gateway tier** (preview) — dedicated gateway fronting a Foundry model | You want the purpose-built AI Gateway tier (APIM **`AIGateway`** SKU) with a token-limit policy in front of a Foundry model, consumed by one or more spoke projects (same or cross-subscription) | [`01-connections/ai-gateway-tier`](../01-connections/ai-gateway-tier/) — deploy `main.bicep` (hub: account + model + gateway) **once**, then `connection.bicep` per spoke project | Gateway runtime key (`api-key`) |
+| 5 | **AI Gateway tier** (preview) — dedicated gateway fronting a Foundry model | You want the purpose-built AI Gateway tier (standalone **`Microsoft.ApiManagement/aigateways@2026-11-01`**, SKU **`Standard`**) with a token-limit policy in front of a Foundry model, consumed by one or more spoke projects (same or cross-subscription) | [`01-connections/ai-gateway-tier`](../01-connections/ai-gateway-tier/) — deploy `main.bicep` (hub: account + model + gateway) **once**, then `connection.bicep` per spoke project | Gateway runtime key (`api-key`) |
 | 6 | **Direct Foundry connection with PMI** | Reach an existing Foundry model without a separate gateway or API keys; grant the source project's identity access on the target account | [`01-connections/foundry-model-connection`](../01-connections/foundry-model-connection/) — `ApiManagement` connection plus optional Foundry User role assignment | Project MI |
 
 All six produce a **connection** whose model is referenced as `<connectionName>/<modelName>`
@@ -60,12 +60,14 @@ by the agent in step 6 (e.g. `ai-gateway/gpt-4o`).
 
 > [!NOTE]
 > Variants **1 and 5** *create* the gateway infra for you — variant 1 a public APIM, variant 5
-> the **AI Gateway tier** (`AIGateway` SKU) hub (deploy its `main.bicep` once; multiple spoke
+> the **AI Gateway tier** (standalone `Microsoft.ApiManagement/aigateways`, SKU `Standard`) hub (deploy its `main.bicep` once; multiple spoke
 > projects/subscriptions attach with `connection.bicep`). Variants 2–4 add a **ModelGateway**
 > connection to an upstream endpoint that already exists (another Foundry/Azure OpenAI account,
 > a 3P provider, or your own gateway). Variant 6 adds a direct `ApiManagement` connection
 > to an existing Foundry account without creating a gateway. In every case the model is invoked through a
 > **prompt agent + Responses API** — see [Step 6](#step-6--create-an-agent-both-paths).
+> For variant **5**, follow the sample's [required permissions](../01-connections/ai-gateway-tier/README.md#required-permissions)
+> for hub deployment and runtime-key retrieval instead of the generic Admin role guidance below.
 
 ### Step 6 — create an agent
 
