@@ -20,31 +20,25 @@
       - A private hub Foundry account (publicNetworkAccess Disabled) + model + a
         private endpoint into the pe-subnet (reusing the cognitive DNS zones the
         foundation creates).
-      - An apim-outbound subnet (delegated Microsoft.Web/serverFarms, NSG) on the VNet.
-      - The AI Gateway tier instance (Microsoft.ApiManagement/service, AIGateway
-        SKU) with INBOUND-PUBLIC + OUTBOUND-PRIVATE networking: virtualNetworkType
-        'External' + outbound virtualNetworkConfiguration into the delegated subnet,
-        publicNetworkAccess 'Enabled'. This mirrors the StandardV2 byom-cross-region
-        posture: the gateway endpoint stays reachable by the managed Agent Service
-        inference plane, while the gateway reaches the private hub account over the
-        VNet. A fully-private gateway (publicNetworkAccess Disabled + inbound PE) is
-        NOT used because connected-model calls originate from the managed inference
-        plane, not the delegated agent subnet.
+      - An apim-outbound subnet (delegated Microsoft.App/environments, NSG) on the VNet.
+      - The standalone AI Gateway instance (Microsoft.ApiManagement/aigateways,
+        2026-11-01) with INBOUND-PUBLIC + OUTBOUND-PRIVATE networking: backend.subnet
+        points to the delegated subnet. This sample leaves the frontend public and
+        does not configure gateway inbound private endpoints. The project's data
+        proxy in the agent subnet reaches the public frontend hostname with the runtime key, so that
+        subnet needs outbound HTTPS access to the gateway. The gateway reaches the
+        private hub account over the VNet.
       - The Foundry model provider (managed-identity import), a gateway model with a
-        token-limit policy, a runtime key, and the gateway MI's Foundry User role.
+        token-limit policy, a callable alias, a runtime key, and the gateway MI's Foundry User role.
       - The ModelGateway "Admin-connected models" connection on the project, so an
         agent references the model as <connectionName>/<modelName>.
 
-  Single region: the AIGateway SKU deploys only in East US 2 / Sweden Central, and
+  Single region: this sample selects East US 2 / Sweden Central, and
   outbound integration requires the VNet in the SAME region, so the whole sample
-  deploys in one of those regions (default swedencentral). The region parameter is
+  deploys in one of those regions (default swedencentral). Check current gateway
+  and model availability before deployment. The region parameter is
   named `region` (not `location`) so generic tooling that rewrites `location`
-  cannot relocate an AIGateway sample out of its supported regions.
-
-  The AIGateway networking property shapes (virtualNetworkType /
-  virtualNetworkConfiguration / publicNetworkAccess) are verified against the live
-  AIGateway SKU; the type emits BCP081 (no types available) so they can't be
-  validated at build time — keep these exact values.
+  cannot relocate an AI Gateway sample out of its supported regions.
 
   Verified against:
     https://learn.microsoft.com/azure/api-management/ai-gateway-configure-private-networking
@@ -57,13 +51,13 @@ targetScope = 'resourceGroup'
 // ---------------------------------------------------------------------------
 // Region — single region for the whole sample (foundation + hub + gateway).
 // Named `region` (not `location`) so generic tooling that rewrites `location`
-// cannot relocate an AIGateway sample out of its supported regions.
+// cannot relocate an AI Gateway sample out of its supported regions.
 // ---------------------------------------------------------------------------
 @allowed([
   'eastus2'
   'swedencentral'
 ])
-@description('Region for every resource in this sample. The AIGateway SKU is a release-gated preview available only in East US 2 / Sweden Central, and its outbound integration needs a co-regional VNet, so the whole sample deploys in one of these regions.')
+@description('Region for every resource in this sample. This sample selects East US 2 / Sweden Central; verify current gateway and model availability. Outbound integration needs a co-regional VNet.')
 param region string = 'swedencentral'
 
 // ===========================================================================
@@ -172,14 +166,9 @@ param apimOutboundSubnetPrefix string = '192.168.2.0/27'
 @maxLength(40)
 param hubAccountName string = 'aigwhub'
 
-@description('Globally unique AI Gateway name. Resolves to <name>.azure-api.net. Leave empty to auto-generate.')
+@description('AI Gateway resource name: 3-24 lowercase letters, digits or hyphens, starting and ending with a letter or digit. The service returns its runtime hostname. Leave empty to auto-generate.')
+@maxLength(24)
 param gatewayName string = ''
-
-@description('Publisher email required by the API Management service at create time.')
-param publisherEmail string = 'noreply@example.com'
-
-@description('Publisher organization name required by the API Management service at create time.')
-param publisherName string = 'AI Gateway tier hub (private)'
 
 @description('Tokens-per-minute budget enforced on the model by the gateway token-limit policy (per caller identity). Low by default so the token-limit policy is easy to test (visible HTTP 429 throttling).')
 param tokensPerMinute int = 100
@@ -231,14 +220,13 @@ var trimVnetName = trim(existingVnetName)
 // AI Gateway tier naming
 var hubName = toLower('${hubAccountName}${uniqueSuffix}')
 var effectiveGatewayName = empty(gatewayName) ? 'aigwp${uniqueSuffix}' : gatewayName
-var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 
 // ===========================================================================
 // Foundation — network-secured standard agent (template 16 modules)
 // ===========================================================================
 
 // Create Virtual Network and Subnets
-module vnet '../../modules-network-secured/network-agent-vnet.bicep' = {
+module vnet './vnet-with-outbound-subnet.bicep' = {
   name: 'vnet-${trimVnetName}-${uniqueSuffix}-deployment'
   params: {
     location: region
@@ -251,6 +239,9 @@ module vnet '../../modules-network-secured/network-agent-vnet.bicep' = {
     agentSubnetPrefix: agentSubnetPrefix
     peSubnetPrefix: peSubnetPrefix
     existingVnetSubscriptionId: vnetSubscriptionId
+    apimOutboundSubnetName: apimOutboundSubnetName
+    apimOutboundSubnetPrefix: apimOutboundSubnetPrefix
+    apimOutboundNsgId: apimOutboundNsg.id
   }
 }
 
@@ -498,12 +489,9 @@ resource servicesAiDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' existi
 }
 
 // ===========================================================================
-// Outbound integration subnet — delegated to Microsoft.Web/serverFarms, with an
-// associated NSG. The AIGateway SKU REQUIRES an NSG on the integration subnet
-// (deploy fails NetworkSecurityGroupNotFound otherwise); the rules allow the
-// outbound 443 to Storage + Key Vault that the gateway uses during integration.
-// defaultOutboundAccess false: the platform brokers egress; also satisfies
-// guardrails requiring no default outbound.
+// Outbound integration subnet — delegated to Microsoft.App/environments, with an
+// associated NSG. This sample allows outbound 443 to Storage + Key Vault and
+// sets defaultOutboundAccess false on the integration subnet.
 // ===========================================================================
 resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   name: 'aigw-outbound-nsg-${uniqueSuffix}'
@@ -540,32 +528,25 @@ resource apimOutboundNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = 
   }
 }
 
-// Added as a standalone subnet resource (name '<vnet>/<subnet>') because the VNet
-// is produced by a module in this same deployment. Serialized AFTER the whole
-// foundation (vnet + privateEndpointAndDNS): a standalone subnet PUT is a VNet
-// write, and the foundation's private-endpoint creation also writes the VNet
-// (it disables network policies on the pe-subnet), so running them concurrently
-// would fail with AnotherOperationInProgress on the VNet.
-resource apimOutboundSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
-  name: '${trimVnetName}/${apimOutboundSubnetName}'
-  properties: {
+// Reused VNets receive a child-subnet update in their own resource group.
+// New VNets include the outbound subnet inline in the vnet module.
+// Serialized AFTER the foundation and hub private endpoint + DNS: a subnet PUT and
+// private-endpoint creation both write the VNet, so running them concurrently
+// can fail with AnotherOperationInProgress. The gateway's subnet dependency then
+// ensures it joins the VNet only after the hub private endpoint and DNS are ready.
+module apimOutboundSubnet './gateway-outbound-subnet.bicep' = if (existingVnetPassedIn) {
+  name: 'aigw-outbound-subnet-${uniqueSuffix}-deployment'
+  scope: resourceGroup(vnetSubscriptionId, vnetResourceGroupName)
+  params: {
+    vnetName: trimVnetName
+    subnetName: apimOutboundSubnetName
     addressPrefix: apimOutboundSubnetPrefix
-    defaultOutboundAccess: false
-    networkSecurityGroup: {
-      id: apimOutboundNsg.id
-    }
-    delegations: [
-      {
-        name: 'Microsoft.Web/serverFarms'
-        properties: {
-          serviceName: 'Microsoft.Web/serverFarms'
-        }
-      }
-    ]
+    networkSecurityGroupId: apimOutboundNsg.id
   }
   dependsOn: [
     vnet
     privateEndpointAndDNS
+    hubAccountPeDns
   ]
 }
 
@@ -676,66 +657,64 @@ resource hubAccountPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroup
 
 // ===========================================================================
 // AI Gateway tier instance — inbound-public + outbound-private.
-// virtualNetworkType/virtualNetworkConfiguration/publicNetworkAccess are the
-// verified AIGateway networking shape (untyped: BCP081).
+// GA networking uses backend.subnet; the frontend remains public.
 // ===========================================================================
 var foundryEndpoint = endsWith(hubAccount.properties.endpoint, '/') ? hubAccount.properties.endpoint : '${hubAccount.properties.endpoint}/'
 
-resource aiGateway 'Microsoft.ApiManagement/service@2025-09-01-preview' = {
+resource aiGateway 'Microsoft.ApiManagement/aigateways@2026-11-01' = {
   name: effectiveGatewayName
   location: region
   identity: {
     type: 'SystemAssigned'
   }
   sku: {
-    name: 'AIGateway'
-    capacity: 1
+    name: 'Standard'
   }
   properties: {
-    publisherEmail: publisherEmail
-    publisherName: publisherName
-    virtualNetworkType: 'External'
-    virtualNetworkConfiguration: {
-      subnetResourceId: apimOutboundSubnet.id
+    backend: {
+      subnet: {
+        id: existingVnetPassedIn ? apimOutboundSubnet!.outputs.subnetId : vnet.outputs.apimOutboundSubnetId
+      }
     }
-    publicNetworkAccess: 'Enabled'
   }
+  dependsOn: [
+    hubAccountPeDns
+  ]
 }
 
 // Grant the gateway's managed identity Foundry User on the hub account (keyless backend).
-resource foundryUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: hubAccount
-  name: guid(hubAccount.id, aiGateway.id, foundryUserRoleId)
-  properties: {
+module foundryUserRole './gateway-foundry-role.bicep' = {
+  name: 'aigw-foundry-role-${uniqueSuffix}-deployment'
+  params: {
+    hubAccountName: hubAccount.name
     principalId: aiGateway.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryUserRoleId)
   }
 }
 
-// The AIGateway SKU auto-creates a 'default' workspace that holds providers/models.
-resource defaultWorkspace 'Microsoft.ApiManagement/service/workspaces@2025-09-01-preview' existing = {
+// AI Gateway auto-creates a 'default' workspace that holds providers/models.
+resource defaultWorkspace 'Microsoft.ApiManagement/aigateways/workspaces@2026-11-01' existing = {
   parent: aiGateway
   name: 'default'
 }
 
 // Foundry model provider — imports the private hub account over managed identity.
-resource foundryProvider 'Microsoft.ApiManagement/service/workspaces/modelProviders@2025-09-01-preview' = {
+resource foundryProvider 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders@2026-11-01' = {
   parent: defaultWorkspace
   name: 'foundry'
   properties: {
-    kind: 'Foundry'
+    modelProviderType: 'Foundry'
     displayName: 'Foundry'
     foundry: {
-      endpoint: foundryEndpoint
+      endpoint: {
+        url: foundryEndpoint
+      }
       resourceIds: [
         hubAccount.id
       ]
-      authentication: {
-        kind: 'ManagedIdentity'
-        managedIdentity: {
-          resource: 'https://cognitiveservices.azure.com/'
-        }
+    }
+    authentication: {
+      managedIdentity: {
+        resource: 'https://cognitiveservices.azure.com/'
       }
     }
   }
@@ -747,12 +726,11 @@ resource foundryProvider 'Microsoft.ApiManagement/service/workspaces/modelProvid
 }
 
 // Register the deployment as a gateway model, with a token-limit policy.
-resource gatewayModel 'Microsoft.ApiManagement/service/workspaces/modelProviders/models@2025-09-01-preview' = {
+resource gatewayModel 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models@2026-11-01' = {
   parent: foundryProvider
   name: modelName
   properties: {
     displayName: modelName
-    apiFormat: 'OpenAIChatCompletions'
     supportedEndpoints: [
       '/openai/v1/chat/completions'
       '/openai/v1/responses'
@@ -767,14 +745,33 @@ resource gatewayModel 'Microsoft.ApiManagement/service/workspaces/modelProviders
         type: 'tokenLimit'
         period: 'minute'
         count: tokensPerMinute
-        counterKey: 'Identity'
+        counterKey: [
+          'identity'
+        ]
       }
     ]
   }
 }
 
+resource gatewayAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01' = {
+  parent: defaultWorkspace
+  name: replace(modelName, '.', '-')
+  properties: {
+    aliasName: modelName
+    backendModels: [
+      {
+        resourceId: gatewayModel.id
+        priority: 0
+      }
+    ]
+    selectionOrder: [
+      'priority'
+    ]
+  }
+}
+
 // A runtime access key that the connection sends in the api-key header.
-resource runtimeKey 'Microsoft.ApiManagement/service/apiKeys@2025-09-01-preview' = {
+resource runtimeKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
   parent: aiGateway
   name: 'default'
   properties: {
@@ -795,7 +792,7 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-04-01-previ
   name: projectName
 }
 
-var gatewayModelsBaseUrl = '${aiGateway.properties.gatewayUrl}/default/models/openai/v1'
+var gatewayModelsBaseUrl = 'https://${aiGateway.properties.frontend.defaultHostname}/default/models/openai/v1'
 var staticModels = [
   {
     name: modelName
@@ -829,7 +826,7 @@ resource gatewayConnection 'Microsoft.CognitiveServices/accounts/projects/connec
     }
   }
   dependsOn: [
-    gatewayModel
+    gatewayAlias
     addProjectCapabilityHost
   ]
 }

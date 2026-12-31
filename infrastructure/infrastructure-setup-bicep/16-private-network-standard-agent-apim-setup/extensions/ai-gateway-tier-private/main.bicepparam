@@ -1,9 +1,9 @@
 using './main.bicep'
 
 // ---------------------------------------------------------------------------
-// Region — every resource in this sample deploys here. Must be an AIGateway
-// preview region (eastus2 / swedencentral). Named `region` (not `location`) so
-// generic tooling that rewrites `location` cannot relocate the AIGateway.
+// Region — every resource in this sample deploys here. Must be an AI Gateway
+// region (eastus2 / swedencentral). Named `region` (not `location`) so
+// generic tooling that rewrites `location` cannot relocate the AI Gateway.
 // ---------------------------------------------------------------------------
 param region = 'swedencentral'
 
@@ -45,8 +45,6 @@ param hubAccountName = 'aigwhub'
 
 // AI Gateway tier instance:
 param gatewayName = ''
-param publisherEmail = 'noreply@example.com'
-param publisherName = 'AI Gateway tier hub (private)'
 param tokensPerMinute = 100
 
 // Connection on the project:
