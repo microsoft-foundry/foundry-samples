@@ -43,6 +43,10 @@ def teams_group_chat_message(activity: Activity) -> bool:
     )
 
 
+def teams_tagged_group_chat_message(activity: Activity) -> bool:
+    return teams_group_chat_message(activity) and _agent_is_mentioned(activity)
+
+
 def teams_tagged_channel_message(activity: Activity) -> bool:
     return (
         _is_message_on(activity, "msteams")

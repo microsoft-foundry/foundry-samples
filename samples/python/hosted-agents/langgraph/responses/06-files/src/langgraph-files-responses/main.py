@@ -21,21 +21,17 @@ import logging
 import os
 from typing import Annotated
 
-from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain_core.tools import BaseTool, tool
-from langchain_openai import ChatOpenAI
-
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 from langchain_azure_ai.tools import AzureAIProjectToolbox
+from langchain_core.tools import BaseTool, tool
 
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-_AZURE_AI_SCOPE = "https://ai.azure.com/.default"
 
 _INSTRUCTIONS = (
     "You are a friendly assistant. Keep your answers brief. Make sure all "
@@ -78,18 +74,13 @@ def read_file(
 
 
 # ── Chat model ───────────────────────────────────────────────────────
-def _build_chat_model() -> ChatOpenAI:
-    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"].rstrip("/")
-    deployment = os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME", "gpt-4o")
-    credential = DefaultAzureCredential()
-    project = AIProjectClient(endpoint=project_endpoint, credential=credential)
-    openai_client = project.get_openai_client()
-    token_provider = get_bearer_token_provider(credential, _AZURE_AI_SCOPE)
-
-    return ChatOpenAI(
-        model=deployment,
-        base_url=str(openai_client.base_url),
-        api_key=token_provider,
+def _build_chat_model(
+    credential: DefaultAzureCredential | None = None,
+) -> AzureAIOpenAIApiChatModel:
+    return AzureAIOpenAIApiChatModel(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        credential=credential or DefaultAzureCredential(),
+        model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME") or "gpt-5.4-mini",
         use_responses_api=True,
         output_version="responses/v1",
         # LangGraph manages message history instead of the model service.
@@ -98,8 +89,14 @@ def _build_chat_model() -> ChatOpenAI:
 
 
 # ── Toolbox tools ────────────────────────────────────────────────────
-async def _load_toolbox_tools() -> list[BaseTool]:
-    toolbox = AzureAIProjectToolbox(toolbox_name=os.environ["TOOLBOX_NAME"])
+async def _load_toolbox_tools(
+    credential: DefaultAzureCredential | None = None,
+) -> list[BaseTool]:
+    toolbox = AzureAIProjectToolbox(
+        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
+        toolbox_name=os.environ["TOOLBOX_NAME"],
+        credential=credential or DefaultAzureCredential(),
+    )
     tools = await toolbox.get_tools()
     logger.info(
         "Loaded %d tool(s) from Foundry Toolbox '%s':",
@@ -113,9 +110,10 @@ async def _load_toolbox_tools() -> list[BaseTool]:
 
 async def create_graph():
     """Create the graph after loading the configured Foundry Toolbox."""
-    toolbox_tools = await _load_toolbox_tools()
+    credential = DefaultAzureCredential()
+    toolbox_tools = await _load_toolbox_tools(credential)
     return create_agent(
-        _build_chat_model(),
+        _build_chat_model(credential),
         tools=[get_cwd, list_files, read_file, *toolbox_tools],
         system_prompt=_INSTRUCTIONS,
     )

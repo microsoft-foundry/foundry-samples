@@ -6,7 +6,7 @@ protocol. It demonstrates branching, rewind, and regeneration with
 
 ## Deployment mode
 
-The sample uses direct code deployment. `azure.yaml` declares Python 3.13,
+The sample uses direct code deployment. `azure.yaml` declares Python 3.14,
 `main.py` as the entry point, and `src/langgraph-branching` as the runtime project.
 The Dockerfile is an optional container build path.
 
@@ -22,14 +22,14 @@ The Dockerfile is an optional container build path.
 ## Dependency workflow
 
 Follow the shared [Python Hosted Agent dependency policy](../../../DEPENDENCY_POLICY.md).
-Use `uv sync --frozen --python 3.13` and `uv run --frozen` from `src/langgraph-branching`.
+Use `uv sync --frozen --python 3.14` and `uv run --frozen` from `src/langgraph-branching`.
 When dependency inputs change, regenerate `uv.lock` and run the dependency
 policy checker with `--resolve`. Preserve existing versions during unrelated work.
 
 ## Branching behavior
 
 Keep `enable_response_branching=True` and a history-preserving checkpointer.
-Local runs use `MemorySaver`; hosted runs use `FoundryCheckpointSaver`.
+Both local and hosted runs use `FoundryCheckpointSaver(user_isolation=False)` (so both interactive and app-only callers work on the hosted store).
 The client sends only new input and `previous_response_id`, with `store=True`.
 Preserve the documented branch relationships and expected remembered numbers.
 

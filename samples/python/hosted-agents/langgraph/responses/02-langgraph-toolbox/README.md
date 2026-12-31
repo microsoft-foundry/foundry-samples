@@ -30,7 +30,7 @@ To run this sample as provided, upload the bundled **`release-notes`** skill and
 
 ## Prerequisites
 
-- Python 3.12+
+- Python 3.14
 - A Microsoft Foundry project
 - Azure CLI installed and logged in (`az login`)
 
@@ -98,7 +98,7 @@ See [main.py](src/toolbox-langgraph/main.py) for the full implementation.
    azd auth login
    ```
 
-4. Python 3.12 or later.
+4. Python 3.14.
 5. [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.11.7 or later,
    installed and available on `PATH`.
 
@@ -266,7 +266,9 @@ Press **F5** to start the agent. The agent starts and the **Agent Inspector** op
 
 ### Or run manually, then open the Inspector
 
-1. Set the required environment variables (including `TOOLBOX_NAME`), and sign in to Azure with the Azure CLI (`az login`).
+1. Set `FOUNDRY_PROJECT_ENDPOINT` and `TOOLBOX_NAME`, and sign in with `az login`.
+   Set `AZURE_AI_MODEL_DEPLOYMENT_NAME` if your project uses a deployment name
+   other than `gpt-5.4-mini`.
 2. From `src/toolbox-langgraph`, start the agent:
    `uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol responses`
    (listens on `http://localhost:8088`).

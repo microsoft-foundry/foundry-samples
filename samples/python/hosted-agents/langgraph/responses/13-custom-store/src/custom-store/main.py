@@ -7,16 +7,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from azure.ai.agentserver.core import AgentConfig
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_azure_ai.agents.hosting import ResponsesHostServer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite import AsyncSqliteStore
 from langmem import create_manage_memory_tool, create_search_memory_tool
-from model import build_chat_model
+from model import build_chat_model, get_api_key
 from sqlite_conversation_chain_store import SqliteConversationChainStore
 from sqlite_response_store import SqliteResponseStore
 
@@ -43,21 +45,29 @@ async def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     state_root = Path.home() if AgentConfig.from_env().is_hosted else Path.cwd()
-    async with (
-        SqliteConversationChainStore(
-            state_root / "conversation_chains.sqlite"
-        ) as conversation_chain_store,
-        AsyncSqliteSaver.from_conn_string(
-            str(state_root / "checkpoints.sqlite")
-        ) as checkpointer,
-        AsyncSqliteStore.from_conn_string(
-            str(state_root / "memories.sqlite")
-        ) as memory_store,
-        SqliteResponseStore(state_root / "responses.sqlite") as response_store,
-    ):
+    async with AsyncExitStack() as stack:
+        if get_api_key():
+            model = build_chat_model()
+        else:
+            credential = stack.enter_context(DefaultAzureCredential())
+            model = build_chat_model(credential)
+            stack.enter_context(model.root_client)
+            await stack.enter_async_context(model.root_async_client)
+        conversation_chain_store = await stack.enter_async_context(
+            SqliteConversationChainStore(state_root / "conversation_chains.sqlite")
+        )
+        checkpointer = await stack.enter_async_context(
+            AsyncSqliteSaver.from_conn_string(str(state_root / "checkpoints.sqlite"))
+        )
+        memory_store = await stack.enter_async_context(
+            AsyncSqliteStore.from_conn_string(str(state_root / "memories.sqlite"))
+        )
+        response_store = await stack.enter_async_context(
+            SqliteResponseStore(state_root / "responses.sqlite")
+        )
         await memory_store.setup()
         graph = create_agent(
-            build_chat_model(),
+            model,
             tools=tools,
             system_prompt=(
                 "Use manage_memory only when the user asks to remember, update, "

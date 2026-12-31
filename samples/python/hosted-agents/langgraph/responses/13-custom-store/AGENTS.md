@@ -9,7 +9,7 @@ wired into the host and graph. SQLite is only a simple example implementation ra
 ## Deployment mode
 
 - **Foundry Hosted Agents:** `azure.yaml` uses direct code deployment with
-  `codeConfiguration`, Python 3.13, and `main.py` in `src/custom-store`.
+  `codeConfiguration`, Python 3.14, and `main.py` in `src/custom-store`.
   A Dockerfile is not required.
 - **On-premises:** Run the same source on your infrastructure.
 

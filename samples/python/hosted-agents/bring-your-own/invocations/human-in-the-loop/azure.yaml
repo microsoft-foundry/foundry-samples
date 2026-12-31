@@ -8,15 +8,6 @@ name: human-in-the-loop-invocations
 services:
   ai-project:
     host: azure.ai.project
-    deployments:
-      - name: gpt-5.4-mini
-        model:
-          format: OpenAI
-          name: gpt-5.4-mini
-          version: '2026-03-17'
-        sku:
-          name: GlobalStandard
-          capacity: 10
   human-in-the-loop-invocations:
     host: azure.ai.agent
     metadata:
@@ -43,7 +34,7 @@ services:
         version: 2.0.0
     env:
       PYTHONNOUSERSITE: "1"
-      AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+      AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME:-Auto}
     container:
       resources:
         cpu: '0.5'

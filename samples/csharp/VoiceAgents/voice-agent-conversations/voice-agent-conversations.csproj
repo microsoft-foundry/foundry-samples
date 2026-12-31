@@ -4,14 +4,14 @@
         <TargetFramework>net8.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
-        <!-- Voice Agents (Azure.AI.Projects.Agents) and the realtime client (Azure.AI.Projects) are preview features. -->
-        <NoWarn>$(NoWarn);AAIP001;AAIP002;OPENAI002</NoWarn>
+        <!-- The .NET realtime client types are still experimental. -->
+        <NoWarn>$(NoWarn);AAIP002;OPENAI002</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Azure.AI.Projects" Version="3.0.0-beta.3" />
-        <PackageReference Include="Azure.AI.Projects.Agents" Version="3.0.0-beta.3" />
-        <PackageReference Include="OpenAI" Version="2.14.0" />
+        <PackageReference Include="Azure.AI.Projects" Version="3.1.0" />
+        <PackageReference Include="Azure.AI.Projects.Agents" Version="3.1.0" />
+        <PackageReference Include="OpenAI" Version="2.15.0" />
         <PackageReference Include="Azure.Identity" Version="1.21.0" />
     </ItemGroup>
 </Project>

@@ -11,9 +11,7 @@ or authorize an Azure DevOps pipeline.
 | [prompt-agents-samples-ci.yml](prompt-agents-samples-ci.yml) | CLI prompt/managed azd agents and their contracts | Changed samples on PRs; all eligible samples on relevant `main` pushes, daily at 09:00 UTC, and manual runs |
 
 The GitHub [policy checks](../.github/workflows/hosted-agent-policies.yml) remain
-credential-free. The public `trusted` check and
-[daily validation cadence](../.github/validation-pilot.README.md) are separate
-from these deployment pipelines.
+credential-free and are separate from these deployment pipelines.
 
 ## Files and shared contracts
 

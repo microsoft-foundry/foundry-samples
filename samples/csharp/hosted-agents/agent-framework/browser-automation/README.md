@@ -9,6 +9,7 @@ This sample hosts a C# Agent Framework agent over the Responses protocol and giv
 - Exact live-view URL delivery outside model-generated text
 - Browser lifecycle, scraping, and form-filling guidance through prompts and skills
 - Automated Playwright workspace, connection, toolbox, and RBAC setup
+- Workspace capability status and optional browser profile, proxy, secret-store, and recording selection
 
 No browser tool schema is hardcoded in the application, and no local browser CLI or CDP attachment is required.
 
@@ -30,12 +31,15 @@ No browser tool schema is hardcoded in the application, and no local browser CLI
 | `src/bat-csharp-maf/prompts/base.md` | Browser lifecycle and automation behavior. |
 | `src/bat-csharp-maf/skills/` | Browser automation procedures loaded by the agent. |
 | `hooks/setup-toolbox.*` | Publishes the GA browser automation toolbox. |
+| `hooks/playwright-capabilities.py` | Reads workspace capabilities and prompts for agent-specific selections. |
+| `hooks/terminal_ui.py` | Shared terminal prompts and loading messages. |
 | `infra-modules/playwright-connection.bicep` | Creates the GA MCP project connection. |
 
 ## Prerequisites
 
 - An Azure AI Foundry project with a deployed chat model
 - Azure CLI and Azure Developer CLI
+- Python 3.9+ for setup hooks (`python` on Windows, `python3` on POSIX)
 - .NET 10 SDK for local development
 - Docker for local container builds
 
@@ -63,6 +67,14 @@ azd provision
 ```
 
 The `postprovision` hook creates or reuses the Playwright workspace, creates the GA MCP connection, and publishes the `browser_automation` toolbox.
+
+### Select optional workspace capabilities
+
+For an existing workspace, setup shows capability status and offers browser profiles, proxies, secret stores, and recording. Use arrow keys or type to filter, **Enter** to select, and **?** for help. Yes/no prompts default to **Yes**.
+
+Recording can capture sensitive page content and network traffic. Choices are saved for reruns and shared by consumers of the connection.
+
+For a new workspace, select a region and authentication type, then configure optional capabilities through the printed portal link before using them. Workspace names are stable per resource group, project, and region; existing workspaces are not renamed or deleted.
 
 Run and invoke locally:
 
@@ -105,9 +117,10 @@ This is an agent behavior policy, not an indefinite browser-lifetime guarantee. 
 
 ## CI and non-interactive provisioning
 
-Set at least one of the following before `azd provision --no-prompt`:
+Disable hook prompts and configure an existing workspace before `azd provision --no-prompt`:
 
 ```bash
+azd env set AZD_NO_PROMPT "true"
 azd env set PLAYWRIGHT_SERVICE_RESOURCE_ID "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.LoadTestService/playwrightWorkspaces/<name>"
 azd env set PLAYWRIGHT_AUTH_TYPE "ProjectManagedIdentity"
 ```
@@ -120,6 +133,21 @@ azd env set PLAYWRIGHT_AUTH_TYPE "ProjectManagedIdentity"
 ```
 
 Supported authentication values are `ProjectManagedIdentity`, `AgenticIdentityToken`, and interactive `ApiKey`.
+
+For an existing workspace, optionally configure capabilities without prompts:
+
+```bash
+azd env set PLAYWRIGHT_BROWSER_PROFILE_ID "<profile-id>"
+azd env set PLAYWRIGHT_PROXY_CONFIG_ID "<proxy-config-id>"
+azd env set PLAYWRIGHT_SECRET_STORE_ID "<secret-store-id>"
+azd env set PLAYWRIGHT_ENABLE_RECORDING "false"
+```
+
+Unset capabilities remain off. Supplied IDs must belong to the existing workspace and its enabled capabilities; validation or list failures stop provisioning.
+
+To change an already configured connection, run `hooks/setup-playwright.*`, then `hooks/setup-toolbox.*` from the sample directory (`.ps1` on Windows, `.sh` on POSIX). Otherwise, `postprovision` skips configured connections.
+
+When switching workspaces, review or reset capability values, then clear the saved scope with `azd env set PLAYWRIGHT_CAPABILITIES_RESOURCE_ID ""` before rerunning setup.
 
 ## Customize the sample
 

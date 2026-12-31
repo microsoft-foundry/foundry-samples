@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars and replace the placeholders.
+
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "YOUR-RG"
+
+project_resource_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-FOUNDRY-ACCOUNT-NAME/projects/YOUR-PROJECT-NAME"
+project_mi_client_id        = "00000000-0000-0000-0000-000000000000"
+backend_account_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/YOUR-RG/providers/Microsoft.CognitiveServices/accounts/YOUR-BACKEND-FOUNDRY-ACCOUNT-NAME"
+
+apim_name       = "apim-aigw-byom-public"
+publisher_email = "platform-eng@contoso.com"
+publisher_name  = "Contoso Platform Engineering"
+
+connection_name       = "ai-gateway"
+inference_api_version = "2024-10-21"
+backend_model_deployments = [
+  { name = "gpt-4o", format = "OpenAI", version = "2024-11-20" },
+]

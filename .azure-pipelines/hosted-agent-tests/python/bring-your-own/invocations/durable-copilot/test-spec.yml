@@ -1,0 +1,31 @@
+version: 1
+
+sample:
+  owner: namantyagi
+  experiences: [azd, vscode]
+
+tests:
+  - name: copilot-turn-starts-and-completes
+    turns:
+      - input: In one sentence, what is a hosted agent?
+        assertions:
+          # The reply streams the durable turn's Copilot events and ends only
+          # when the turn, including any background work, has finished.
+          - source: raw
+            type: regex
+            value: '"type"\s*:\s*"assistant\.message"'
+            min_matches: 1
+          - source: raw
+            type: contains
+            value: "event: done"
+    assertions:
+      # Sample-owned log events: the durable turn finished, including any
+      # background work, and no turn failed.
+      - source: console_log
+        type: contains
+        value: "durable-copilot: turn completed"
+      - source: console_log
+        type: contains
+        value: "durable-copilot: turn failed"
+        min_matches: 0
+        max_matches: 0

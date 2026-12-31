@@ -26,7 +26,7 @@ VoiceAgentDefinition definition = new()
     ModelType = VoiceModelType.SelfDeployed,
     Model = deploymentName,
     Instructions = "Help callers find public transport information. Keep answers short.",
-    Greeting = new VoiceAgentTemplateGreetingConfig("Hello! How can I help with your journey?"),
+    Greeting = new VoiceAgentTemplateGreetingConfiguration("Hello! How can I help with your journey?"),
     Store = false,
 };
 definition.OutputModalities.Add(VoiceOutputModality.Audio);
@@ -45,7 +45,7 @@ try
 
     if (getResult.Value.Definition is VoiceAgentDefinition retrievedDefinition)
     {
-        if (retrievedDefinition.Greeting is VoiceAgentTemplateGreetingConfig template)
+        if (retrievedDefinition.Greeting is VoiceAgentTemplateGreetingConfiguration template)
         {
             Console.WriteLine($"Voice greeting: {template.Text}");
         }

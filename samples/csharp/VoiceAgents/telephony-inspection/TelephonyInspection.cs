@@ -15,14 +15,14 @@ string agentName = Environment.GetEnvironmentVariable("FOUNDRY_VOICE_AGENT_NAME"
     ?? throw new InvalidOperationException("Set FOUNDRY_VOICE_AGENT_NAME before running this sample.");
 
 AIProjectClient projectClient = new(new Uri(projectEndpoint), new DefaultAzureCredential());
-BetaVoiceAgentsTelephony telephonyClient = projectClient.AgentAdministrationClient.GetBetaVoiceAgentTelephony();
+VoiceAgentsTelephony telephonyClient = projectClient.AgentAdministrationClient.GetVoiceAgentTelephony();
 
 Console.WriteLine("Listing telephony bindings...");
 await foreach (TelephonyBindingListItem binding in telephonyClient.GetTelephonyBindingsAsync(agentName))
 {
     TelephonyBinding details = await telephonyClient.GetTelephonyBindingAsync(agentName, binding.Id);
     // Avoid logging phone numbers, webhook URLs, or caller information.
-    Console.WriteLine($"Binding type: {details.GetType().Name}, status: {details.Status}");
+    Console.WriteLine($"Binding type: {details.GetType().Name}");
 }
 
 Console.WriteLine("\nReading configured transfer targets...");

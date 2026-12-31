@@ -34,7 +34,7 @@ services:
     project: src/langchain-azure-resilient-invocations
     language: python
     codeConfiguration:
-      runtime: python_3_13
+      runtime: python_3_14
       entryPoint: main.py
     uses:
       - ai-project

@@ -27,6 +27,8 @@ The MCP client prefers `content` over `structuredContent` so text snapshots are 
 | `src/bat-python-maf/pyproject.toml` | Python project metadata and direct dependencies. |
 | `src/bat-python-maf/uv.lock` | Locked Python dependencies for reproducible builds. |
 | `hooks/setup-toolbox.*` | Publishes the GA browser automation toolbox. |
+| `hooks/playwright-capabilities.py` | Reads workspace capabilities and prompts for agent-specific selections. |
+| `hooks/terminal_ui.py` | Shared terminal prompts and loading messages. |
 | `infra-modules/playwright-connection.bicep` | Creates the GA MCP project connection. |
 
 ## Prerequisites
@@ -34,6 +36,7 @@ The MCP client prefers `content` over `structuredContent` so text snapshots are 
 - Azure CLI and Azure Developer CLI
 - An Azure AI Foundry project with a deployed chat model
 - **Python 3.11 or later** and [uv](https://docs.astral.sh/uv/getting-started/installation/) installed outside the project virtual environment for local development
+- Python available as `python` on Windows or `python3` on POSIX for setup hooks
 - Docker for local container builds
 
 The deployment hooks create the Playwright workspace when one is not supplied and assign the required roles after deployment.
@@ -77,6 +80,14 @@ azd deploy
 
 On Linux or macOS, make the generated hook scripts executable before provisioning. The `postprovision` hook creates the Playwright connection and toolbox; the `postdeploy` hook assigns browser access to the configured project Identity or hosted agent identity.
 
+### Select optional workspace capabilities
+
+For an existing workspace, setup shows capability status and offers browser profiles, proxies, secret stores, and recording. Use arrow keys or type to filter, **Enter** to select, and **?** for help. Yes/no prompts default to **Yes**.
+
+Recording can capture sensitive page content and network traffic. Choices are saved for reruns and shared by consumers of the connection.
+
+For a new workspace, select a region and authentication type, then configure optional capabilities through the printed portal link before using them. Workspace names are stable per resource group, project, and region; existing workspaces are not renamed or deleted.
+
 ## Browser lifecycle
 
 Agent Framework discovers the browser tools through MCP `tools/list`. The agent uses the discovered tools to create and close sessions, reusing the returned `browserSessionId` for follow-up work. Live-view URLs are emitted by application code so their signed fragments are not changed by the model.
@@ -84,3 +95,37 @@ Agent Framework discovers the browser tools through MCP `tools/list`. The agent 
 Keep the browser open after successful tasks and while waiting for user input, approval, CAPTCHA, MFA, or manual browser steps. A completed response is not a request to close the browser. Resume in the same session after the user replies, and close only when the user explicitly asks.
 
 This is an agent behavior policy, not an indefinite browser-lifetime guarantee. Hosted compute and browser-service idle limits still apply.
+
+## CI and non-interactive provisioning
+
+Disable hook prompts and configure an existing workspace before `azd provision --no-prompt`:
+
+```bash
+azd env set AZD_NO_PROMPT "true"
+azd env set PLAYWRIGHT_SERVICE_RESOURCE_ID "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.LoadTestService/playwrightWorkspaces/<name>"
+azd env set PLAYWRIGHT_AUTH_TYPE "ProjectManagedIdentity"
+```
+
+To create a workspace instead:
+
+```bash
+azd env set PLAYWRIGHT_REGION "eastus"
+azd env set PLAYWRIGHT_AUTH_TYPE "ProjectManagedIdentity"
+```
+
+Supported authentication values are `ProjectManagedIdentity`, `AgenticIdentityToken`, and interactive `ApiKey`.
+
+For an existing workspace, optionally configure capabilities without prompts:
+
+```bash
+azd env set PLAYWRIGHT_BROWSER_PROFILE_ID "<profile-id>"
+azd env set PLAYWRIGHT_PROXY_CONFIG_ID "<proxy-config-id>"
+azd env set PLAYWRIGHT_SECRET_STORE_ID "<secret-store-id>"
+azd env set PLAYWRIGHT_ENABLE_RECORDING "false"
+```
+
+Unset capabilities remain off. Supplied IDs must belong to the existing workspace and its enabled capabilities; validation or list failures stop provisioning.
+
+To change an already configured connection, run `hooks/setup-playwright.*`, then `hooks/setup-toolbox.*` from the sample directory (`.ps1` on Windows, `.sh` on POSIX). Otherwise, `postprovision` skips configured connections.
+
+When switching workspaces, review or reset capability values, then clear the saved scope with `azd env set PLAYWRIGHT_CAPABILITIES_RESOURCE_ID ""` before rerunning setup.

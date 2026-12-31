@@ -31,7 +31,7 @@ services:
     language: python
     startupCommand: uv run --no-sync python -m langchain_azure_ai.agents.hosting.run --protocol invocations
     codeConfiguration:
-      runtime: python_3_13
+      runtime: python_3_14
       entryPoint: '-m langchain_azure_ai.agents.hosting.run --protocol invocations'
     uses:
       - ai-project

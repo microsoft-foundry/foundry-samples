@@ -1,0 +1,32 @@
+<policies>
+  <inbound>
+    <base />
+    <validate-azure-ad-token tenant-id="${tenant_id}" header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Unauthorized: Foundry project MI token failed validation.">
+      <client-application-ids>
+        <application-id>${project_mi_client_id}</application-id>
+      </client-application-ids>
+      <audiences>
+        <audience>${token_audience}</audience>
+      </audiences>
+    </validate-azure-ad-token>
+    <set-backend-service base-url="${backend_base_url}" />
+    <authentication-managed-identity resource="${token_audience}" />
+    <set-header name="x-aigw-backend" exists-action="override">
+      <value>${apim_name} / ${backend_account_name}</value>
+    </set-header>
+    <set-header name="x-aigw-region" exists-action="override">
+      <value>${project_region} to ${backend_region}</value>
+    </set-header>
+  </inbound>
+  <backend><base /></backend>
+  <outbound>
+    <base />
+    <set-header name="x-aigw-backend" exists-action="override">
+      <value>${apim_name} / ${backend_account_name}</value>
+    </set-header>
+    <set-header name="x-aigw-region" exists-action="override">
+      <value>${project_region} to ${backend_region}</value>
+    </set-header>
+  </outbound>
+  <on-error><base /></on-error>
+</policies>

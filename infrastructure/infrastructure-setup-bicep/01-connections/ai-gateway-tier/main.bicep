@@ -224,30 +224,30 @@ resource foundryUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   }
 }
 
-// Child operations use the preview API independently of the parent gateway API.
 // AI Gateway auto-creates a 'default' workspace that holds providers/models.
-resource defaultWorkspace 'Microsoft.ApiManagement/aigateways/workspaces@2026-09-01-preview' existing = {
+resource defaultWorkspace 'Microsoft.ApiManagement/aigateways/workspaces@2026-11-01' existing = {
   parent: aiGateway
   name: 'default'
 }
 
 // Foundry model provider — imports from the account using managed identity.
-resource foundryProvider 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders@2026-09-01-preview' = {
+resource foundryProvider 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders@2026-11-01' = {
   parent: defaultWorkspace
   name: 'foundry'
   properties: {
-    kind: 'Foundry'
+    modelProviderType: 'Foundry'
     displayName: 'Foundry'
     foundry: {
-      endpoint: foundryEndpoint
+      endpoint: {
+        url: foundryEndpoint
+      }
       resourceIds: [
         account.id
       ]
-      authentication: {
-        kind: 'ManagedIdentity'
-        managedIdentity: {
-          resource: 'https://cognitiveservices.azure.com/'
-        }
+    }
+    authentication: {
+      managedIdentity: {
+        resource: 'https://cognitiveservices.azure.com/'
       }
     }
   }
@@ -258,7 +258,7 @@ resource foundryProvider 'Microsoft.ApiManagement/aigateways/workspaces/modelPro
 }
 
 // Register the deployment as a gateway model, with a token-limit policy.
-resource gatewayModel 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models@2026-09-01-preview' = {
+resource gatewayModel 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models@2026-11-01' = {
   parent: foundryProvider
   name: modelName
   properties: {
@@ -285,7 +285,7 @@ resource gatewayModel 'Microsoft.ApiManagement/aigateways/workspaces/modelProvid
   }
 }
 
-resource gatewayAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-09-01-preview' = {
+resource gatewayAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01' = {
   parent: defaultWorkspace
   name: replace(modelName, '.', '-')
   properties: {
@@ -303,7 +303,7 @@ resource gatewayAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@202
 }
 
 // A runtime access key that spoke connections send in the api-key header.
-resource runtimeKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-09-01-preview' = {
+resource runtimeKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
   parent: aiGateway
   name: 'default'
   properties: {

@@ -24,7 +24,7 @@ for a standard LangChain agent.
   with a custom `@before_model` hook. The hook stops the turn at 50 accumulated
   messages before calling the model. It is not a pre-tool limit: a reviewed
   tool can execute on resume before the following model call is stopped.
-- [main.py](src/langgraph-middleware/main.py) connects `ChatOpenAI` to the Foundry
+- [main.py](src/langgraph-middleware/main.py) connects `AzureAIOpenAIApiChatModel` to the Foundry
   project endpoint using `DefaultAzureCredential`, `use_responses_api=True`, and
   `output_version="responses/v1"`.
 - `ResponsesHostServer` handles interrupt serialization and resume translation;
@@ -49,12 +49,21 @@ tool action is middleware feedback, not a rejected host-level interrupt.
 
 ### Tracing and privacy
 
-Both `AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED` and
-`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` default to `false` in the
-host and deployment manifest. Opting into content capture can export messages,
-tool arguments, and results. These switches control telemetry, not checkpoint or
-Responses persistence; stored conversations and checkpoints still contain
-message/tool content. Use only synthetic email data when trying the sample.
+The host captures messages, tool arguments, and results in traces by default.
+When running locally without Application Insights or OTLP configured, the host
+exports spans to the terminal by default. Terminal output can therefore include
+email text. Use only synthetic email data and check terminal output for sensitive
+content before sharing it.
+
+To keep spans without capturing message and tool content:
+
+- **Local:** Set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` in
+  `src/langgraph-middleware/.env` and restart the host.
+- **Deployed:** Add `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'`
+  under `services.langgraph-middleware.env` in `azure.yaml` and redeploy. The
+  local `.env` setting does not configure the hosted agent.
+
+This setting does not redact stored conversations or checkpoints.
 
 The stock host owns LangChain instrumentation, exporters, and Foundry span
 enrichment. Do **not** also call `enable_auto_tracing()` or install a second
@@ -63,20 +72,19 @@ spans. This is an intentional adaptation of the upstream entry point, not a
 replacement for native middleware. Global telemetry lifetime follows the host
 SDK; the sample does not replace or shut down an externally supplied provider.
 
-Set `APPLICATIONINSIGHTS_CONNECTION_STRING` for Azure Monitor or
-`OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP HTTP export. With signal-specific OTLP
-configuration, set the traces, logs, and metrics endpoints explicitly; unset
-signals can use exporter defaults rather than becoming disabled.
-`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` controls the stock
-LangChain instrumentation's content capture. Keep both content flags false for
-the default redacted path. Set `OTEL_SDK_DISABLED=true` to disable telemetry.
+Connect Application Insights to your Foundry project to view hosted traces.
+For local export, optionally set `APPLICATIONINSIGHTS_CONNECTION_STRING` for
+Azure Monitor or `OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP HTTP export. With
+signal-specific OTLP configuration, set the traces, logs, and metrics endpoints
+explicitly; unset signals can use exporter defaults rather than becoming
+disabled. Set `OTEL_SDK_DISABLED=true` to disable telemetry.
 
 ## Prerequisites
 
 - An Azure subscription with access to hosted agents and a Foundry project with
   a chat model deployment. The manifest provisions `gpt-5.4-mini` by default;
   change its model, version, and SKU if your region requires another model.
-- **Python 3.13+**, matching the declared hosted runtime.
+- **Python 3.14**, matching the declared hosted runtime.
 - **uv 0.11.7**, matching this repository's dependency-policy validation version.
 - Permission to provision the declared resources, or access to an existing
   project and model deployment.
@@ -180,7 +188,7 @@ The sample also includes a [Dockerfile](src/langgraph-middleware/Dockerfile) and
 [.dockerignore](src/langgraph-middleware/.dockerignore), matching neighboring
 samples. To use container deployment, install and start Docker, initialize a
 separate workspace with the same manifest URL and `--deploy-mode container`,
-then follow the same provision/deploy steps. The image uses Python 3.13 and
+then follow the same provision/deploy steps. The image uses Python 3.14 and
 uv 0.11.7 and installs only the frozen production dependencies.
 
 Repository cloud CI validates both container and direct-code deployment. The

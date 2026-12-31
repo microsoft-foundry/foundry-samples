@@ -31,7 +31,7 @@ services:
     project: src/math-expert
     language: python
     codeConfiguration:
-      runtime: python_3_13
+      runtime: python_3_14
       entryPoint: main.py
     uses:
       - ai-project

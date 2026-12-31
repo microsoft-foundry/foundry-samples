@@ -28,7 +28,10 @@ param playwrightResourceId string = ''
 param playwrightRegion string = ''
 
 @description('Name for the new Playwright workspace (only used when creating a new workspace)')
-param playwrightWorkspaceName string = 'pww-${uniqueString(resourceGroup().id)}'
+param playwrightWorkspaceName string = 'pww-${uniqueString(resourceGroup().id, aiFoundryProjectName, toLower(playwrightRegion))}'
+
+@description('Validated agent capability selections: browserProfileId, proxyConfigId, secretStoreId, and enableRecording.')
+param capabilityMetadata object = {}
 
 // Determine if we need to create a new workspace
 var createNewWorkspace = empty(playwrightResourceId)
@@ -62,9 +65,9 @@ resource connectionForNewWorkspace 'Microsoft.CognitiveServices/accounts/project
     audience: 'https://mcp.playwright.microsoft.com'
     isSharedToAll: true
     credentials: null
-    metadata: {
+    metadata: union(capabilityMetadata, {
       resourceId: playwrightWorkspace.id
-    }
+    })
   }
 }
 
@@ -90,9 +93,9 @@ resource connectionForExistingWorkspace 'Microsoft.CognitiveServices/accounts/pr
     credentials: authType == 'ApiKey' ? {
       key: apiKey
     } : null
-    metadata: {
+    metadata: union(capabilityMetadata, {
       resourceId: playwrightResourceId
-    }
+    })
   }
 }
 

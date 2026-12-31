@@ -174,9 +174,9 @@ async Task<bool> EnsureVoiceAgentAsync()
             ModelType = VoiceModelType.SelfDeployed,
             Model = modelName,
             Instructions = "You are a helpful voice assistant. Keep answers to one short sentence.",
-            Audio = new VoiceAgentAudioConfig
+            Audio = new VoiceAgentAudioConfiguration
             {
-                Input = new VoiceAgentAudioInputConfig { Format = new RealtimePcmAudioFormat { Rate = PcmSampleRate } },
+                Input = new VoiceAgentAudioInputConfiguration { Format = new RealtimePcmAudioFormat { Rate = PcmSampleRate } },
             },
         };
         definition.OutputModalities.Add(VoiceOutputModality.Audio);

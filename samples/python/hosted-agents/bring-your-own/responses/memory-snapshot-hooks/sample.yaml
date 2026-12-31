@@ -1,0 +1,12 @@
+name: Memory snapshot hooks (Python, Responses)
+description: A Responses hosted agent that releases and rebuilds application-owned resources around memory snapshots.
+
+build: >-
+  python -m pip install --disable-pip-version-check "uv==0.11.7" &&
+  uv sync --project src/memory-snapshot-hooks-python-responses --python 3.13 --frozen --no-install-project
+validate: >-
+  cd src/memory-snapshot-hooks-python-responses &&
+  uv run --no-sync python -m compileall -q -x '[.]venv' .
+test: >-
+  cd src/memory-snapshot-hooks-python-responses &&
+  uv run --no-sync python -m pytest -q tests

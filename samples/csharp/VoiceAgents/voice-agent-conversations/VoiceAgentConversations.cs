@@ -27,15 +27,15 @@ bool created = await EnsureVoiceAgentAsync();
 try
 {
     string conversationId = await RunStoredConversationAsync();
-    BetaVoiceAgentsConversations conversationsClient = agentsClient.GetBetaVoiceAgentEndpointConversations();
+    VoiceAgentsConversations conversationsClient = agentsClient.GetVoiceAgentEndpointConversations();
 
     Console.WriteLine($"\nWaiting for conversation {conversationId} to finish persisting...");
     ClientResult<VoiceConversation> conversationResult = await WaitForConversationToSettleAsync(conversationsClient, conversationId);
     VoiceConversation conversation = conversationResult;
     Console.WriteLine($"[REST] GET conversation -> {(int)conversationResult.GetRawResponse().Status}");
     Console.WriteLine(
-        $"Status: {conversation.Status}, created: {conversation.CreatedOn:O}"
-        + (conversation.CompletedOn is { } completedOn ? $", completed: {completedOn:O}" : string.Empty));
+        $"Status: {conversation.Status}, created: {conversation.CreatedAt:O}"
+        + (conversation.CompletedAt is { } completedAt ? $", completed: {completedAt:O}" : string.Empty));
 
     Console.WriteLine("\nMost recent conversations for this agent:");
     int recentCount = 0;
@@ -65,8 +65,8 @@ try
     }
 
     Console.WriteLine("\nModel responses (from GetAgentConversationResponses):");
-    List<VoiceResponse> responses = new();
-    await foreach (VoiceResponse response in conversationsClient.GetAgentConversationResponsesAsync(agentName, conversationId))
+    List<VoiceResult> responses = new();
+    await foreach (VoiceResult response in conversationsClient.GetAgentConversationResponsesAsync(agentName, conversationId))
     {
         responses.Add(response);
         Console.WriteLine($"  - {response.Id} ({response.Output.Count} output item(s))");
@@ -74,9 +74,9 @@ try
 
     if (responses.Count > 0)
     {
-        VoiceResponse firstResponse = responses[0];
+        VoiceResult firstResponse = responses[0];
         Console.WriteLine($"\nFetching response {firstResponse.Id} directly...");
-        ClientResult<VoiceResponse> fetchedResponseResult =
+        ClientResult<VoiceResult> fetchedResponseResult =
             await conversationsClient.GetAgentConversationResponseAsync(agentName, conversationId, firstResponse.Id);
         Console.WriteLine($"[REST] GET conversation response -> {(int)fetchedResponseResult.GetRawResponse().Status}");
         Console.WriteLine($"  Output item(s): {fetchedResponseResult.Value.Output.Count}");
@@ -166,7 +166,7 @@ static string GetOptionalEnvironmentVariable(string name, string fallback)
     return string.IsNullOrEmpty(value) ? fallback : value;
 }
 
-async Task<ClientResult<VoiceConversation>> WaitForConversationToSettleAsync(BetaVoiceAgentsConversations conversationsClient, string conversationId)
+async Task<ClientResult<VoiceConversation>> WaitForConversationToSettleAsync(VoiceAgentsConversations conversationsClient, string conversationId)
 {
     // response.done only means the realtime turn finished; the service finalizes conversation
     // storage asynchronously afterward, so reads/deletes issued too early can see a transient
