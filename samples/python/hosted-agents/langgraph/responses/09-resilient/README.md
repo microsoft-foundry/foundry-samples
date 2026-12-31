@@ -3,8 +3,9 @@
 This sample hosts a [LangGraph](https://langchain-ai.github.io/langgraph/)
 trip-planning agent on Microsoft Foundry over the **Responses protocol** using
 [`langchain_azure_ai.agents.hosting`](https://github.com/langchain-ai/langchain-azure/tree/main/libs/azure-ai/langchain_azure_ai/agents/hosting).
-Submit a job in the background and use its response ID to check progress after
-the client disconnects.
+The sample combines Agent Server's resilient background response lifecycle
+with durable LangGraph checkpoints so an interrupted turn can continue after
+the host restarts.
 
 > **Work in progress / experimental.** The resilience APIs and recovery
 > behavior demonstrated by this sample may change.
