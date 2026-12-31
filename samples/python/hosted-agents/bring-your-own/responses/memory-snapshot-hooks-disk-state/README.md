@@ -231,13 +231,17 @@ azd ai agent invoke --new-session "status"
 
 The reply must show `"restored": true`. If it shows `false`, the session started cold and memory snapshots aren't active for that version.
 
-To see a note survive a new version, keep using the same session. After a deploy, `azd ai agent invoke` can start a new session on the new version, so pass the session ID that `azd` printed on the `Session:` line of an earlier invoke:
+To see a note survive idle and a new version, keep using the same session, and pass the session ID that `azd` printed on the `Session:` line of an earlier invoke. A running session keeps its current version until it goes idle, so wait longer than the version's idle timeout (15 minutes by default) before you read the notes. `azd deploy` creates a new version only when the code or settings changed.
 
 ```bash
 azd ai agent invoke "note: hello"
 azd deploy
+# Wait until the session is idle, then:
+azd ai agent invoke --session-id <session-id> "status"
 azd ai agent invoke --session-id <session-id> "notes"
 ```
+
+The `status` reply must show the new `version` and `"restored": true`, and `notes` must still list `hello`.
 
 ## Option 2: VS Code (Foundry Toolkit)
 

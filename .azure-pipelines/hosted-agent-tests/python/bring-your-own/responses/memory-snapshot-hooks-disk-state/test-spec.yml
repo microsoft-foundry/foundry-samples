@@ -17,6 +17,11 @@ tests:
           - source: assistant_text
             type: contains
             value: NOTE-SAVED
+      - input: notes
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: hello
       - input: How do I reset a forgotten password?
         assertions:
           - source: assistant_text
