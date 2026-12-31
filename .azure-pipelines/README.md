@@ -185,6 +185,12 @@ owner verification of CI readiness:
 These exclusions also apply to manual `samplePath` and `validateAll` runs.
 Manual paths are normalized relative to the checkout and must resolve to an
 existing directory below the Bicep root; equivalent paths receive the same exclusion.
+
+`06-foundry-governance` is also excluded from live deployment: it's a
+subscription-scoped template (`targetScope = 'subscription'`) that assigns Azure
+Policy, and this job deploys with `az deployment group create`. Static validation
+still runs. Remove the exclusion once a subscription-scoped live check exists that
+targets a disposable resource group or Foundry resource in Audit mode.
 Static compilation remains required. Each selected deployment for these samples emits
 a warning that live deployment is not validated; other samples still deploy
 and their failures remain blocking.

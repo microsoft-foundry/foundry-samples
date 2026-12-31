@@ -1,0 +1,9 @@
+{
+  "$schema": "https://aka.ms/azure-quickstart-templates-metadata-schema#",
+  "type": "QuickStart",
+  "itemDisplayName": "Govern Microsoft Foundry agents, models, tools and egress with Azure Policy (preview)",
+  "description": "(Preview) Assigns Microsoft Foundry built-in Azure Policy controls for agent kinds, hosted-agent container images, hosted-agent egress (and the RAI policies that define it), model deployments, toolbox and prompt-agent tools, and agent prompt content filtering at subscription, resource group or Foundry resource scope, individually or as one custom initiative.",
+  "summary": "(Preview) Foundry governance as code: built-in Azure Policy assignments for agents, models, tools, egress and agent safety.",
+  "githubUsername": "microsoft-foundry",
+  "dateUpdated": "2026-12-04"
+}
