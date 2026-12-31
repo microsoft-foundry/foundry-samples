@@ -7,8 +7,9 @@ Calendar Assistant uses `ActivityAgentServerHost(digital_worker=True)`,
 managed identity for the model, and the native `AGENTIC` Work IQ authorization
 flow. Application code owns identity, calendar routing, timezone validation,
 state transitions, meeting payloads, and success criteria. The model returns
-one of five typed results: briefing, availability, new-meeting fields, a
-connection check, or an ordinary answer.
+one of nine typed results: a connection check, briefing, availability,
+new-meeting fields, remembered-meeting changes, read-only meeting details,
+upcoming-meeting search, numbered selection, or an ordinary answer.
 
 ## What it supports
 
@@ -28,6 +29,14 @@ connection check, or an ordinary answer.
   Teams meeting preference.
 - A complete effective preview followed by the exact **Approve This Meeting**
   action.
+- A bounded upcoming-meeting search and numbered picker; a result number can
+  be selected alone or included directly in an add/remove/move/cancel request.
+- A named meeting title is searched before a change; duplicate titles require
+  choosing an option rather than guessing.
+- Read-only details for one titled, numbered, or current meeting, including its
+  time, attendees, Teams setting, location, description, and recurrence.
+- Adding or removing one literal attendee, moving, or cancelling the remembered
+  meeting after a fresh read and explicit approval.
 
 For example:
 
@@ -35,9 +44,8 @@ For example:
 > and invite person@example.com.
 
 If no recurrence end is supplied, the preview states **Repeats every Friday;
-no end date**. Approval creates the series and sends invitations to the listed
-required attendees. Recipient delivery and send-on-behalf behavior still
-depend on tenant policy and calendar permissions.
+no end date**. Approval creates the series and requests invitations for the
+listed attendees; delivery is not verified.
 
 An ordinary appointment without attendees is also valid. The assistant does
 not invent people, email addresses, dates, times, or durations. A name without
@@ -65,18 +73,17 @@ Unsupported stored state is rejected before model or Calendar effects.
 Unresolved current meeting writes remain a write blocker and require manual
 reconciliation.
 
-State is stored through SDK conversation storage and namespaced by tenant,
-instance, and conversation. It contains bounded typed identity, setup, access,
-meeting-preview, outcome, and replay fields. Briefing and availability results
-are not retained for conversational refinement; each read request must be
-complete in the current message. An awaiting meeting preview stores the
-explicitly supplied subject, description, display location, times, timezone,
-recurrence, and recipient addresses until a later activity removes it after
-expiration or a later complete meeting request replaces it. Created and failed
-receipts can remain until a subsequent meeting request clears or replaces
-them, while in-progress and unknown outcomes remain write barriers. Calendar
-Assistant does not store raw chat messages, model output, fetched calendar
-details, tokens, HTTP bodies, headers, or decoded claims.
+State is stored through SDK conversation storage. Briefing and availability
+requests are self-contained. Calendar Assistant remembers at most one one-time
+meeting: the latest meeting it created, changed, or selected. That meeting can
+have one literal attendee added or removed, be moved to a relative or absolute
+time, or be cancelled after preview and approval. Cancellation or weekly
+creation clears the remembered meeting. An absolute move keeps the current
+duration unless the user supplies a new end time.
+
+Upcoming search covers at most 31 local dates and shows up to five results.
+The numbered list expires after 10 minutes. Changes report that attendee
+delivery was requested but not verified.
 
 ## Limits
 
@@ -86,21 +93,22 @@ details, tokens, HTTP bodies, headers, or decoded claims.
 | Briefing window | One start-inclusive/end-exclusive window covering up to 31 local dates; at most 20 displayed events. Date-only ranges remain inclusive. |
 | Availability window | One start-inclusive/end-exclusive window covering up to 14 local dates. Durationless free-time reads include the full requested window, including earlier today or earlier dates when the window also includes today or later; positive-duration suggestions and exact meeting checks remain future-only. Wholly past-date windows are unsupported. At most 20 free intervals are displayed. Without per-day hours, uninterrupted free time may cross midnight. |
 | Calendar reads | Up to 100 fetched items; pagination or truncation produces an incomplete warning, never assumed free time. |
+| Meeting picker | Upcoming one-time meetings over at most 31 local dates; up to 5 matches; list expires after 10 minutes. |
 | Availability attendee | Zero or one literal email address; mutual availability uses one `getSchedule` request. Attendee status is evaluated in conservative 15-minute blocks and clipped to the exact requested window. |
 | Meeting recipients | Up to 20 literal required-attendee email addresses. |
-| Duration | Any positive whole number of minutes that resolves to a valid future interval; no arbitrary 120-minute cap. |
+| Title | An omitted subject defaults to the generic title **Meeting** and is disclosed in the preview. |
+| Duration | A start without an end or duration defaults to 30 minutes and is disclosed in the preview. Otherwise, any positive whole number of minutes that resolves to a valid future interval is supported; there is no arbitrary 120-minute cap. |
 | Suggestions | General searches use a 15-minute start grid and show at most 3 suggestions. An exact start plus duration checks only that requested interval without rounding or widening it. |
 | Day boundaries | Whole-day and weekend read windows are supported. Meeting durations may span multiple local dates. An explicit end clock must identify its local end date; midnight and later-date endpoints are supported. Explicit local clocks in a daylight-saving gap or repeated hour are rejected. A one-time duration may preserve a known repeated-hour endpoint; a weekly series cannot use an ambiguous repeated-hour wall clock. |
 | Daily read filters | Paired 9 AM–5 PM and single-sided after/before filters apply separately to every selected date and never combine excluded nights. An after-midnight filter is an explicit full-day slice. For briefings, a before-midnight-only filter is rejected instead of silently becoming a whole day; availability treats it as the full day. |
 | Recurrence | One-time or weekly interval 1; explicit weekday, optional end date, otherwise disclosed as no end date. |
-| Approval | One delivered preview, replaced by a newer complete request, expires after 10 minutes, and requires a later activity containing exact **Approve This Meeting**. A legacy preview without a delivery watermark must be replaced. Missing, malformed, or clock-skewed channel timing is rejected without creation, as is a saved start time that has arrived or passed. |
+| Approval | Previews expire after 10 minutes. Create: **Approve This Meeting**. Add, remove, or move: **Approve This Change**. Cancel: **Approve Cancellation**. |
 | Location | Display text only, not a room reservation. |
 | Teams meeting | Requests `teamsForBusiness`; a missing join URL is reported as unverified. |
 
-Calendar Assistant has no contact lookup, room booking, optional attendees,
-mail, RSVP, Busy/OOF controls, generic Work IQ access, existing-event mutation,
-monthly/custom recurrence, recurrence exceptions, numbered occurrences, or
-series editing. The 31- and 14-date limits are widths, not future-horizon caps.
+Deferred: contact lookup, room booking, attendee-type editing, mail, RSVP,
+Busy/OOF, generic Work IQ access, cancellation comments, past-meeting search,
+and complex or editable series.
 
 ## Step 1: Check the prerequisites
 
@@ -131,13 +139,8 @@ You also need:
 
 - Access to create or reuse a Microsoft Foundry resource, project, and model
   deployment.
-- The hosted runtime managed identity must be able to invoke the selected
-  Foundry project and model deployment. Verify the runtime principal—not the
-  agent-user mailbox or the human deployer—has the required project/model role,
-  such as **Azure AI User** at the selected project scope.
 - The provisioning identity needs permission to create or select the declared
-  Azure resources and to assign any missing runtime role. Calendar Assistant
-  does not grant that permission to itself.
+  Azure resources. Calendar Assistant does not grant that permission to itself.
 - A tenant that supports hosted M365 agents and Work IQ.
 - Required Microsoft 365 licenses and tenant policies for the manager and hired
   agent-user.
@@ -225,7 +228,7 @@ The identities have different jobs:
 | Human deployer | Selects the Azure tenant/subscription/environment and runs provision/deploy/publish commands. |
 | Hosted runtime managed identity | Invokes the Foundry project/model for typed interpretation. |
 | Hired agent-user | Receives Work IQ user authorization and calendar access in Microsoft 365. |
-| Assigned manager | Uses the personal chat and explicitly approves meeting creation. |
+| Assigned manager | Uses the personal chat and explicitly approves meeting creation, changes, and cancellation. |
 
 ## Step 5: Share the primary calendar and verify access
 
@@ -314,8 +317,9 @@ Schedule Coffee Chat Friday from noon to 12:30 PM as a Teams meeting.
 
 Calendar reads verify access as part of the requested bounded operation; the
 standalone connection check is optional. A new complete meeting request
-replaces only an unapproved natural preview. Existing-event changes remain
-unsupported.
+replaces only an unapproved natural preview. Existing one-time meetings can be
+found, viewed, moved, cancelled, or updated by adding or removing one required
+attendee after the applicable preview and approval.
 
 ## Update and verify
 
