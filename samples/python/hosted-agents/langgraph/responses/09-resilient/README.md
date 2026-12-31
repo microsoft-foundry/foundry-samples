@@ -154,46 +154,16 @@ Then open **Agent Inspector** in VS Code
 Find flights and a hotel for a two-night trip to Paris.
 ```
 
-Use the Textual client for the approval, reconnect, steering, and
-crash-recovery flows because it preserves the stable response and conversation
-IDs required by this sample.
+Use the Textual client to try approval, stream reconnect, and steering. To test
+recovery from a host process crash, [validate on Foundry](#validate-crash-recovery).
 
 <a name="test-crash-recovery"></a>
 
 ## Validate crash recovery
 
-### Validate locally with the Textual client
-
-Start the host normally:
-
-```bash
-azd ai agent run --no-client
-```
-
-Start the CUI in another terminal:
-
-```bash
-cd client
-uv run --no-sync python client.py
-```
-
-Enter:
-
-```text
-Call simulate_crash once. After it returns, repeat the tool result verbatim.
-```
-
-The tool terminates the host on its first execution. Restart the host with the
-same command before the client timeout expires. Leave the client open. It
-retrieves the original response and replays events after its last SSE cursor.
-By default, Agent Server and LangGraph store local state under `~/.agentserver`.
-Check that the client shows `completed` and reports that the pending tool call
-resumed from the checkpoint.
-
-### Validate on Foundry with azd
-
-After [deploying the agent](#deploying-the-agent-to-foundry), submit the same
-test as a stored background response. Save the response ID returned by `azd`.
+After [deploying the agent to Foundry](#deploying-the-agent-to-foundry), use
+`azd` to submit a stored background response. The `simulate_crash` tool stops
+the host process on its first execution. Save the response ID returned by `azd`.
 
 ```bash
 azd ai agent invoke --new-session --new-conversation --long-running --no-wait \
@@ -215,10 +185,6 @@ reports the following result from the recovered tool call.
 ```text
 Crash recovery succeeded; resumed the pending tool call from checkpoint.
 ```
-
-To watch stream replay in the Textual client, start it with
-`uv run --no-sync python client.py --url "<hosted-responses-endpoint>" --auth`
-from the `client` directory and send the same recovery prompt.
 
 ## Protocol reference
 
