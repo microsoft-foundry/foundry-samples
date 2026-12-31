@@ -1,0 +1,102 @@
+[
+  {
+    "id": "KB-01",
+    "title": "Reset a forgotten password",
+    "text": "Open the sign-in page, select Forgot password, and follow the emailed link within 30 minutes. Reset links expire after one use."
+  },
+  {
+    "id": "KB-02",
+    "title": "Enable multifactor authentication",
+    "text": "Go to Account settings, select Security, then turn on multifactor authentication and register an authenticator app."
+  },
+  {
+    "id": "KB-03",
+    "title": "Change the billing plan",
+    "text": "Account owners can change the billing plan from Billing, Plans. Upgrades apply immediately; downgrades apply at the next billing cycle."
+  },
+  {
+    "id": "KB-04",
+    "title": "Download an invoice",
+    "text": "Invoices are available as PDF files under Billing, Invoices. Select the invoice month and choose Download."
+  },
+  {
+    "id": "KB-05",
+    "title": "Request a refund",
+    "text": "Refunds for annual plans are available within 14 days of purchase. Open a support ticket with the invoice number to request one."
+  },
+  {
+    "id": "KB-06",
+    "title": "Add a team member",
+    "text": "Administrators add team members from Team, Invite. Each invitation link is valid for seven days."
+  },
+  {
+    "id": "KB-07",
+    "title": "Remove a team member",
+    "text": "Administrators remove team members from Team, Members. Removed members lose access immediately and their content stays with the team."
+  },
+  {
+    "id": "KB-08",
+    "title": "Export your data",
+    "text": "Use Settings, Data, Export to request a ZIP archive. The download link is emailed when the export is ready, usually within one hour."
+  },
+  {
+    "id": "KB-09",
+    "title": "Delete an account",
+    "text": "Account owners can delete the account from Settings, Danger zone. Deletion is permanent after a 30-day recovery period."
+  },
+  {
+    "id": "KB-10",
+    "title": "Supported browsers",
+    "text": "The web app supports the two latest versions of Microsoft Edge, Google Chrome, Mozilla Firefox, and Safari."
+  },
+  {
+    "id": "KB-11",
+    "title": "Offline mode",
+    "text": "The desktop app caches recent projects for offline use. Changes sync automatically when the device reconnects."
+  },
+  {
+    "id": "KB-12",
+    "title": "Sync conflicts",
+    "text": "When two people edit the same item offline, the later sync keeps both versions and marks the item as conflicted for review."
+  },
+  {
+    "id": "KB-13",
+    "title": "API rate limits",
+    "text": "The public API allows 600 requests per minute per API key. Responses include Retry-After when the limit is reached."
+  },
+  {
+    "id": "KB-14",
+    "title": "Create an API key",
+    "text": "Create API keys from Settings, Developer, API keys. Copy the key when it is shown; it cannot be displayed again."
+  },
+  {
+    "id": "KB-15",
+    "title": "Webhook retries",
+    "text": "Failed webhook deliveries are retried with exponential backoff for up to 24 hours. Endpoints must respond with a 2xx status code."
+  },
+  {
+    "id": "KB-16",
+    "title": "Single sign-on",
+    "text": "Enterprise plans support single sign-on with SAML 2.0 and OpenID Connect. Configure it from Settings, Security, Single sign-on."
+  },
+  {
+    "id": "KB-17",
+    "title": "Storage limits",
+    "text": "Each workspace includes 100 GB of storage. Additional storage can be purchased in 100 GB blocks from Billing, Add-ons."
+  },
+  {
+    "id": "KB-18",
+    "title": "Mobile notifications",
+    "text": "Turn mobile notifications on or off from the mobile app under Profile, Notifications. Quiet hours suppress alerts overnight."
+  },
+  {
+    "id": "KB-19",
+    "title": "Service status",
+    "text": "Current service health and incident history are published on the status page. Subscribe there for email or SMS updates."
+  },
+  {
+    "id": "KB-20",
+    "title": "Contact support",
+    "text": "Paid plans include email support with a one-business-day response target. Enterprise plans add 24x7 phone support."
+  }
+]
