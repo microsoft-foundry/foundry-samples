@@ -155,11 +155,44 @@ Find flights and a hotel for a two-night trip to Paris.
 ```
 
 Use the Textual client to try approval, stream reconnect, and steering. To test
-recovery from a host process crash, [validate on Foundry](#validate-crash-recovery).
+recovery from a host process crash, follow the [crash recovery walkthrough](#validate-crash-recovery).
 
 <a name="test-crash-recovery"></a>
 
 ## Validate crash recovery
+
+### Validate locally with azd
+
+From the sample root, start the host.
+
+```bash
+azd ai agent run --no-client
+```
+
+In a second terminal, submit a stored background response to the local
+endpoint. Save the `id` from the JSON response.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8088/responses \
+  -H "Content-Type: application/json" \
+  -d '{
+    "input": "Call simulate_crash once. After it returns, repeat the tool result verbatim.",
+    "background": true,
+    "store": true
+  }'
+```
+
+The tool stops the host on its first execution. Restart the host with
+`azd ai agent run --no-client` from the same directory and with the same
+environment and local state. Retrieve the original response by ID.
+
+```bash
+curl -sS "http://127.0.0.1:8088/responses/<response-id>"
+```
+
+If the response is still in progress, repeat the GET request with the same ID.
+
+### Validate on Foundry with azd
 
 After [deploying the agent to Foundry](#deploying-the-agent-to-foundry), use
 `azd` to submit a stored background response. The `simulate_crash` tool stops
@@ -179,8 +212,12 @@ azd ai agent invocations show --protocol responses --id "<response-id>"
 ```
 
 If the connection drops while Foundry replaces the process, run `follow` again
-with the same ID. Confirm that the original response reaches `completed` and
-reports the following result from the recovered tool call.
+with the same ID.
+
+### Check the recovered response
+
+In either environment, confirm that the original response reaches `completed`
+and reports the following result from the recovered tool call.
 
 ```text
 Crash recovery succeeded; resumed the pending tool call from checkpoint.
