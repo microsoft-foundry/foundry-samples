@@ -1,0 +1,27 @@
+version: 1
+
+# Manual Activity-channel contract. The shared cloud runner does not support
+# Activity or interactive OAuth; see the sample README and deployment skiplist.
+sample:
+  owner: chloexie
+  experiences: [azd, vscode]
+
+tests:
+  - name: fresh-user-oauth-consent-card
+    turns:
+      - input: >
+          Use GitHub MCP to read README.md from github/docs on the main branch.
+          Return the actual tool result; do not invent information.
+        assertions:
+          - source: assistant_text
+            type: contains
+            value: "This tool needs your authorization."
+          - source: assistant_text
+            type: regex
+            value: 'CONSENT_REQUIRED|tools/list failed'
+            min_matches: 0
+            max_matches: 0
+    assertions:
+      - source: console_log
+        type: contains
+        value: toolbox_consent_required
