@@ -40,7 +40,7 @@ The common project foundation includes:
 - A **BYOM model connection** on the project that surfaces the backend deployments as `<connection-name>/<deployment-name>` in agent code.
 
 > [!IMPORTANT]
-> The project capability host secures the project dependencies used by Agent Service, including Storage, Cosmos DB, and AI Search. It does not make connected-model inference originate from the delegated agent subnet. Connected-model calls originate from the managed Agent Service inference plane. Consequently, only the APIM scenario in this sample has a private model data path. The direct Foundry and third-party scenarios require endpoints that are reachable from that managed service plane.
+> The project capability host secures the project dependencies used by Agent Service, including Storage, Cosmos DB, and AI Search. Because the Foundry account in this sample uses network injection (a delegated agent subnet), Agent Service sends connected-model calls for both the `ApiManagement` and `ModelGateway` connections through the project's data proxy in the delegated agent subnet. Those calls follow the agent virtual network's DNS, routes, network security groups, and firewall rules. Only the APIM scenario in this sample is designed to keep the model endpoint private. In the direct Foundry and third-party scenarios, the agent virtual network must be able to resolve and reach the model endpoint.
 
 Reference: [Bring your own model to Foundry Agent Service](https://learn.microsoft.com/azure/foundry/agents/how-to/ai-gateway).
 
