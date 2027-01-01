@@ -1,0 +1,6 @@
+name: public-web-search
+description: Web IQ-powered public web search for GitHub Copilot Autopilot.
+tools:
+  - type: web_search
+    name: web_search
+    description: Search the public web for current information with source links.

@@ -1,0 +1,11 @@
+.azure/
+.agentignore
+.git/
+.gitignore
+.venv/
+.vscode/
+__pycache__/
+*.py[cod]
+README.md
+azure.yaml
+tests/
